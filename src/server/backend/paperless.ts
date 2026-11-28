@@ -108,7 +108,7 @@ export class PaperlessBackend implements DocumentBackend {
     const snippets: Record<number, string> = {};
     for (const d of res.results) {
       const h = d.__search_hit__?.highlights;
-      if (h) snippets[d.id] = h.replace(/<\/?span[^>]*>/g, (m) => (m.startsWith('</') ? '</mark>' : '<mark>'));
+      if (h) snippets[d.id] = h.replace(/<\/?span\b[^<>]*>/g, (m) => (m.startsWith('</') ? '</mark>' : '<mark>'));
       delete d.__search_hit__;
     }
     return { results: res.results, nextCursor: res.next ? `p${page + 1}` : null, count: res.count, snippets };

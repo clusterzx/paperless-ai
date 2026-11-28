@@ -18,16 +18,62 @@ const cap = (text: string) =>
 const MAX_HTML_DEPTH = 400;
 const VOID_ELEMENTS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 
-/** The deepest nesting of elements, read in one pass (no parser). */
-export function htmlDepth(html: string): number {
+const isLetter = (c: number) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isTagNameChar = (c: number) => isLetter(c) || (c >= 48 && c <= 57) || c === 45;
+
+/**
+ * The deepest nesting of elements, read in one pass with indexOf – linear in the length, also for
+ * input like "<a<a<a…" without any ">" (a regular expression would scan to the end from every "<").
+ * Stops counting once the depth is above `stopAbove`.
+ */
+export function htmlDepth(html: string, stopAbove = Number.POSITIVE_INFINITY): number {
   let depth = 0;
   let max = 0;
-  for (const m of html.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)[^>]*?(\/?)>/g)) {
-    if (VOID_ELEMENTS.has(m[2].toLowerCase()) || m[3]) continue;
-    depth = m[1] ? Math.max(0, depth - 1) : depth + 1;
-    if (depth > max) max = depth;
+  let i = 0;
+  while (i < html.length) {
+    const open = html.indexOf('<', i);
+    if (open < 0) break;
+    let j = open + 1;
+    const closing = html.charCodeAt(j) === 47; // "/"
+    if (closing) j++;
+    // Not a tag ("< ", "<<", "<!--", "<3"): go on after the "<".
+    if (!isLetter(html.charCodeAt(j))) {
+      i = open + 1;
+      continue;
+    }
+    const nameStart = j;
+    while (j < html.length && isTagNameChar(html.charCodeAt(j))) j++;
+    const end = html.indexOf('>', j);
+    // No ">" after this point: no tag can end anywhere later either.
+    if (end < 0) break;
+    const name = html.slice(nameStart, j).toLowerCase();
+    const selfClosing = end > j && html.charCodeAt(end - 1) === 47;
+    if (!VOID_ELEMENTS.has(name) && !selfClosing) {
+      depth = closing ? Math.max(0, depth - 1) : depth + 1;
+      if (depth > max) max = depth;
+      if (max > stopAbove) return max;
+    }
+    i = end + 1;
   }
   return max;
+}
+
+/** Where the opening tag <body …> ends (index after its ">"), or -1 – linear, like htmlDepth. */
+function bodyTagEnd(html: string): number {
+  const lower = html.toLowerCase();
+  let from = 0;
+  for (;;) {
+    const at = lower.indexOf('<body', from);
+    if (at < 0) return -1;
+    const next = lower.charCodeAt(at + 5);
+    // "<body" as a whole word (not "<bodyguard"), as \b would; the tag ends at the next ">".
+    const wordChar = isLetter(next) || (next >= 48 && next <= 57) || next === 95;
+    if (!wordChar) {
+      const end = html.indexOf('>', at + 5);
+      return end < 0 ? -1 : end + 1;
+    }
+    from = at + 5;
+  }
 }
 
 /** The text of an HTML page without a parser: tags out, a few entities in – for pages too deep to parse. */
@@ -59,7 +105,7 @@ function strippedText(html: string): string {
 
 export function htmlToText(html: string): string {
   // A crafted page nested thousands of levels deep would stall the server in the parser.
-  if (htmlDepth(html) > MAX_HTML_DEPTH) return strippedText(html);
+  if (htmlDepth(html, MAX_HTML_DEPTH) > MAX_HTML_DEPTH) return strippedText(html);
   return convert(html, {
     wordwrap: false,
     selectors: [
@@ -181,8 +227,8 @@ export function mailPage(m: MailContent): string {
     return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(m.subject)}</title></head><body>${header}<pre style="white-space:pre-wrap;font-family:sans-serif;font-size:10pt">${escapeHtml(m.text)}</pre></body></html>`;
   }
   const body = withoutRemoteResources(m.html);
-  const at = /<body\b[^>]*>/i.exec(body);
-  if (at) return `${body.slice(0, at.index + at[0].length)}${header}${body.slice(at.index + at[0].length)}`;
+  const at = bodyTagEnd(body);
+  if (at >= 0) return `${body.slice(0, at)}${header}${body.slice(at)}`;
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(m.subject)}</title></head><body>${header}${body}</body></html>`;
 }
 
