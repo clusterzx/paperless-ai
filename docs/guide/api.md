@@ -37,7 +37,13 @@ For clients that mirror the archive (one-way sync, backups) or check before an u
 
 A sync run: fetch the ids, then the documents changed since the last run (`modifiedFrom`, paged with `cursor`), download those whose `sha256` differs, remove local documents that are no longer in the ids.
 
-## Profile pictures
+## Profile
+
+*Settings → Account → Profile*: every user sets their own picture, display name and e-mail address there (administrators also in *Settings → Users & groups*). The display name is shown instead of the user name in the greeting, the account menu, notes and lists.
+
+- `PATCH /api/account/profile` with `displayName` and/or `email` (an empty value or `null` removes it) - only in the signed-in browser, not with an API key.
+
+### Profile pictures
 
 - `GET /api/users/:id/avatar` – the picture of an account (256×256 WebP; `404` without one), for everyone signed in and keys with `read`. `GET /api/account/avatar` – the own one. Both answer `If-None-Match` with `304`.
 - `PUT /api/account/avatar` – set the own picture: PNG, JPEG or WebP up to 2 MB, as the multipart field `file` or as the body with its content type (keys need `write`). `DELETE /api/account/avatar` removes it.

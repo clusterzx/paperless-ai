@@ -1,5 +1,11 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
+  // pages/Settings.tsx: profile
+  Profile: 'Profil',
+  'Profile saved': 'Profil gespeichert',
+  'Shown instead of your user name ({name}) in the greeting, the menu, notes and lists.':
+    'Wird statt deines Benutzernamens ({name}) angezeigt: in der Begrüßung, im Menü, bei Notizen und in Listen.',
+  'Save profile': 'Profil speichern',
   // components/archiveSettings.tsx
   'Maintenance done: {purged} purged, {cleaned} file(s) cleaned up, {verified} verified':
     'Wartung abgeschlossen: {purged} endgültig gelöscht, {cleaned} Datei(en) aufgeräumt, {verified} geprüft',
@@ -231,7 +237,6 @@ const de: Record<string, string> = {
   'The oldest one I can add to ({name})': 'Die älteste, in die ich Dokumente legen darf ({name})',
   'The oldest one I can add to': 'Die älteste, in die ich Dokumente legen darf',
   'Your account is now linked with single sign-on': 'Dein Konto ist jetzt mit Single Sign-on verknüpft',
-  'Profile picture': 'Profilbild',
   'PNG, JPEG or WebP up to 2 MB. Everyone signed in to Paperless-AI can see it.':
     'PNG, JPEG oder WebP bis 2 MB. Alle, die bei Paperless-AI angemeldet sind, können es sehen.',
   'Signed in as {name}.': 'Angemeldet als {name}.',

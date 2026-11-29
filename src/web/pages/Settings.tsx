@@ -335,6 +335,70 @@ function UploadsCard({ account, onChange }: { account: AccountInfo; onChange: ()
   );
 }
 
+/** The own profile: picture, the name shown instead of the user name, the e-mail address for notifications. */
+function ProfileCard({ user, onChange }: { user: NonNullable<AccountInfo['user']>; onChange: () => void }) {
+  const toast = useToast();
+  const [displayName, setDisplayName] = useState(user.displayName ?? '');
+  const [email, setEmail] = useState(user.email ?? '');
+  const [busy, setBusy] = useState(false);
+  const changed = displayName.trim() !== (user.displayName ?? '') || email.trim() !== (user.email ?? '');
+  const save = async () => {
+    setBusy(true);
+    try {
+      await patch('/api/account/profile', { displayName: displayName.trim() || null, email: email.trim() || null });
+      toast.success(t('Profile saved'));
+      onChange();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title={t('Profile')} icon={<ImageIcon className="size-4" />} className="max-w-xl">
+      <AvatarEditor
+        name={displayName.trim() || user.username}
+        url={user.avatarUrl}
+        endpoint="/api/account/avatar"
+        onChange={onChange}
+      />
+      <p className="mt-3 text-xs text-muted">
+        {t('PNG, JPEG or WebP up to 2 MB. Everyone signed in to Paperless-AI can see it.')}
+      </p>
+      <form
+        className="mt-5 space-y-4 border-t border-border pt-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <Field
+          label={t('Display name')}
+          hint={t('Shown instead of your user name ({name}) in the greeting, the menu, notes and lists.', {
+            name: user.username,
+          })}
+        >
+          <Input
+            value={displayName}
+            maxLength={200}
+            autoComplete="name"
+            onChange={(e) => setDisplayName(e.target.value)}
+            placeholder={user.username}
+          />
+        </Field>
+        <Field label={t('E-mail')} hint={t('For notifications from workflows.')}>
+          <Input type="email" value={email} maxLength={200} autoComplete="email" onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" icon={<Save className="size-4" />} loading={busy} disabled={!changed}>
+            {t('Save profile')}
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
 /** Settings → Account: password, single sign-on, two-factor authentication. */
 function AccountTab() {
   const toast = useToast();
@@ -356,20 +420,13 @@ function AccountTab() {
   return (
     <div className="space-y-6">
       {a.user && (
-        <Card title={t('Profile picture')} icon={<ImageIcon className="size-4" />} className="max-w-xl">
-          <AvatarEditor
-            name={a.user.displayName || a.user.username}
-            url={a.user.avatarUrl}
-            endpoint="/api/account/avatar"
-            onChange={() => {
-              void account.reload();
-              void refresh();
-            }}
-          />
-          <p className="mt-3 text-xs text-muted">
-            {t('PNG, JPEG or WebP up to 2 MB. Everyone signed in to Paperless-AI can see it.')}
-          </p>
-        </Card>
+        <ProfileCard
+          user={a.user}
+          onChange={() => {
+            void account.reload();
+            void refresh();
+          }}
+        />
       )}
       {a.hasPassword ? (
         <PasswordCard />

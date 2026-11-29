@@ -1,6 +1,6 @@
 import { VERSION } from '../../src/server/context.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { SESSION_COOKIE, issueSession } from '../../src/server/auth.js';
+import { SESSION_COOKIE, hashPassword, issueSession } from '../../src/server/auth.js';
 import { parseTrustProxy } from '../../src/server/http/app.js';
 import { createHarness, TEST_PASSWORD, TEST_USER, type Harness } from '../helpers/appHarness.js';
 
@@ -27,8 +27,16 @@ describe('authentication', () => {
   it('accepts the API key in the x-api-key header and as Bearer token', async () => {
     const viaHeader = await h.inject({ method: 'GET', url: '/api/dashboard', headers: h.apiKeyHeaders() });
     expect(viaHeader.statusCode).toBe(200);
-    expect(viaHeader.json()).toMatchObject({ version: VERSION, paperless: { connected: true, documents: 1 }, ai: { provider: 'custom', model: 'test-model' } });
-    const viaBearer = await h.inject({ method: 'GET', url: '/api/dashboard', headers: { authorization: `Bearer ${h.ctx.cfg.security.apiKey}` } });
+    expect(viaHeader.json()).toMatchObject({
+      version: VERSION,
+      paperless: { connected: true, documents: 1 },
+      ai: { provider: 'custom', model: 'test-model' },
+    });
+    const viaBearer = await h.inject({
+      method: 'GET',
+      url: '/api/dashboard',
+      headers: { authorization: `Bearer ${h.ctx.cfg.security.apiKey}` },
+    });
     expect(viaBearer.statusCode).toBe(200);
     const wrong = await h.inject({ method: 'GET', url: '/api/dashboard', headers: { 'x-api-key': 'wrong' } });
     expect(wrong.statusCode).toBe(401);
@@ -37,7 +45,9 @@ describe('authentication', () => {
   it('accepts the session cookie and a session token as Bearer', async () => {
     expect((await h.inject({ method: 'GET', url: '/api/dashboard', headers: { cookie } })).statusCode).toBe(200);
     const token = cookie.split('=')[1];
-    expect((await h.inject({ method: 'GET', url: '/api/dashboard', headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(200);
+    expect(
+      (await h.inject({ method: 'GET', url: '/api/dashboard', headers: { authorization: `Bearer ${token}` } })).statusCode,
+    ).toBe(200);
     const forged = `${SESSION_COOKIE}=${token.slice(0, -4)}abcd`;
     expect((await h.inject({ method: 'GET', url: '/api/dashboard', headers: { cookie: forged } })).statusCode).toBe(401);
   });
@@ -66,7 +76,11 @@ describe('authentication', () => {
     const anon = await h.inject({ method: 'GET', url: '/api/session' });
     expect(anon.json()).toMatchObject({ authenticated: false, setupRequired: false });
     const user = await h.inject({ method: 'GET', url: '/api/session', headers: { cookie } });
-    expect(user.json()).toMatchObject({ authenticated: true, user: { username: TEST_USER, displayName: null }, features: { rag: true } });
+    expect(user.json()).toMatchObject({
+      authenticated: true,
+      user: { username: TEST_USER, displayName: null },
+      features: { rag: true },
+    });
     const me = h.ctx.repos.users.byUsername(TEST_USER)!;
     h.ctx.repos.users.setProfile(me.id, { displayName: 'Jane Doe' });
     const named = await h.inject({ method: 'GET', url: '/api/session', headers: { cookie } });
@@ -77,14 +91,60 @@ describe('authentication', () => {
     expect(key.json().user).toBeUndefined();
   });
 
+  it('lets every user set their own display name and e-mail (session only)', async () => {
+    const memberId = h.ctx.repos.users.create('mia', await hashPassword('mia password 1'), 'member');
+    const member = await h.login('mia', 'mia password 1');
+    const set = await h.inject({
+      method: 'PATCH',
+      url: '/api/account/profile',
+      headers: { cookie: member },
+      payload: { displayName: '  Mia Muster ', email: 'mia@example.com' },
+    });
+    expect(set.statusCode, set.body).toBe(200);
+    expect((await h.inject({ method: 'GET', url: '/api/session', headers: { cookie: member } })).json().user).toMatchObject({
+      username: 'mia',
+      displayName: 'Mia Muster',
+    });
+    expect((await h.inject({ method: 'GET', url: '/api/account', headers: { cookie: member } })).json().user).toMatchObject({
+      displayName: 'Mia Muster',
+      email: 'mia@example.com',
+    });
+    // Only the fields sent change; an empty one means none.
+    await h.inject({ method: 'PATCH', url: '/api/account/profile', headers: { cookie: member }, payload: { displayName: '' } });
+    expect(h.ctx.repos.users.byId(memberId)).toMatchObject({ display_name: null, email: 'mia@example.com' });
+    // Not with an API key.
+    expect(
+      (
+        await h.inject({
+          method: 'PATCH',
+          url: '/api/account/profile',
+          headers: h.apiKeyHeaders(),
+          payload: { displayName: 'x' },
+        })
+      ).statusCode,
+    ).toBe(403);
+  });
+
   it('rejects wrong credentials', async () => {
-    const wrongPw = await h.inject({ method: 'POST', url: '/api/auth/login', payload: { username: TEST_USER, password: 'nope nope nope' } });
+    const wrongPw = await h.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: TEST_USER, password: 'nope nope nope' },
+    });
     expect(wrongPw.statusCode).toBe(401);
     expect(wrongPw.cookies).toHaveLength(0);
-    const unknown = await h.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'ghost', password: 'whatever123' } });
+    const unknown = await h.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: 'ghost', password: 'whatever123' },
+    });
     expect(unknown.statusCode).toBe(401);
     expect(unknown.json()).toEqual(wrongPw.json());
-    const caseInsensitive = await h.inject({ method: 'POST', url: '/api/auth/login', payload: { username: TEST_USER.toUpperCase(), password: TEST_PASSWORD } });
+    const caseInsensitive = await h.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { username: TEST_USER.toUpperCase(), password: TEST_PASSWORD },
+    });
     expect(caseInsensitive.statusCode).toBe(200);
   });
 
@@ -116,7 +176,10 @@ describe('authentication', () => {
     expect(change.statusCode).toBe(200);
     const fresh = change.cookies.find((c) => c.name === SESSION_COOKIE)!;
     expect((await h.inject({ method: 'GET', url: '/api/account', headers: { cookie: second } })).statusCode).toBe(401);
-    expect((await h.inject({ method: 'GET', url: '/api/account', headers: { cookie: `${SESSION_COOKIE}=${fresh.value}` } })).statusCode).toBe(200);
+    expect(
+      (await h.inject({ method: 'GET', url: '/api/account', headers: { cookie: `${SESSION_COOKIE}=${fresh.value}` } }))
+        .statusCode,
+    ).toBe(200);
     const wrongCurrent = await h.inject({
       method: 'POST',
       url: '/api/account/password',
@@ -129,9 +192,13 @@ describe('authentication', () => {
   it('sessions of deleted users are rejected', async () => {
     const id = h.ctx.repos.users.create('temp', 'x', 'admin');
     const token = await issueSession(h.ctx, h.ctx.repos.users.byId(id)!);
-    expect((await h.inject({ method: 'GET', url: '/api/usage', headers: { cookie: `${SESSION_COOKIE}=${token}` } })).statusCode).toBe(200);
+    expect(
+      (await h.inject({ method: 'GET', url: '/api/usage', headers: { cookie: `${SESSION_COOKIE}=${token}` } })).statusCode,
+    ).toBe(200);
     h.ctx.repos.users.delete(id);
-    expect((await h.inject({ method: 'GET', url: '/api/usage', headers: { cookie: `${SESSION_COOKIE}=${token}` } })).statusCode).toBe(401);
+    expect(
+      (await h.inject({ method: 'GET', url: '/api/usage', headers: { cookie: `${SESSION_COOKIE}=${token}` } })).statusCode,
+    ).toBe(401);
   });
 });
 
@@ -217,7 +284,12 @@ describe('public routes and HTTP basics', () => {
   });
 
   it('validates request bodies', async () => {
-    const res = await h.inject({ method: 'POST', url: '/api/processing/documents', headers: h.apiKeyHeaders(), payload: { ids: [] } });
+    const res = await h.inject({
+      method: 'POST',
+      url: '/api/processing/documents',
+      headers: h.apiKeyHeaders(),
+      payload: { ids: [] },
+    });
     expect(res.statusCode).toBe(400);
   });
 });
