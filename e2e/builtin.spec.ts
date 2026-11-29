@@ -563,3 +563,34 @@ test('connects an e-mail account with the sign-in at Microsoft', async ({ page }
   await expect(page.getByRole('tab', { name: 'E-mail', selected: true })).toBeVisible();
   await expect(page.getByText(/Microsoft sign-in \(not connected\)/)).toBeVisible();
 });
+
+test('shares a document with a link that works without an account', async ({ page, browser }) => {
+  await login(page);
+  const res = await appRequest(page).post('/api/documents/upload', {
+    multipart: {
+      file: { name: 'teilen.pdf', mimeType: 'application/pdf', buffer: makePdf([['Einladung zum Sommerfest']]) },
+      skipAnalysis: 'true',
+    },
+  });
+  const id = (await res.json()).results[0].documentId as number;
+  await page.goto(`/documents/${id}`);
+  await page.getByRole('button', { name: 'Share' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Share' });
+  await dialog.getByLabel('Valid for').selectOption('30');
+  await dialog.getByRole('button', { name: 'Create link' }).click();
+  const link = dialog.getByRole('list', { name: 'Share links' }).getByRole('textbox', { name: 'Link' });
+  await expect(link).toHaveValue(/\/share\/[A-Za-z0-9_-]{43}$/);
+  const url = await link.inputValue();
+
+  // Someone without an account opens it.
+  const stranger = await browser.newContext();
+  const file = await stranger.request.get(url);
+  expect(file.status()).toBe(200);
+  expect(file.headers()['content-type']).toBe('application/pdf');
+
+  await dialog.getByRole('button', { name: 'Revoke link' }).click();
+  await page.getByRole('dialog', { name: 'Revoke this link?' }).getByRole('button', { name: 'Revoke' }).click();
+  await expect(dialog.getByText('Not shared')).toBeVisible();
+  expect((await stranger.request.get(url)).status()).toBe(404);
+  await stranger.close();
+});

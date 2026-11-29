@@ -480,6 +480,8 @@ export interface ArchiveInfo {
   trashUrl?: string | null;
   /** Office documents can be added (built-in archive: the Office converter is on; Paperless-ngx decides itself). */
   officeDocuments?: boolean;
+  /** Editors can share documents with a public link (built-in archive, Settings → Archive). */
+  shareLinks?: boolean;
 }
 
 export interface SessionInfo {
@@ -871,6 +873,23 @@ export interface MailRuleInfo {
   libraryId?: number;
   /** Store the e-mail itself as a document: never (default), only when it has no attachment that is one, or always. */
   storeMail?: 'never' | 'no_attachments' | 'always';
+}
+
+/** A share link: a secret, public address of one document (built-in archive). */
+export interface ShareLinkInfo {
+  id: number;
+  documentId: number;
+  /** The public address: absolute (with the public address of Paperless-AI, else the one of the request). */
+  url: string;
+  createdAt: number;
+  createdBy: string | null;
+  /** null: valid until revoked. */
+  expiresAt: number | null;
+  expired: boolean;
+  /** archive: the archived PDF where there is one; original: the file as it was added. */
+  fileVersion: 'archive' | 'original';
+  downloads: number;
+  lastAccessAt: number | null;
 }
 
 export type MailAuth = 'password' | 'microsoft' | 'google';

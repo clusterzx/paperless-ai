@@ -199,6 +199,8 @@ export const configSchema = z.object({
           trashDays: z.coerce.number().int().min(1).max(3650).default(30),
           /** WebDAV inbox at /dav/inbox/ (upload with an API key). */
           webdav: bool(true),
+          /** Share links: editors can give a document to people without an account (a public, secret address). */
+          shareLinks: bool(true),
           /** Minutes between two checks of the e-mail accounts of the libraries. */
           mailPollMinutes: z.coerce.number().int().min(1).max(1440).default(5),
           /**

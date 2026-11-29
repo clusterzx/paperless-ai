@@ -59,12 +59,21 @@ export const systemRoutes =
         setupCode: setupCodeRequired(ctx),
         user:
           p?.kind === 'user'
-            ? { id: p.userId, username: p.username, role: p.role, displayName: me?.display_name ?? null, avatarUrl: avatarUrl(p.userId, ctx.repos.users.avatarSha256(p.userId)) }
+            ? {
+                id: p.userId,
+                username: p.username,
+                role: p.role,
+                displayName: me?.display_name ?? null,
+                avatarUrl: avatarUrl(p.userId, ctx.repos.users.avatarSha256(p.userId)),
+              }
             : undefined,
         version: ctx.version,
         features: { rag: ctx.cfg.rag.enabled, calendar: ctx.cfg.processing.functions.events },
         archive: archiveInfo(ctx),
-        login: { password: passwordLoginAllowed(ctx.cfg), sso: oidcUsable(ctx.cfg) ? ctx.cfg.auth.oidc.buttonLabel || 'Sign in with SSO' : null },
+        login: {
+          password: passwordLoginAllowed(ctx.cfg),
+          sso: oidcUsable(ctx.cfg) ? ctx.cfg.auth.oidc.buttonLabel || 'Sign in with SSO' : null,
+        },
       };
     });
 
@@ -76,7 +85,9 @@ export const systemRoutes =
       },
       async (req, reply) => {
         if (!passwordLoginAllowed(ctx.cfg)) {
-          return reply.code(403).send({ error: 'Signing in with a password is switched off – use single sign-on', code: 'password_login_disabled' });
+          return reply
+            .code(403)
+            .send({ error: 'Signing in with a password is switched off – use single sign-on', code: 'password_login_disabled' });
         }
         const user = ctx.repos.users.byUsername(req.body.username.trim());
         // Compare against a dummy hash for unknown users (and accounts without a password, which only
@@ -140,18 +151,29 @@ export const systemRoutes =
       },
     }));
 
-    app.post('/api/setup/test-paperless', { config: { auth: 'setup' }, schema: { body: z.object({ url: z.string(), token: z.string() }) } }, async (req) =>
-      testPaperlessConnection(req.body.url, storedPaperlessToken(ctx, req.body.url, req.body.token, isUser(req))),
+    app.post(
+      '/api/setup/test-paperless',
+      { config: { auth: 'setup' }, schema: { body: z.object({ url: z.string(), token: z.string() }) } },
+      async (req) => testPaperlessConnection(req.body.url, storedPaperlessToken(ctx, req.body.url, req.body.token, isUser(req))),
     );
 
-    app.post('/api/setup/test-ai', { config: { auth: 'setup' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } }, async (req) =>
-      testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, { trusted: isUser(req) }),
+    app.post(
+      '/api/setup/test-ai',
+      { config: { auth: 'setup' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } },
+      async (req) => testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, { trusted: isUser(req) }),
     );
 
-    app.post('/api/setup/models', { config: { auth: 'setup' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } }, async (req) => {
-      const res = await testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, { modelsOnly: true, trusted: isUser(req) });
-      return { models: (res.details?.models as string[] | undefined) ?? [], error: res.ok ? undefined : res.message };
-    });
+    app.post(
+      '/api/setup/models',
+      { config: { auth: 'setup' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } },
+      async (req) => {
+        const res = await testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, {
+          modelsOnly: true,
+          trusted: isUser(req),
+        });
+        return { models: (res.details?.models as string[] | undefined) ?? [], error: res.ok ? undefined : res.message };
+      },
+    );
 
     app.post('/api/setup', { config: { auth: 'setup' }, schema: { body: setupBody } }, async (req, reply) => {
       if (!ctx.needsSetup()) return reply.code(409).send({ error: 'Setup has already been completed' });
@@ -172,7 +194,10 @@ export const systemRoutes =
 
       // The built-in archive needs no connection; companion mode needs a working Paperless-ngx.
       if (merged.archive.mode !== 'builtin') {
-        const pl = await testPaperlessConnection(merged.paperless.url, storedPaperlessToken(ctx, merged.paperless.url, patch.paperless?.token, isUser(req)));
+        const pl = await testPaperlessConnection(
+          merged.paperless.url,
+          storedPaperlessToken(ctx, merged.paperless.url, patch.paperless?.token, isUser(req)),
+        );
         if (!pl.ok) return reply.code(400).send({ error: pl.message, step: 'paperless' });
       }
       if (!req.body.force) {
@@ -199,7 +224,8 @@ export const systemRoutes =
       if (ctx.archiveMode() === 'builtin' && user) {
         // The setup account owns the first library (it may have been created before the account existed).
         ctx.archive();
-        for (const lib of ctx.repos.libraries.list()) if (!ctx.repos.libraries.owners(lib.id).length) ctx.repos.libraries.setMember(lib.id, 'user', user.id, 'owner');
+        for (const lib of ctx.repos.libraries.list())
+          if (!ctx.repos.libraries.owners(lib.id).length) ctx.repos.libraries.setMember(lib.id, 'user', user.id, 'owner');
         if (typeof req.body.config?.libraryName === 'string' && req.body.config.libraryName.trim()) {
           const first = ctx.repos.libraries.list()[0];
           if (first) ctx.repos.libraries.update(first.id, { name: String(req.body.config.libraryName).trim().slice(0, 100) });
@@ -219,7 +245,14 @@ export const systemRoutes =
       return {
         user:
           p.kind === 'user' && me
-            ? { id: me.id, username: me.username, role: me.role, displayName: me.display_name, email: me.email, avatarUrl: avatarUrl(me.id, ctx.repos.users.avatarSha256(me.id)) }
+            ? {
+                id: me.id,
+                username: me.username,
+                role: me.role,
+                displayName: me.display_name,
+                email: me.email,
+                avatarUrl: avatarUrl(me.id, ctx.repos.users.avatarSha256(me.id)),
+              }
             : null,
         groups: p.kind === 'user' ? ctx.repos.groups.groupsOf(p.userId).map((g) => ({ id: g.id, name: g.name })) : [],
         users,
@@ -235,7 +268,13 @@ export const systemRoutes =
       '/api/account/password',
       {
         config: { auth: 'session', rateLimit: { max: 10, timeWindow: '1 minute' } },
-        schema: { body: z.object({ currentPassword: z.string(), newPassword: z.string(), username: z.string().trim().min(1).max(100).optional() }) },
+        schema: {
+          body: z.object({
+            currentPassword: z.string(),
+            newPassword: z.string(),
+            username: z.string().trim().min(1).max(100).optional(),
+          }),
+        },
       },
       async (req, reply) => {
         const p = req.principal!;
@@ -309,25 +348,44 @@ export const systemRoutes =
     app.get('/api/update-check', { schema: { hide: true } }, async () => {
       if (!latest || Date.now() - latest.at > 6 * 3600_000) {
         try {
-          const res = await request<{ tag_name?: string; html_url?: string }>('https://api.github.com/repos/clusterzx/paperless-ai/releases/latest', {
-            headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'paperless-ai' },
-            timeoutMs: 8000,
-          });
+          const res = await request<{ tag_name?: string; html_url?: string }>(
+            'https://api.github.com/repos/clusterzx/paperless-ai/releases/latest',
+            {
+              headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'paperless-ai' },
+              timeoutMs: 8000,
+            },
+          );
           latest = { at: Date.now(), version: res?.tag_name?.replace(/^v/, '') ?? null, url: res?.html_url ?? null };
         } catch {
           latest = { at: Date.now(), version: null, url: null };
         }
       }
-      return { current: ctx.version, latest: latest.version, url: latest.url, updateAvailable: Boolean(latest.version && compareVersions(latest.version, ctx.version) > 0) };
+      return {
+        current: ctx.version,
+        latest: latest.version,
+        url: latest.url,
+        updateAvailable: Boolean(latest.version && compareVersions(latest.version, ctx.version) > 0),
+      };
     });
 
-    const debugResources = ['documents', 'tags', 'correspondents', 'document_types', 'custom_fields', 'ui_settings', 'statistics'] as const;
+    const debugResources = [
+      'documents',
+      'tags',
+      'correspondents',
+      'document_types',
+      'custom_fields',
+      'ui_settings',
+      'statistics',
+    ] as const;
     app.get(
       '/api/debug/paperless/:resource',
       { config: { auth: 'session' }, schema: { params: z.object({ resource: z.enum(debugResources) }) } },
       async (req) => {
         const r = req.params.resource;
-        const query = r === 'ui_settings' || r === 'statistics' ? undefined : { page_size: 25, ...(r === 'documents' ? { truncate_content: true } : {}) };
+        const query =
+          r === 'ui_settings' || r === 'statistics'
+            ? undefined
+            : { page_size: 25, ...(r === 'documents' ? { truncate_content: true } : {}) };
         // Companion mode only: raw Paperless-ngx API answers for troubleshooting.
         return ctx.paperless().req(`/${r}/`, { query });
       },
@@ -354,7 +412,15 @@ export function archiveInfo(ctx: AppContext): ArchiveInfo | null {
     const base = (ctx.cfg.paperless.publicUrl || ctx.cfg.paperless.url).replace(/\/+$/, '');
     const trashUrl = backend.capabilities.trash === 'external' && base ? `${base}/trash` : null;
     const officeDocuments = backend.kind === 'builtin' ? ctx.cfg.archive.builtin.office.enabled : true;
-    return { mode: backend.kind, label: backend.label, capabilities: backend.capabilities, trashUrl, officeDocuments };
+    const shareLinks = backend.kind === 'builtin' && ctx.cfg.archive.builtin.shareLinks;
+    return {
+      mode: backend.kind,
+      label: backend.label,
+      capabilities: backend.capabilities,
+      trashUrl,
+      officeDocuments,
+      shareLinks,
+    };
   } catch {
     return null;
   }

@@ -1,14 +1,48 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'wouter';
-import { ArrowLeft, Download, ExternalLink, FileText, History, MessageSquareText, Files, Play, Save, ScanText, Scissors, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Download,
+  ExternalLink,
+  FileText,
+  History,
+  MessageSquareText,
+  Files,
+  Play,
+  Save,
+  ScanText,
+  Scissors,
+  Share2,
+  Sparkles,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
 import type { ActivityItem, DocumentDetail, StoragePathInfo } from '@shared/api';
 import { Page } from '../components/Layout';
-import { Alert, Badge, Button, Card, EmptyState, Field, Input, LinkButton, Select, Skeleton, Tabs, TagInput, tabPanelProps, Textarea, useConfirm, useToast } from '../components/ui';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  Input,
+  LinkButton,
+  Select,
+  Skeleton,
+  Tabs,
+  TagInput,
+  tabPanelProps,
+  Textarea,
+  useConfirm,
+  useToast,
+} from '../components/ui';
 import { ChatScroll, Composer, MessageView, useChatStream } from '../components/chat';
 import { StatusIcon, useArchive } from '../components/documents';
 import { VersionsPanel } from '../components/versions';
 import { RunWorkflowModal } from '../components/workflowEditor';
 import { editablePdf, PageEditorModal, SplitModal } from '../components/pdfEditor';
+import { ShareModal } from '../components/shareLinks';
 import { NotesPanel } from '../components/notes';
 import { ApiError, del, errorMessage, get, patch, post } from '../lib/api';
 import { useAsync, useUnsavedChanges } from '../lib/hooks';
@@ -99,7 +133,15 @@ function Viewer({ doc }: { doc: DocumentDetail }) {
   );
 }
 
-function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: MetadataLookup & { reload: () => void }; onSaved: (d: DocumentDetail) => void }) {
+function DetailsForm({
+  doc,
+  meta,
+  onSaved,
+}: {
+  doc: DocumentDetail;
+  meta: MetadataLookup & { reload: () => void };
+  onSaved: (d: DocumentDetail) => void;
+}) {
   const toast = useToast();
   const original = useMemo(() => draftOf(doc, meta), [doc, meta]);
   const [draft, setDraft] = useState<Draft>(original);
@@ -112,7 +154,10 @@ function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: Metada
   const set = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
   // Storage paths of the document's library (folder view, built-in archive).
   const builtin = doc.library_id != null;
-  const storagePaths = useAsync((signal) => (builtin ? get<StoragePathInfo[]>('/api/storage-paths', signal) : Promise.resolve([] as StoragePathInfo[])), [builtin]);
+  const storagePaths = useAsync(
+    (signal) => (builtin ? get<StoragePathInfo[]>('/api/storage-paths', signal) : Promise.resolve([] as StoragePathInfo[])),
+    [builtin],
+  );
   const pathsOfLibrary = (storagePaths.data ?? []).filter((sp) => sp.libraryId === doc.library_id);
   const save = async () => {
     setBusy(true);
@@ -153,7 +198,12 @@ function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: Metada
           <Input type="number" min={0} value={draft.asn} onChange={(e) => set({ asn: e.target.value })} disabled={readOnly} />
         </Field>
         <Field label="Correspondent">
-          <Input list="doc-correspondents" value={draft.correspondent} onChange={(e) => set({ correspondent: e.target.value })} disabled={readOnly} />
+          <Input
+            list="doc-correspondents"
+            value={draft.correspondent}
+            onChange={(e) => set({ correspondent: e.target.value })}
+            disabled={readOnly}
+          />
           <datalist id="doc-correspondents">
             {meta.correspondents.map((c) => (
               <option key={c.id} value={c.name} />
@@ -161,7 +211,12 @@ function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: Metada
           </datalist>
         </Field>
         <Field label="Document type">
-          <Input list="doc-types" value={draft.documentType} onChange={(e) => set({ documentType: e.target.value })} disabled={readOnly} />
+          <Input
+            list="doc-types"
+            value={draft.documentType}
+            onChange={(e) => set({ documentType: e.target.value })}
+            disabled={readOnly}
+          />
           <datalist id="doc-types">
             {meta.documentTypes.map((c) => (
               <option key={c.id} value={c.name} />
@@ -182,7 +237,12 @@ function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: Metada
         )}
       </div>
       <Field label="Tags">
-        <TagInput value={draft.tags} onChange={(tags) => set({ tags })} suggestions={meta.tags.map((t) => t.name)} disabled={readOnly} />
+        <TagInput
+          value={draft.tags}
+          onChange={(tags) => set({ tags })}
+          suggestions={meta.tags.map((t) => t.name)}
+          disabled={readOnly}
+        />
       </Field>
       {Object.keys(draft.fields).length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2">
@@ -190,7 +250,12 @@ function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: Metada
             const def = meta.customFields.find((c) => c.name === name);
             return (
               <Field key={name} label={name} className={def?.data_type === 'longtext' ? 'sm:col-span-2' : undefined}>
-                <CustomFieldInput field={def} value={value} onChange={(v) => set({ fields: { ...draft.fields, [name]: v } })} disabled={readOnly} />
+                <CustomFieldInput
+                  field={def}
+                  value={value}
+                  onChange={(v) => set({ fields: { ...draft.fields, [name]: v } })}
+                  disabled={readOnly}
+                />
               </Field>
             );
           })}
@@ -198,7 +263,12 @@ function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: Metada
       )}
       {!readOnly && unusedFields.length > 0 && (
         <div className="flex items-center gap-2">
-          <select className="input h-8 w-auto text-sm" value={newField} onChange={(e) => setNewField(e.target.value)} aria-label="Add custom field">
+          <select
+            className="input h-8 w-auto text-sm"
+            value={newField}
+            onChange={(e) => setNewField(e.target.value)}
+            aria-label="Add custom field"
+          >
             <option value="">Add a custom field…</option>
             {unusedFields.map((f) => (
               <option key={f.id} value={f.name}>
@@ -240,7 +310,11 @@ function ActivityList({ docId, version, onChanged }: { docId: number; version: s
   const undo = async (item: ActivityItem) => {
     if (!item.undo) return;
     const message =
-      item.kind === 'version' ? 'The version that was current before becomes current again.' : item.kind === 'deleted' ? 'The document is restored from the trash.' : 'The previous values are restored.';
+      item.kind === 'version'
+        ? 'The version that was current before becomes current again.'
+        : item.kind === 'deleted'
+          ? 'The document is restored from the trash.'
+          : 'The previous values are restored.';
     if (!(await confirm({ title: 'Undo this change?', message, confirmLabel: 'Undo', danger: true }))) return;
     const eventUndo = (force: boolean) => post(`/api/documents/${docId}/events/${item.undo!.id}/undo`, { force });
     try {
@@ -251,7 +325,8 @@ function ActivityList({ docId, version, onChanged }: { docId: number; version: s
         } catch (err) {
           // Changed again since then: the later change would be overwritten – ask first.
           if (!(err instanceof ApiError && err.body?.code === 'undo_conflict')) throw err;
-          if (!(await confirm({ title: 'Undo anyway?', message: err.message, confirmLabel: 'Undo anyway', danger: true }))) return;
+          if (!(await confirm({ title: 'Undo anyway?', message: err.message, confirmLabel: 'Undo anyway', danger: true })))
+            return;
           await eventUndo(true);
         }
       }
@@ -269,7 +344,12 @@ function ActivityList({ docId, version, onChanged }: { docId: number; version: s
     <ol className="relative space-y-4 border-l border-border pl-5">
       {activity.data.map((a, i) => (
         <li key={i} className="relative">
-          <span className={cn('absolute top-1.5 -left-[25px] size-2.5 rounded-full ring-4 ring-surface', a.kind === 'ai' ? 'bg-accent' : a.kind === 'ocr' ? 'bg-info' : a.kind === 'workflow' ? 'bg-success' : 'bg-muted')} />
+          <span
+            className={cn(
+              'absolute top-1.5 -left-[25px] size-2.5 rounded-full ring-4 ring-surface',
+              a.kind === 'ai' ? 'bg-accent' : a.kind === 'ocr' ? 'bg-info' : a.kind === 'workflow' ? 'bg-success' : 'bg-muted',
+            )}
+          />
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className={cn('font-medium', a.reverted && 'line-through opacity-60')}>{a.title}</span>
             {a.reverted && <Badge tone="warn">undone</Badge>}
@@ -282,7 +362,8 @@ function ActivityList({ docId, version, onChanged }: { docId: number; version: s
             <ul className="mt-1.5 space-y-0.5 text-xs">
               {a.details.map((d, j) => (
                 <li key={j}>
-                  <span className="text-muted">{d.field}:</span> <span className="text-faint line-through">{show(d.before)}</span> → <span>{show(d.after)}</span>
+                  <span className="text-muted">{d.field}:</span> <span className="text-faint line-through">{show(d.before)}</span>{' '}
+                  → <span>{show(d.after)}</span>
                 </li>
               ))}
             </ul>
@@ -340,6 +421,7 @@ export default function DocumentPage() {
   });
   const [runWorkflow, setRunWorkflow] = useState(false);
   const [pdfEdit, setPdfEdit] = useState<'pages' | 'split' | null>(null);
+  const [sharing, setSharing] = useState(false);
   const doc = useAsync((signal) => get<DocumentDetail>(`/api/documents/${id}`, signal), [id]);
   useLiveEvents((e) => {
     if ('id' in e && e.id === id && e.type !== 'document.deleted') void doc.reload();
@@ -384,7 +466,11 @@ export default function DocumentPage() {
     <Page wide>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <button type="button" onClick={() => window.history.length > 1 ? window.history.back() : navigate('/documents')} className="mb-1 inline-flex items-center gap-1 text-sm text-muted hover:text-fg">
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? window.history.back() : navigate('/documents'))}
+            className="mb-1 inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
+          >
             <ArrowLeft className="size-4" /> Documents
           </button>
           {d ? (
@@ -394,7 +480,11 @@ export default function DocumentPage() {
                 <span>#{d.id}</span>
                 <span>{formatDate(d.created)}</span>
                 {d.correspondent && <span>{meta.correspondentName(d.correspondent)}</span>}
-                {d.page_count ? <span>{d.page_count} page{d.page_count === 1 ? '' : 's'}</span> : null}
+                {d.page_count ? (
+                  <span>
+                    {d.page_count} page{d.page_count === 1 ? '' : 's'}
+                  </span>
+                ) : null}
                 <span className="inline-flex items-center gap-1">
                   <StatusIcon status={d.status ?? null} />
                 </span>
@@ -411,9 +501,18 @@ export default function DocumentPage() {
                 {archive.label}
               </LinkButton>
             )}
-            <LinkButton href={`/api/documents/${id}/file?original=true&inline=false`} variant="ghost" icon={<Download className="size-4" />}>
+            <LinkButton
+              href={`/api/documents/${id}/file?original=true&inline=false`}
+              variant="ghost"
+              icon={<Download className="size-4" />}
+            >
               Download
             </LinkButton>
+            {canEdit && archive?.shareLinks && d.library_id != null && (
+              <Button variant="ghost" icon={<Share2 className="size-4" />} onClick={() => setSharing(true)}>
+                Share
+              </Button>
+            )}
             {canEdit && (
               <Button variant="ghost" icon={<Sparkles className="size-4" />} onClick={() => analyse(false)}>
                 Analyse again
@@ -460,8 +559,17 @@ export default function DocumentPage() {
             tabs={[
               { id: 'details', label: 'Details' },
               { id: 'text', label: 'Text' },
-              ...(archive?.capabilities.fileVersions ? [{ id: 'versions' as const, label: d?.current_version && d.current_version > 1 ? `Versions (${d.current_version})` : 'Versions' }] : []),
-              ...(d?.library_id != null ? [{ id: 'notes' as const, label: d.note_count ? `Notes (${d.note_count})` : 'Notes' }] : []),
+              ...(archive?.capabilities.fileVersions
+                ? [
+                    {
+                      id: 'versions' as const,
+                      label: d?.current_version && d.current_version > 1 ? `Versions (${d.current_version})` : 'Versions',
+                    },
+                  ]
+                : []),
+              ...(d?.library_id != null
+                ? [{ id: 'notes' as const, label: d.note_count ? `Notes (${d.note_count})` : 'Notes' }]
+                : []),
               { id: 'activity', label: 'Activity' },
               { id: 'chat', label: 'Chat', icon: <MessageSquareText className="size-4" /> },
             ]}
@@ -473,14 +581,25 @@ export default function DocumentPage() {
               <DetailsForm doc={d} meta={meta} onSaved={(n) => doc.setData(n)} />
             ) : tab === 'text' ? (
               d.content ? (
-                <Textarea readOnly value={d.content} className="h-[55vh] font-mono text-xs leading-relaxed" aria-label="Text of the document" />
+                <Textarea
+                  readOnly
+                  value={d.content}
+                  className="h-[55vh] font-mono text-xs leading-relaxed"
+                  aria-label="Text of the document"
+                />
               ) : (
                 <EmptyState icon={<FileText className="size-6" />} title="No text yet">
                   The text is extracted when the document is read (text layer or OCR).
                 </EmptyState>
               )
             ) : tab === 'versions' ? (
-              <VersionsPanel docId={id} canEdit={canEdit} isOwner={d.role === 'owner' || (!d.role && session?.user?.role === 'admin')} revision={d.modified} onChanged={() => void doc.reload()} />
+              <VersionsPanel
+                docId={id}
+                canEdit={canEdit}
+                isOwner={d.role === 'owner' || (!d.role && session?.user?.role === 'admin')}
+                revision={d.modified}
+                onChanged={() => void doc.reload()}
+              />
             ) : tab === 'notes' ? (
               <NotesPanel docId={id} canEdit={canEdit} revision={d.modified} onChanged={() => void doc.reload()} />
             ) : tab === 'activity' ? (
@@ -492,6 +611,7 @@ export default function DocumentPage() {
         </Card>
       </div>
       {runWorkflow && <RunWorkflowModal documentIds={[id]} onClose={() => setRunWorkflow(false)} />}
+      {sharing && d && <ShareModal doc={d} onClose={() => setSharing(false)} />}
       {pdfEdit === 'pages' && d && <PageEditorModal doc={d} onClose={() => setPdfEdit(null)} onSaved={() => void doc.reload()} />}
       {pdfEdit === 'split' && d && (
         <SplitModal

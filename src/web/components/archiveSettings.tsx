@@ -111,6 +111,13 @@ export function ArchiveSection({
             label="Members may create libraries"
             description="Otherwise only administrators can."
           />
+          <Switch
+            checked={b.shareLinks}
+            onChange={(v) => set('archive.builtin.shareLinks', v)}
+            label="Share links"
+            description="Editors can give a document to people without an account: a secret, public link, ending after a time or valid until revoked. Off: no new links, and existing ones stop working."
+            locked={locked['archive.builtin.shareLinks']}
+          />
         </div>
       </Card>
 

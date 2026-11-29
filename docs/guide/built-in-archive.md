@@ -14,6 +14,15 @@ Files are stored content-addressed in `data/library` – or on another disk with
 
 *Notes* on the document page: short remarks with author and time (“paid on 2 April”, “cancellation period 3 months”). Editors of the library add them; the author, owners of the library and administrators delete them. Notes are found by the search, shown in the apps for Paperless-ngx (`/ngx/api/documents/:id/notes/`) and taken over when moving from Paperless-ngx.
 
+## Share links
+
+*Share* on the document page (editors of the library) gives a document to someone without an account: a secret address `https://<your address>/share/<random>` that opens the file – the PDF as shown, or the original file. The link ends after 1, 7, 30 days or a year, or stays valid until it is revoked. The dialog lists the links of the document with how often each was opened; *Revoke* stops one at once.
+
+- A link works only while the document exists (not in the trash) and *Settings → Archive → Share links* is on – switching it off stops every link (`PAPERLESS_AI_SHARE_LINKS=false`).
+- Whoever has the address can open the document: send it only to the person it is meant for. The address cannot be guessed (32 random bytes); requests are limited to 60 per minute and address. Creating and revoking are recorded in the audit log.
+- Behind a reverse proxy, set the public address (*Settings → Sign-in*, `PAPERLESS_AI_URL`) so the links carry it; and `/share/` must be reachable from where the people you share with are.
+- API: `GET/POST /api/documents/:id/share-links`, `DELETE /api/share-links/:id`; the apps for Paperless-ngx use `/ngx/api/share_links/` (their links point to `/ngx/share/<slug>`, which works too).
+
 ## Editing PDFs
 
 On the document page (editors of the library):
@@ -52,6 +61,7 @@ data/folders/Taxes/2024/Tax office – Assessment 2023.pdf
 | `PAPERLESS_AI_FOLDER_VIEW`, `PAPERLESS_AI_FOLDER_VIEW_DIR` | [folder view](#folder-view) on/off and its folder (default `data/folders`) |
 | `PAPERLESS_AI_FOLDER_VIEW_TEMPLATE` (or `PAPERLESS_FILENAME_FORMAT`) | template of the folder view |
 | `PAPERLESS_AI_CONSUME_POLL` | seconds between two looks at the watch folders (default `10`) |
+| `PAPERLESS_AI_SHARE_LINKS` | `false`: no [share links](#share-links) (default `true`) |
 | `PAPERLESS_AI_MAIL_POLL` | minutes between two checks of the e-mail accounts (default `5`) |
 | `PAPERLESS_AI_MAIL_OAUTH_MICROSOFT_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT` / `PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | apps for the [e-mail sign-in with Microsoft or Google](intake.md#e-mail-sign-in-with-microsoft-or-google) |
 | `PAPERLESS_AI_MAX_UPLOAD_MB` | largest file (default `200`) |

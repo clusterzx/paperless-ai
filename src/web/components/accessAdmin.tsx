@@ -3,8 +3,32 @@
  */
 import { useState } from 'react';
 import { Ban, Check, Copy, KeyRound, Plus, ScrollText, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
-import { API_SCOPES, type ApiKeyInfo, type ApiScope, type AuditEntryInfo, type GroupInfo, type LibraryInfo, type UserInfo } from '@shared/api';
-import { Alert, Avatar, Badge, Button, Card, CopySnippet, EmptyState, Field, IconButton, Input, Modal, Select, Skeleton, useConfirm, useToast } from './ui';
+import {
+  API_SCOPES,
+  type ApiKeyInfo,
+  type ApiScope,
+  type AuditEntryInfo,
+  type GroupInfo,
+  type LibraryInfo,
+  type UserInfo,
+} from '@shared/api';
+import {
+  Alert,
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  CopySnippet,
+  EmptyState,
+  Field,
+  IconButton,
+  Input,
+  Modal,
+  Select,
+  Skeleton,
+  useConfirm,
+  useToast,
+} from './ui';
 import { AvatarEditor } from './avatarEditor';
 import { del, errorMessage, get, patch, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
@@ -55,9 +79,21 @@ const PRESETS: { label: string; scopes: ApiScope[] }[] = [
 /** How to connect an MCP client with the new key. */
 function McpSetup({ apiKey }: { apiKey: string }) {
   const url = `${window.location.origin}/mcp`;
-  const http = JSON.stringify({ mcpServers: { 'paperless-ai': { type: 'http', url, headers: { Authorization: `Bearer ${apiKey}` } } } }, null, 2);
+  const http = JSON.stringify(
+    { mcpServers: { 'paperless-ai': { type: 'http', url, headers: { Authorization: `Bearer ${apiKey}` } } } },
+    null,
+    2,
+  );
   const stdio = JSON.stringify(
-    { mcpServers: { 'paperless-ai': { command: 'node', args: ['/path/to/paperless-ai-mcp.mjs'], env: { PAPERLESS_AI_URL: window.location.origin, PAPERLESS_AI_API_KEY: apiKey } } } },
+    {
+      mcpServers: {
+        'paperless-ai': {
+          command: 'node',
+          args: ['/path/to/paperless-ai-mcp.mjs'],
+          env: { PAPERLESS_AI_URL: window.location.origin, PAPERLESS_AI_API_KEY: apiKey },
+        },
+      },
+    },
     null,
     2,
   );
@@ -65,7 +101,8 @@ function McpSetup({ apiKey }: { apiKey: string }) {
     <div className="space-y-2 text-xs">
       <div className="font-medium text-sm">Connect an AI agent</div>
       <p className="text-muted">
-        Clients that speak MCP over HTTP (Claude Code, Cursor, OpenCode …): the address <code className="kbd">{url}</code> with the key as Bearer token.
+        Clients that speak MCP over HTTP (Claude Code, Cursor, OpenCode …): the address <code className="kbd">{url}</code> with
+        the key as Bearer token.
       </p>
       <CopySnippet text={http} />
       <p className="text-muted">
@@ -82,7 +119,19 @@ function McpSetup({ apiKey }: { apiKey: string }) {
 
 // ---------------------------------------------------------------- users
 
-function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: UserInfo | null; groups: GroupInfo[]; onClose: () => void; onSaved: () => void; onAvatarChanged?: () => void }) {
+function UserModal({
+  user,
+  groups,
+  onClose,
+  onSaved,
+  onAvatarChanged,
+}: {
+  user: UserInfo | null;
+  groups: GroupInfo[];
+  onClose: () => void;
+  onSaved: () => void;
+  onAvatarChanged?: () => void;
+}) {
   const toast = useToast();
   const { session, refresh } = useSession();
   const [avatar, setAvatar] = useState(user?.avatarUrl ?? null);
@@ -98,13 +147,22 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
     setBusy(true);
     setError(null);
     try {
-      const body = { username: username.trim(), displayName: displayName.trim() || null, email: email.trim() || null, role, ...(password ? { password } : {}) };
+      const body = {
+        username: username.trim(),
+        displayName: displayName.trim() || null,
+        email: email.trim() || null,
+        role,
+        ...(password ? { password } : {}),
+      };
       const saved = user ? await patch<UserInfo>(`/api/users/${user.id}`, body) : await post<UserInfo>('/api/users', body);
       // Group memberships are stored on the groups.
       for (const g of groups.filter((x) => !x.sso)) {
         const has = g.members.includes(saved.id);
         const wants = memberOf.includes(g.id);
-        if (has !== wants) await patch(`/api/groups/${g.id}`, { members: wants ? [...g.members, saved.id] : g.members.filter((m) => m !== saved.id) });
+        if (has !== wants)
+          await patch(`/api/groups/${g.id}`, {
+            members: wants ? [...g.members, saved.id] : g.members.filter((m) => m !== saved.id),
+          });
       }
       toast.success(user ? 'User saved' : 'User created');
       // The header and the dashboard show the own name from the session.
@@ -153,7 +211,10 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
           <Field label="User name">
             <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
           </Field>
-          <Field label="Role" hint={role === 'admin' ? 'Settings, users and all administration.' : 'Documents of their libraries, Ask, calendar.'}>
+          <Field
+            label="Role"
+            hint={role === 'admin' ? 'Settings, users and all administration.' : 'Documents of their libraries, Ask, calendar.'}
+          >
             <Select value={role} onChange={(e) => setRole(e.target.value as 'admin' | 'member')}>
               <option value="member">Member</option>
               <option value="admin">Administrator</option>
@@ -168,7 +229,11 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
         </div>
         <Field
           label={user ? 'New password' : 'Password'}
-          hint={user ? 'Leave empty to keep the password. Setting one signs the user out everywhere.' : 'Leave empty for accounts that only sign in with single sign-on.'}
+          hint={
+            user
+              ? 'Leave empty to keep the password. Setting one signs the user out everywhere.'
+              : 'Leave empty for accounts that only sign in with single sign-on.'
+          }
         >
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
         </Field>
@@ -199,7 +264,17 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
   );
 }
 
-function GroupModal({ group, users, onClose, onSaved }: { group: GroupInfo | null; users: UserInfo[]; onClose: () => void; onSaved: () => void }) {
+function GroupModal({
+  group,
+  users,
+  onClose,
+  onSaved,
+}: {
+  group: GroupInfo | null;
+  users: UserInfo[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const toast = useToast();
   const [name, setName] = useState(group?.name ?? '');
   const [members, setMembers] = useState<number[]>(group?.members ?? []);
@@ -243,8 +318,15 @@ function GroupModal({ group, users, onClose, onSaved }: { group: GroupInfo | nul
         <Field label="Members" hint="Groups can be members of libraries – everyone in the group gets the role.">
           <div className="max-h-64 space-y-1 overflow-y-auto rounded-xl border border-border p-2">
             {users.map((u) => (
-              <label key={u.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-surface-2">
-                <input type="checkbox" checked={members.includes(u.id)} onChange={(e) => setMembers((m) => (e.target.checked ? [...m, u.id] : m.filter((x) => x !== u.id)))} />
+              <label
+                key={u.id}
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-surface-2"
+              >
+                <input
+                  type="checkbox"
+                  checked={members.includes(u.id)}
+                  onChange={(e) => setMembers((m) => (e.target.checked ? [...m, u.id] : m.filter((x) => x !== u.id)))}
+                />
                 {u.displayName || u.username}
                 {u.displayName && <span className="text-muted">({u.username})</span>}
               </label>
@@ -277,7 +359,15 @@ export function UsersTab() {
     }
   };
   const remove = async (u: UserInfo) => {
-    if (!(await confirm({ title: `Delete ${u.username}?`, message: 'The account, its API keys and its library memberships are removed.', confirmLabel: 'Delete', danger: true }))) return;
+    if (
+      !(await confirm({
+        title: `Delete ${u.username}?`,
+        message: 'The account, its API keys and its library memberships are removed.',
+        confirmLabel: 'Delete',
+        danger: true,
+      }))
+    )
+      return;
     try {
       await del(`/api/users/${u.id}`);
       toast.success('User deleted');
@@ -287,7 +377,15 @@ export function UsersTab() {
     }
   };
   const removeGroup = async (g: GroupInfo) => {
-    if (!(await confirm({ title: `Delete the group ${g.name}?`, message: 'Its library memberships are removed as well.', confirmLabel: 'Delete', danger: true }))) return;
+    if (
+      !(await confirm({
+        title: `Delete the group ${g.name}?`,
+        message: 'Its library memberships are removed as well.',
+        confirmLabel: 'Delete',
+        danger: true,
+      }))
+    )
+      return;
     try {
       await del(`/api/groups/${g.id}`);
       reload();
@@ -372,7 +470,12 @@ export function UsersTab() {
             {groupList.map((g) => (
               <li key={g.id} className="flex items-center gap-3 px-5 py-3">
                 <div className="min-w-0 flex-1">
-                  <button type="button" className="font-medium text-fg hover:underline disabled:no-underline" disabled={g.sso} onClick={() => setEditGroup(g)}>
+                  <button
+                    type="button"
+                    className="font-medium text-fg hover:underline disabled:no-underline"
+                    disabled={g.sso}
+                    onClick={() => setEditGroup(g)}
+                  >
                     {g.name}
                   </button>
                   {g.sso && (
@@ -396,15 +499,40 @@ export function UsersTab() {
           </ul>
         )}
       </Card>
-      {editUser && <UserModal user={editUser === 'new' ? null : editUser} groups={groupList} onClose={() => setEditUser(null)} onSaved={reload} onAvatarChanged={reload} />}
-      {editGroup && <GroupModal group={editGroup === 'new' ? null : editGroup} users={userList} onClose={() => setEditGroup(null)} onSaved={reload} />}
+      {editUser && (
+        <UserModal
+          user={editUser === 'new' ? null : editUser}
+          groups={groupList}
+          onClose={() => setEditUser(null)}
+          onSaved={reload}
+          onAvatarChanged={reload}
+        />
+      )}
+      {editGroup && (
+        <GroupModal
+          group={editGroup === 'new' ? null : editGroup}
+          users={userList}
+          onClose={() => setEditGroup(null)}
+          onSaved={reload}
+        />
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- API keys
 
-function NewKeyModal({ onClose, onCreated, isAdmin, libraries }: { onClose: () => void; onCreated: () => void; isAdmin: boolean; libraries: LibraryInfo[] }) {
+function NewKeyModal({
+  onClose,
+  onCreated,
+  isAdmin,
+  libraries,
+}: {
+  onClose: () => void;
+  onCreated: () => void;
+  isAdmin: boolean;
+  libraries: LibraryInfo[];
+}) {
   const toast = useToast();
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<ApiScope[]>(['read']);
@@ -472,8 +600,8 @@ function NewKeyModal({ onClose, onCreated, isAdmin, libraries }: { onClose: () =
             </Button>
           </div>
           <p className="text-xs text-muted">
-            Send it in the <code className="kbd">x-api-key</code> header, as <code className="kbd">Authorization: Bearer …</code> or – for apps made for Paperless-ngx –
-            as <code className="kbd">Authorization: Token …</code>.
+            Send it in the <code className="kbd">x-api-key</code> header, as <code className="kbd">Authorization: Bearer …</code>{' '}
+            or – for apps made for Paperless-ngx – as <code className="kbd">Authorization: Token …</code>.
           </p>
           {scopes.includes('mcp') && <McpSetup apiKey={key} />}
         </div>
@@ -483,11 +611,21 @@ function NewKeyModal({ onClose, onCreated, isAdmin, libraries }: { onClose: () =
           <Field label="Name" hint="What uses the key – e.g. “Scanner”, “Browser extension”.">
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="Permissions" hint="A key can never do more than your own account – in each library, your role there applies too.">
+          <Field
+            label="Permissions"
+            hint="A key can never do more than your own account – in each library, your role there applies too."
+          >
             <div className="space-y-3">
               <div className="flex flex-wrap gap-1.5">
                 {PRESETS.map((p) => (
-                  <Button key={p.label} size="sm" variant={p.scopes.length === scopes.length && p.scopes.every((s) => scopes.includes(s)) ? 'subtle' : 'secondary'} onClick={() => setScopes(p.scopes)}>
+                  <Button
+                    key={p.label}
+                    size="sm"
+                    variant={
+                      p.scopes.length === scopes.length && p.scopes.every((s) => scopes.includes(s)) ? 'subtle' : 'secondary'
+                    }
+                    onClick={() => setScopes(p.scopes)}
+                  >
                     {p.label}
                   </Button>
                 ))}
@@ -531,7 +669,11 @@ function NewKeyModal({ onClose, onCreated, isAdmin, libraries }: { onClose: () =
               <div className="grid gap-1.5 sm:grid-cols-2">
                 {libraries.map((l) => (
                   <label key={l.id} className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={libraryIds.includes(l.id)} onChange={(e) => setLibraryIds((x) => (e.target.checked ? [...x, l.id] : x.filter((y) => y !== l.id)))} />
+                    <input
+                      type="checkbox"
+                      checked={libraryIds.includes(l.id)}
+                      onChange={(e) => setLibraryIds((x) => (e.target.checked ? [...x, l.id] : x.filter((y) => y !== l.id)))}
+                    />
                     {l.name}
                   </label>
                 ))}
@@ -559,12 +701,23 @@ export function ApiKeysCard() {
   const keys = useAsync((signal) => get<ApiKeyInfo[]>('/api/me/api-keys', signal), []);
   // Built-in archive: the libraries the user belongs to (a key can be limited to some of them).
   const withLibraries = Boolean(session?.archive?.capabilities.libraries);
-  const libraries = useAsync((signal) => (withLibraries ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])), [withLibraries]);
+  const libraries = useAsync(
+    (signal) => (withLibraries ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
+    [withLibraries],
+  );
   const memberOf = (libraries.data ?? []).filter((l) => l.role !== null).sort((a, b) => a.id - b.id);
   const libraryName = (id: number) => memberOf.find((l) => l.id === id)?.name ?? `#${id}`;
   const [creating, setCreating] = useState(false);
   const revoke = async (k: ApiKeyInfo) => {
-    if (!(await confirm({ title: `Revoke “${k.name}”?`, message: 'Everything using the key loses access at once.', confirmLabel: 'Revoke', danger: true }))) return;
+    if (
+      !(await confirm({
+        title: `Revoke “${k.name}”?`,
+        message: 'Everything using the key loses access at once.',
+        confirmLabel: 'Revoke',
+        danger: true,
+      }))
+    )
+      return;
     try {
       await del(`/api/me/api-keys/${k.id}`);
       void keys.reload();
@@ -621,7 +774,14 @@ export function ApiKeysCard() {
           ))}
         </ul>
       )}
-      {creating && <NewKeyModal isAdmin={session?.user?.role === 'admin'} libraries={memberOf} onClose={() => setCreating(false)} onCreated={() => void keys.reload()} />}
+      {creating && (
+        <NewKeyModal
+          isAdmin={session?.user?.role === 'admin'}
+          libraries={memberOf}
+          onClose={() => setCreating(false)}
+          onCreated={() => void keys.reload()}
+        />
+      )}
     </Card>
   );
 }
@@ -646,14 +806,28 @@ const ACTION_LABEL: Record<string, string> = {
   'library.changed': 'changed the library',
   'library.deleted': 'deleted the library',
   'library.members_changed': 'changed the members of',
+  'document.shared': 'created a share link for',
+  'document.share_revoked': 'revoked a share link of',
 };
 
 export function AuditLogCard() {
   const [before, setBefore] = useState<number | null>(null);
-  const log = useAsync((signal) => get<AuditEntryInfo[]>(`/api/audit-log?limit=100${before ? `&before=${before}` : ''}`, signal), [before]);
+  const log = useAsync(
+    (signal) => get<AuditEntryInfo[]>(`/api/audit-log?limit=100${before ? `&before=${before}` : ''}`, signal),
+    [before],
+  );
   return (
-    <Card title="Audit log" icon={<ScrollText className="size-4" />} description="Who changed users, groups, libraries, keys and settings." bodyClassName="p-0">
-      {log.error && <div className="p-5"><Alert tone="danger">{log.error}</Alert></div>}
+    <Card
+      title="Audit log"
+      icon={<ScrollText className="size-4" />}
+      description="Who changed users, groups, libraries, keys and settings."
+      bodyClassName="p-0"
+    >
+      {log.error && (
+        <div className="p-5">
+          <Alert tone="danger">{log.error}</Alert>
+        </div>
+      )}
       {!log.data ? (
         <Skeleton className="m-5 h-40" />
       ) : log.data.length === 0 ? (
@@ -662,7 +836,12 @@ export function AuditLogCard() {
         <>
           <ul className="divide-y divide-border text-sm">
             {log.data.map((e) => {
-              const name = typeof e.details.username === 'string' ? e.details.username : typeof e.details.name === 'string' ? e.details.name : (e.target ?? '');
+              const name =
+                typeof e.details.username === 'string'
+                  ? e.details.username
+                  : typeof e.details.name === 'string'
+                    ? e.details.name
+                    : (e.target ?? '');
               return (
                 <li key={e.id} className="flex flex-wrap items-baseline gap-x-2 px-5 py-2.5">
                   <span className="text-xs text-muted tabular-nums">{formatDate(e.at, true)}</span>

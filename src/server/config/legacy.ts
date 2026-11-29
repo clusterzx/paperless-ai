@@ -136,6 +136,7 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_ID', path: 'archive.builtin.mailOAuth.google.clientId', parse: s },
   { env: 'PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_SECRET', path: 'archive.builtin.mailOAuth.google.clientSecret', parse: s },
   { env: 'PAPERLESS_AI_FOLDER_VIEW', path: 'archive.builtin.folderView.enabled', parse: b },
+  { env: 'PAPERLESS_AI_SHARE_LINKS', path: 'archive.builtin.shareLinks', parse: b },
   { env: 'PAPERLESS_AI_FOLDER_VIEW_DIR', path: 'archive.builtin.folderView.dir', parse: s },
   { env: 'PAPERLESS_AI_FOLDER_VIEW_TEMPLATE', path: 'archive.builtin.folderView.template', parse: s },
   // As in Paperless-ngx.

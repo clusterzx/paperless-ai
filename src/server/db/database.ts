@@ -605,6 +605,27 @@ const MIGRATIONS: Migration[] = [
         ALTER TABLE intake_mail_accounts ADD COLUMN oauth_enc TEXT;
       `),
   },
+  {
+    version: 26,
+    name: 'share links',
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE lib_share_links (
+          id INTEGER PRIMARY KEY,
+          -- the secret part of the public address /share/<slug> (random, 32 bytes)
+          slug TEXT NOT NULL UNIQUE,
+          document_id INTEGER NOT NULL REFERENCES lib_documents(id) ON DELETE CASCADE,
+          created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER,
+          -- the archived PDF (if there is one) or the uploaded file
+          file_version TEXT NOT NULL DEFAULT 'archive' CHECK (file_version IN ('archive', 'original')),
+          downloads INTEGER NOT NULL DEFAULT 0,
+          last_access_at INTEGER
+        );
+        CREATE INDEX lib_share_links_document ON lib_share_links(document_id);
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {
