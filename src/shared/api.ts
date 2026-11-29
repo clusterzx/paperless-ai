@@ -283,6 +283,8 @@ export interface UploadResult {
   /** queued: received, being stored in the background (`background=true`) – the outcome follows as an intake event. */
   status: 'stored' | 'duplicate' | 'rejected' | 'failed' | 'forwarded' | 'queued';
   documentId?: number;
+  /** Split at separator pages (barcodes): all documents made of the file (documentId is the first). */
+  documentIds?: number[];
   taskId?: string;
   intakeId?: number;
   reason?: string;

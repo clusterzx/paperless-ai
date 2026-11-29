@@ -201,6 +201,27 @@ export const configSchema = z.object({
           webdav: bool(true),
           /** Share links: editors can give a document to people without an account (a public, secret address). */
           shareLinks: bool(true),
+          /**
+           * Barcodes on scanned PDFs, as in Paperless-ngx: separator pages split a stack into documents,
+           * ASN barcodes set the archive serial number, TAG barcodes add tags.
+           */
+          barcodes: z
+            .object({
+              /** Split at separator pages (a barcode with the text of `separator`). */
+              split: bool(false),
+              separator: z.string().trim().min(1).max(100).default('PATCHT'),
+              /** Keep the separator pages (as the first page of the next document) instead of removing them. */
+              keepSeparatorPages: bool(false),
+              /** A barcode "ASN00042" sets the archive serial number; with `split`, it also starts a new document. */
+              asn: bool(false),
+              asnPrefix: z.string().trim().min(1).max(20).default('ASN'),
+              /** A barcode "TAG:Invoice" adds the tag "Invoice". */
+              tags: bool(false),
+              tagPrefix: z.string().trim().min(1).max(40).default('TAG:'),
+              /** Only the first pages are read (0: all). */
+              maxPages: z.coerce.number().int().min(0).max(5000).default(0),
+            })
+            .prefault({}),
           /** Minutes between two checks of the e-mail accounts of the libraries. */
           mailPollMinutes: z.coerce.number().int().min(1).max(1440).default(5),
           /**

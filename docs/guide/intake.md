@@ -126,6 +126,26 @@ In Microsoft 365, IMAP has to be allowed for the mailbox (*Exchange admin center
 | `PAPERLESS_AI_MAIL_OAUTH_MICROSOFT_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT` | the app at Microsoft (tenant default `common`) |
 | `PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | the app at Google |
 
+## Barcodes
+
+*Settings → Archive → Barcodes* (off by default) reads barcodes on scanned PDFs and photos, whatever way they come in (upload, watch folders, e-mail, WebDAV, the apps). Code 128, 39, 93, EAN, ITF, Codabar, QR codes, Data Matrix, PDF417 and Aztec are read. It works like Paperless-ngx – the same sheets and labels keep working after moving over:
+
+- **Separator pages:** scan a whole stack at once and put a sheet with the barcode `PATCHT` (another text can be set) between two documents – each sheet starts the next document. The sheets are removed, or kept as the first page of the next document. Print sheets with a generator for Code 128 or QR codes, or use the patch code sheets of Paperless-ngx.
+- **Archive serial numbers:** a label `ASN00042` (prefix adjustable) sets the archive serial number 42. With splitting on, a page with an ASN label also starts a new document – stick a label on the first page of each document and scan the stack without separator sheets. An ASN that another document of the library has already is not used; a note on the document says so.
+- **Tags:** a barcode `TAG:Invoice` adds the tag *Invoice* (prefix adjustable). Barcodes on a separator sheet belong to the document after it.
+- The pages are read in the background (about 240 dpi); *Pages to read* limits it to the first pages when the codes are always there. The same scanned file again is recognised as a duplicate as a whole. Versions, split or merged documents and imports from Paperless-ngx are never split.
+
+The answer of an upload lists every document made of a file (`documentIds`).
+
+| Variable | Meaning |
+| --- | --- |
+| `PAPERLESS_AI_BARCODE_SPLIT` (or `PAPERLESS_CONSUMER_ENABLE_BARCODES`) | split at separator pages |
+| `PAPERLESS_AI_BARCODE_SEPARATOR` (or `PAPERLESS_CONSUMER_BARCODE_STRING`) | text of the separator barcode (default `PATCHT`) |
+| `PAPERLESS_CONSUMER_BARCODE_RETAIN_SPLIT_PAGES` | keep the separator pages |
+| `PAPERLESS_AI_BARCODE_ASN` (or `PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE`), `PAPERLESS_CONSUMER_ASN_BARCODE_PREFIX` | ASN barcodes and their prefix (default `ASN`) |
+| `PAPERLESS_AI_BARCODE_TAGS` (or `PAPERLESS_CONSUMER_ENABLE_TAG_BARCODE`) | TAG barcodes (prefix `TAG:`) |
+| `PAPERLESS_CONSUMER_BARCODE_MAX_PAGES` | pages to read (default `0`: all) |
+
 ## Phone
 
 - **Android:** open Paperless-AI in Chrome, sign in, menu → *Install app* (needs HTTPS). Share a PDF or photo → *Paperless-AI*: it goes to your default library.

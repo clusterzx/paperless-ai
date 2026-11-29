@@ -20,7 +20,11 @@ async function load(bytes: Uint8Array): Promise<PDFDocument> {
     return await PDFDocument.load(bytes, { updateMetadata: false });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new ArchiveError(/encrypt/i.test(msg) ? 'The PDF is encrypted – it cannot be edited' : `The PDF cannot be read: ${msg.slice(0, 200)}`, 400, 'invalid_pdf');
+    throw new ArchiveError(
+      /encrypt/i.test(msg) ? 'The PDF is encrypted – it cannot be edited' : `The PDF cannot be read: ${msg.slice(0, 200)}`,
+      400,
+      'invalid_pdf',
+    );
   }
 }
 
@@ -37,14 +41,19 @@ export async function pageCount(bytes: Uint8Array): Promise<number> {
   return (await load(bytes)).getPageCount();
 }
 
-/** A new PDF with these pages of the source, in this order, turned as given. */
-export async function editPages(bytes: Uint8Array, pages: PageEdit[]): Promise<Uint8Array> {
+/**
+ * A new PDF with these pages of the source, in this order, turned as given. `stable`: without the
+ * dates pdf-lib writes, so the same pages give the same file (recognised as a duplicate).
+ */
+export async function editPages(bytes: Uint8Array, pages: PageEdit[], opts: { stable?: boolean } = {}): Promise<Uint8Array> {
   const src = await load(bytes);
   const total = src.getPageCount();
   if (!pages.length) throw new ArchiveError('At least one page must remain', 400, 'no_pages');
   if (pages.length > MAX_PAGES) throw new ArchiveError(`At most ${MAX_PAGES} pages`, 400, 'too_many_pages');
-  for (const p of pages) if (!Number.isInteger(p.page) || p.page < 1 || p.page > total) throw new ArchiveError(`There is no page ${p.page} (the PDF has ${total})`, 400, 'invalid_page');
-  const out = await PDFDocument.create();
+  for (const p of pages)
+    if (!Number.isInteger(p.page) || p.page < 1 || p.page > total)
+      throw new ArchiveError(`There is no page ${p.page} (the PDF has ${total})`, 400, 'invalid_page');
+  const out = await PDFDocument.create(opts.stable ? { updateMetadata: false } : undefined);
   const copied = await out.copyPages(
     src,
     pages.map((p) => p.page - 1),
@@ -61,7 +70,13 @@ export async function editPages(bytes: Uint8Array, pages: PageEdit[]): Promise<U
 export async function splitPdf(bytes: Uint8Array, parts: number[][]): Promise<Uint8Array[]> {
   if (parts.length < 2) throw new ArchiveError('Split into at least two parts', 400, 'invalid_split');
   const results: Uint8Array[] = [];
-  for (const part of parts) results.push(await editPages(bytes, part.map((page) => ({ page }))));
+  for (const part of parts)
+    results.push(
+      await editPages(
+        bytes,
+        part.map((page) => ({ page })),
+      ),
+    );
   return results;
 }
 
@@ -71,7 +86,8 @@ export async function mergePdfs(files: Uint8Array[]): Promise<Uint8Array> {
   const out = await PDFDocument.create();
   for (const bytes of files) {
     const src = await load(bytes);
-    if (out.getPageCount() + src.getPageCount() > MAX_PAGES) throw new ArchiveError(`At most ${MAX_PAGES} pages`, 400, 'too_many_pages');
+    if (out.getPageCount() + src.getPageCount() > MAX_PAGES)
+      throw new ArchiveError(`At most ${MAX_PAGES} pages`, 400, 'too_many_pages');
     for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page);
   }
   return save(out);
@@ -91,7 +107,8 @@ export function parseParts(spec: string, total: number): number[][] {
     if (!m) throw new ArchiveError(`“${t}” is not a page or a range like 2-5`, 400, 'invalid_split');
     const from = Number(m[1]);
     const to = m[2] ? Number(m[2]) : from;
-    if (from < 1 || to > total || from > to) throw new ArchiveError(`${t}: the PDF has pages 1 to ${total}`, 400, 'invalid_split');
+    if (from < 1 || to > total || from > to)
+      throw new ArchiveError(`${t}: the PDF has pages 1 to ${total}`, 400, 'invalid_split');
     const part: number[] = [];
     for (let p = from; p <= to; p++) {
       if (seen.has(p)) throw new ArchiveError(`Page ${p} is in two parts`, 400, 'invalid_split');

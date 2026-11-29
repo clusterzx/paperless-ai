@@ -45,10 +45,27 @@ export const pdfEditRoutes =
     };
 
     /** Store a PDF as a new document with the metadata of `from` (title given). */
-    const addLike = async (b: LocalBackend, scope: AccessScope, from: number, data: Uint8Array, filename: string, title: string, tags: number[] | null, ref: string) => {
+    const addLike = async (
+      b: LocalBackend,
+      scope: AccessScope,
+      from: number,
+      data: Uint8Array,
+      filename: string,
+      title: string,
+      tags: number[] | null,
+      ref: string,
+    ) => {
       const src = await b.getDocument(scope, from);
-      const res = await b.ingest(scope, { data, filename }, 'api', { libraryId: src.library_id ?? undefined, title, created: src.created_date ?? src.created ?? undefined, skipAnalysis: true, context: { comment: ref } });
-      if (res.status !== 'stored' || !res.documentId) throw new HttpProblem(res.status === 'rejected' ? 400 : 500, res.reason ?? 'The new document could not be stored');
+      const res = await b.ingest(scope, { data, filename }, 'api', {
+        libraryId: src.library_id ?? undefined,
+        title,
+        created: src.created_date ?? src.created ?? undefined,
+        skipAnalysis: true,
+        noBarcodes: true,
+        context: { comment: ref },
+      });
+      if (res.status !== 'stored' || !res.documentId)
+        throw new HttpProblem(res.status === 'rejected' ? 400 : 500, res.reason ?? 'The new document could not be stored');
       const patch: DocumentPatch = {
         correspondent: src.correspondent ?? null,
         document_type: src.document_type ?? null,
@@ -58,7 +75,13 @@ export const pdfEditRoutes =
       };
       const o = originOf(scope, ref);
       await b.updateDocument(scope, res.documentId, patch, o);
-      ctx.events.emit({ type: 'document.updated', id: res.documentId, fields: Object.keys(patch), origin: o, libraryId: src.library_id ?? null });
+      ctx.events.emit({
+        type: 'document.updated',
+        id: res.documentId,
+        fields: Object.keys(patch),
+        origin: o,
+        libraryId: src.library_id ?? null,
+      });
       return res.documentId;
     };
 
@@ -78,7 +101,12 @@ export const pdfEditRoutes =
     const pageImages = new Map<string, Buffer>();
     app.get(
       '/api/documents/:id/pages/:page/image',
-      { schema: { hide: true, params: z.object({ id: z.coerce.number().int().positive(), page: z.coerce.number().int().min(1).max(5000) }) } },
+      {
+        schema: {
+          hide: true,
+          params: z.object({ id: z.coerce.number().int().positive(), page: z.coerce.number().int().min(1).max(5000) }),
+        },
+      },
       async (req, reply) => {
         const b = local();
         const row = b.readableRow(req.access!, req.params.id);
@@ -88,7 +116,8 @@ export const pdfEditRoutes =
         const key = `${file.blob_sha256}:${req.params.page}`;
         let image = pageImages.get(key);
         if (!image) {
-          image = (await renderPdfPage(new Uint8Array(await b.blobs.read(file.blob_sha256)), req.params.page - 1, 240)) ?? undefined;
+          image =
+            (await renderPdfPage(new Uint8Array(await b.blobs.read(file.blob_sha256)), req.params.page - 1, 240)) ?? undefined;
           if (!image) throw new HttpProblem(404, 'No such page');
           pageImages.set(key, image);
           if (pageImages.size > 300) pageImages.delete(pageImages.keys().next().value!);
@@ -108,9 +137,15 @@ export const pdfEditRoutes =
         schema: {
           tags: ['Documents'],
           summary: 'Turn, remove or reorder pages (a new version)',
-          description: '`pages`: the pages of the result in their order – the page number in the current PDF (1 = first) and how far to turn it (90, 180, 270). Pages left out are removed. The version before stays.',
+          description:
+            '`pages`: the pages of the result in their order – the page number in the current PDF (1 = first) and how far to turn it (90, 180, 270). Pages left out are removed. The version before stays.',
           params: id,
-          body: z.object({ pages: z.array(z.object({ page: z.number().int().min(1), rotate: z.number().int().optional() })).min(1).max(5000) }),
+          body: z.object({
+            pages: z
+              .array(z.object({ page: z.number().int().min(1), rotate: z.number().int().optional() }))
+              .min(1)
+              .max(5000),
+          }),
         },
       },
       async (req) => {
@@ -119,22 +154,36 @@ export const pdfEditRoutes =
         const { row, bytes, filename } = await pdfOf(b, scope, req.params.id);
         const before = await pageCount(bytes);
         const pages = req.body.pages as PageEdit[];
-        const turned = pages.filter((p) => ((p.rotate ?? 0) % 360) !== 0).length;
+        const turned = pages.filter((p) => (p.rotate ?? 0) % 360 !== 0).length;
         const sameOrder = pages.length === before && pages.every((p, i) => p.page === i + 1);
         if (sameOrder && !turned) throw badRequest('Nothing to change');
-        const comment = [turned ? `${turned} page(s) turned` : '', pages.length < before ? `${before - pages.length} page(s) removed` : '', !sameOrder && pages.length >= before ? 'pages reordered' : '']
+        const comment = [
+          turned ? `${turned} page(s) turned` : '',
+          pages.length < before ? `${before - pages.length} page(s) removed` : '',
+          !sameOrder && pages.length >= before ? 'pages reordered' : '',
+        ]
           .filter(Boolean)
           .join(', ')
           .replace(/^./, (c) => c.toUpperCase());
         const edited = await editPages(bytes, pages);
         const prevVersion = row.current_version;
-        const prevText = ctx.db.prepare('SELECT text, source, quality FROM lib_document_text WHERE document_id = ? AND version = ?').get(row.id, prevVersion) as
-          | { text: string; source: 'text_layer' | 'ocr' | 'manual' | 'import'; quality: number | null }
-          | undefined;
-        const res = await b.ingest(scope, { data: edited, filename }, 'api', { replaces: row.id, skipAnalysis: true, context: { comment } });
-        if (res.status !== 'stored') throw new HttpProblem(res.status === 'rejected' ? 400 : 500, res.reason ?? 'The edited PDF could not be stored');
+        const prevText = ctx.db
+          .prepare('SELECT text, source, quality FROM lib_document_text WHERE document_id = ? AND version = ?')
+          .get(row.id, prevVersion) as
+          { text: string; source: 'text_layer' | 'ocr' | 'manual' | 'import'; quality: number | null } | undefined;
+        const res = await b.ingest(scope, { data: edited, filename }, 'api', {
+          replaces: row.id,
+          skipAnalysis: true,
+          context: { comment },
+        });
+        if (res.status !== 'stored')
+          throw new HttpProblem(res.status === 'rejected' ? 400 : 500, res.reason ?? 'The edited PDF could not be stored');
         const version = b.row(row.id)!.current_version;
-        const newText = (ctx.db.prepare('SELECT text FROM lib_document_text WHERE document_id = ? AND version = ?').get(row.id, version) as { text: string } | undefined)?.text ?? '';
+        const newText =
+          (
+            ctx.db.prepare('SELECT text FROM lib_document_text WHERE document_id = ? AND version = ?').get(row.id, version) as
+              { text: string } | undefined
+          )?.text ?? '';
         if (prevText?.text && newText.replace(/\s/g, '').length < prevText.text.replace(/\s/g, '').length * 0.5) {
           // The text was read by the OCR (it is not in the PDF): turned pages keep it; other changes are read again.
           if (sameOrder) {
@@ -153,16 +202,27 @@ export const pdfEditRoutes =
         schema: {
           tags: ['Documents'],
           summary: 'Split a PDF into new documents',
-          description: '`parts`: "1-2, 3-5" (each comma starts a document) or [[1,2],[3,4,5]]. The new documents get the metadata of this one; `deleteOriginal` moves it to the trash.',
+          description:
+            '`parts`: "1-2, 3-5" (each comma starts a document) or [[1,2],[3,4,5]]. The new documents get the metadata of this one; `deleteOriginal` moves it to the trash.',
           params: id,
-          body: z.object({ parts: z.union([z.string().max(2000), z.array(z.array(z.number().int().min(1)).min(1)).min(2).max(500)]), deleteOriginal: z.boolean().default(false) }),
+          body: z.object({
+            parts: z.union([
+              z.string().max(2000),
+              z
+                .array(z.array(z.number().int().min(1)).min(1))
+                .min(2)
+                .max(500),
+            ]),
+            deleteOriginal: z.boolean().default(false),
+          }),
         },
       },
       async (req) => {
         const b = local();
         const scope = req.access!;
         const { row, bytes, filename } = await pdfOf(b, scope, req.params.id);
-        if (req.body.deleteOriginal && !hasScope(scope, 'delete')) throw new HttpProblem(403, 'The API key does not have the "delete" scope');
+        if (req.body.deleteOriginal && !hasScope(scope, 'delete'))
+          throw new HttpProblem(403, 'The API key does not have the "delete" scope');
         const total = await pageCount(bytes);
         const parts = typeof req.body.parts === 'string' ? parseParts(req.body.parts, total) : req.body.parts;
         if (typeof req.body.parts !== 'string') parseParts(parts.map((p) => p.join(',')).join(','), total); // the same checks
@@ -186,8 +246,13 @@ export const pdfEditRoutes =
         schema: {
           tags: ['Documents'],
           summary: 'Merge documents into a new one',
-          description: 'The PDFs in the given order, as one new document with the metadata of the first (tags of all). All documents must be in the same library. `deleteOriginals` moves them to the trash.',
-          body: z.object({ ids: z.array(z.number().int().positive()).min(2).max(200), title: z.string().trim().max(512).optional(), deleteOriginals: z.boolean().default(false) }),
+          description:
+            'The PDFs in the given order, as one new document with the metadata of the first (tags of all). All documents must be in the same library. `deleteOriginals` moves them to the trash.',
+          body: z.object({
+            ids: z.array(z.number().int().positive()).min(2).max(200),
+            title: z.string().trim().max(512).optional(),
+            deleteOriginals: z.boolean().default(false),
+          }),
         },
       },
       async (req) => {
@@ -195,7 +260,8 @@ export const pdfEditRoutes =
         const scope = req.access!;
         const ids = [...new Set(req.body.ids)];
         if (ids.length < 2) throw badRequest('Merge at least two documents');
-        if (req.body.deleteOriginals && !hasScope(scope, 'delete')) throw new HttpProblem(403, 'The API key does not have the "delete" scope');
+        if (req.body.deleteOriginals && !hasScope(scope, 'delete'))
+          throw new HttpProblem(403, 'The API key does not have the "delete" scope');
         const sources = [];
         for (const docId of ids) sources.push(await pdfOf(b, scope, docId));
         const lib = sources[0].row.library_id;

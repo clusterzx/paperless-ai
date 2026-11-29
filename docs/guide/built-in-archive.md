@@ -61,6 +61,7 @@ data/folders/Taxes/2024/Tax office – Assessment 2023.pdf
 | `PAPERLESS_AI_FOLDER_VIEW`, `PAPERLESS_AI_FOLDER_VIEW_DIR` | [folder view](#folder-view) on/off and its folder (default `data/folders`) |
 | `PAPERLESS_AI_FOLDER_VIEW_TEMPLATE` (or `PAPERLESS_FILENAME_FORMAT`) | template of the folder view |
 | `PAPERLESS_AI_CONSUME_POLL` | seconds between two looks at the watch folders (default `10`) |
+| `PAPERLESS_AI_BARCODE_SPLIT`, `_SEPARATOR`, `_ASN`, `_TAGS` (or the `PAPERLESS_CONSUMER_*` barcode variables of Paperless-ngx) | [barcodes](intake.md#barcodes): separator pages, archive serial numbers, tags |
 | `PAPERLESS_AI_SHARE_LINKS` | `false`: no [share links](#share-links) (default `true`) |
 | `PAPERLESS_AI_MAIL_POLL` | minutes between two checks of the e-mail accounts (default `5`) |
 | `PAPERLESS_AI_MAIL_OAUTH_MICROSOFT_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT` / `PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | apps for the [e-mail sign-in with Microsoft or Google](intake.md#e-mail-sign-in-with-microsoft-or-google) |

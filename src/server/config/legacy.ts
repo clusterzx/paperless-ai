@@ -137,6 +137,18 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_SECRET', path: 'archive.builtin.mailOAuth.google.clientSecret', parse: s },
   { env: 'PAPERLESS_AI_FOLDER_VIEW', path: 'archive.builtin.folderView.enabled', parse: b },
   { env: 'PAPERLESS_AI_SHARE_LINKS', path: 'archive.builtin.shareLinks', parse: b },
+  // Barcodes: the names of Paperless-ngx (consumer settings), then our own.
+  { env: 'PAPERLESS_CONSUMER_ENABLE_BARCODES', path: 'archive.builtin.barcodes.split', parse: b },
+  { env: 'PAPERLESS_CONSUMER_BARCODE_STRING', path: 'archive.builtin.barcodes.separator', parse: s },
+  { env: 'PAPERLESS_CONSUMER_BARCODE_RETAIN_SPLIT_PAGES', path: 'archive.builtin.barcodes.keepSeparatorPages', parse: b },
+  { env: 'PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE', path: 'archive.builtin.barcodes.asn', parse: b },
+  { env: 'PAPERLESS_CONSUMER_ASN_BARCODE_PREFIX', path: 'archive.builtin.barcodes.asnPrefix', parse: s },
+  { env: 'PAPERLESS_CONSUMER_ENABLE_TAG_BARCODE', path: 'archive.builtin.barcodes.tags', parse: b },
+  { env: 'PAPERLESS_CONSUMER_BARCODE_MAX_PAGES', path: 'archive.builtin.barcodes.maxPages', parse: i },
+  { env: 'PAPERLESS_AI_BARCODE_SPLIT', path: 'archive.builtin.barcodes.split', parse: b },
+  { env: 'PAPERLESS_AI_BARCODE_SEPARATOR', path: 'archive.builtin.barcodes.separator', parse: s },
+  { env: 'PAPERLESS_AI_BARCODE_ASN', path: 'archive.builtin.barcodes.asn', parse: b },
+  { env: 'PAPERLESS_AI_BARCODE_TAGS', path: 'archive.builtin.barcodes.tags', parse: b },
   { env: 'PAPERLESS_AI_FOLDER_VIEW_DIR', path: 'archive.builtin.folderView.dir', parse: s },
   { env: 'PAPERLESS_AI_FOLDER_VIEW_TEMPLATE', path: 'archive.builtin.folderView.template', parse: s },
   // As in Paperless-ngx.

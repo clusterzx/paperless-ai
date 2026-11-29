@@ -5,6 +5,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { makePdf } from '../test/helpers/pdf.js';
+import { makeBarcodePdf } from '../test/helpers/barcodes.js';
 
 /** Requests as the pages of the app send them: with the header the server wants for changes (CSRF, app.ts). */
 function appRequest(page: Page) {
@@ -593,4 +594,29 @@ test('shares a document with a link that works without an account', async ({ pag
   await expect(dialog.getByText('Not shared')).toBeVisible();
   expect((await stranger.request.get(url)).status()).toBe(404);
   await stranger.close();
+});
+
+test('splits a scanned stack at separator pages', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings?tab=archive');
+  await page.getByRole('switch', { name: 'Split at separator pages' }).click();
+  await expect(page.getByLabel('Text of the separator barcode')).toHaveValue('PATCHT');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect
+    .poll(async () => (await (await page.request.get('/api/settings')).json()).config.archive.builtin.barcodes.split)
+    .toBe(true);
+
+  const stack = await makeBarcodePdf([
+    { text: 'Erster Brief vom Amt' },
+    { barcode: 'PATCHT' },
+    { text: 'Zweiter Brief vom Amt' },
+  ]);
+  const res = await appRequest(page).post('/api/documents/upload', {
+    multipart: { file: { name: 'stapel.pdf', mimeType: 'application/pdf', buffer: stack }, skipAnalysis: 'true' },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+  const [result] = (await res.json()).results;
+  expect(result.documentIds).toHaveLength(2);
+  await page.goto(`/documents/${result.documentIds[1]}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'stapel_2' })).toBeVisible();
 });

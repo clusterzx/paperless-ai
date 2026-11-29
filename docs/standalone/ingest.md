@@ -280,6 +280,23 @@ Behaviour:
   scope: `https://outlook.office.com/IMAP.AccessAsUser.All offline_access openid email`; Google:
   `https://mail.google.com/ openid email` with `access_type=offline&prompt=consent`.
 
+### Barcodes
+
+`archive/barcodes.ts` (plan), `archive/barcodeWorker.ts` (reading), settings `archive.builtin.barcodes`.
+Off by default; when on, every PDF and image of an intake – except new versions (`replaces`), the
+parts of split / merged documents (`noBarcodes`) and the `import` channel – is read before it is
+stored: PDFium renders each page (2000 px wide, ~240 dpi for A4) and ZXing (zxing-wasm, the
+WebAssembly build of zxing-cpp, loaded from the package, never from a CDN) reads it, in a worker
+thread (512 MB, 3 minutes). A failure means "no barcodes": the file is stored as it is.
+
+`planBarcodes(pages, found, settings)` turns the codes into parts: a separator page closes the
+current part (removed, or the first page of the next); with splitting on, an ASN page that is not
+the first page of a part starts one; codes on a removed separator page go to the next part. Each
+part is a PDF of its pages (`editPages(…, { stable: true })` – without dates, so the same pages give
+the same file) stored with `storeBytes` and the hints of the file plus its ASN and tags; the intake
+keeps the SHA-256 of the whole file, so the same stack again is a duplicate. An ASN in use in the
+library is dropped and a note (author "Barcodes") says why – the document is never lost.
+
 ## 7. WebDAV inbox
 
 For scanners and phone apps that can save to WebDAV:

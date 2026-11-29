@@ -2,7 +2,7 @@
  * Settings → Archive (built-in archive): storage, intake limits, trash, and the health of the store.
  */
 import { useEffect, useState } from 'react';
-import { Archive, Download, FileSpreadsheet, HardDrive, Mail, RotateCcw, ShieldCheck, Wrench } from 'lucide-react';
+import { Archive, Download, FileSpreadsheet, HardDrive, Mail, RotateCcw, ScanBarcode, ShieldCheck, Wrench } from 'lucide-react';
 import { Alert, Badge, Button, Card, Field, Input, NumberInput, Select, Skeleton, Switch, useToast } from './ui';
 import type { Config, Locked } from './settingsForms';
 import { FolderViewCard } from './folderViewCard';
@@ -206,6 +206,8 @@ export function ArchiveSection({
           </Field>
         </div>
       </Card>
+
+      <BarcodeCard draft={draft} set={set} locked={locked} />
 
       <MailOAuthCard draft={draft} set={set} locked={locked} />
 
@@ -587,6 +589,106 @@ function ExportCard() {
           <Alert tone="success">
             {result.documents} document(s), {result.files} file(s), {bytes(result.bytes)} in <code>{result.directory}</code>
           </Alert>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/** Barcodes on scans, as in Paperless-ngx: separator pages, ASN and TAG barcodes. */
+function BarcodeCard({ draft, set, locked }: { draft: Config; set: (path: string, value: unknown) => void; locked: Locked }) {
+  const bc = draft.archive.builtin.barcodes;
+  const p = (k: string) => `archive.builtin.barcodes.${k}`;
+  const lock = (k: string) => Boolean(locked[p(k)]);
+  return (
+    <Card
+      title="Barcodes"
+      icon={<ScanBarcode className="size-4" />}
+      description="Read barcodes on scanned PDFs and photos – from every intake (upload, watch folders, e-mail, WebDAV, apps). Codes 128, 39, 93, EAN, ITF, QR codes, Data Matrix, PDF417 and Aztec."
+    >
+      <div className="space-y-4">
+        <Switch
+          checked={bc.split}
+          onChange={(v) => set(p('split'), v)}
+          locked={locked[p('split')]}
+          label="Split at separator pages"
+          description="Scan a whole stack at once: a sheet with this barcode between two documents starts the next one."
+        />
+        {bc.split && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label="Text of the separator barcode"
+              hint="PATCHT is the patch code sheet of Paperless-ngx."
+              locked={locked[p('separator')]}
+            >
+              <Input
+                value={bc.separator}
+                onChange={(e) => set(p('separator'), e.target.value)}
+                disabled={lock('separator')}
+                className="font-mono"
+              />
+            </Field>
+            <Field label="Separator pages" locked={locked[p('keepSeparatorPages')]}>
+              <Select
+                value={bc.keepSeparatorPages ? 'keep' : 'remove'}
+                onChange={(e) => set(p('keepSeparatorPages'), e.target.value === 'keep')}
+                disabled={lock('keepSeparatorPages')}
+              >
+                <option value="remove">Removed</option>
+                <option value="keep">Kept as the first page of the next document</option>
+              </Select>
+            </Field>
+          </div>
+        )}
+        <Switch
+          checked={bc.asn}
+          onChange={(v) => set(p('asn'), v)}
+          locked={locked[p('asn')]}
+          label="Archive serial numbers (ASN)"
+          description={`A label like “${bc.asnPrefix}00042” sets the archive serial number 42${bc.split ? ' – and starts a new document' : ''}. An ASN that another document has is not used (a note says so).`}
+        />
+        {bc.asn && (
+          <Field label="ASN prefix" className="sm:max-w-xs" locked={locked[p('asnPrefix')]}>
+            <Input
+              value={bc.asnPrefix}
+              onChange={(e) => set(p('asnPrefix'), e.target.value)}
+              disabled={lock('asnPrefix')}
+              className="font-mono"
+            />
+          </Field>
+        )}
+        <Switch
+          checked={bc.tags}
+          onChange={(v) => set(p('tags'), v)}
+          locked={locked[p('tags')]}
+          label="Tags"
+          description={`A barcode like “${bc.tagPrefix}Invoice” adds the tag “Invoice”.`}
+        />
+        {bc.tags && (
+          <Field label="Tag prefix" className="sm:max-w-xs" locked={locked[p('tagPrefix')]}>
+            <Input
+              value={bc.tagPrefix}
+              onChange={(e) => set(p('tagPrefix'), e.target.value)}
+              disabled={lock('tagPrefix')}
+              className="font-mono"
+            />
+          </Field>
+        )}
+        {(bc.split || bc.asn || bc.tags) && (
+          <Field
+            label="Pages to read"
+            hint="0: all. Fewer pages are faster when the codes are always at the start."
+            className="sm:max-w-xs"
+            locked={locked[p('maxPages')]}
+          >
+            <NumberInput
+              value={bc.maxPages}
+              min={0}
+              max={5000}
+              onChange={(v) => set(p('maxPages'), v)}
+              disabled={lock('maxPages')}
+            />
+          </Field>
         )}
       </div>
     </Card>
