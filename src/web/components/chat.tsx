@@ -3,6 +3,7 @@ import { ArrowUp, Calendar, Check, Copy, ExternalLink, FileText, Sparkles, Squar
 import type { ChatStreamEvent, ChatTurn, RagSource } from '@shared/api';
 import { errorMessage, streamEvents } from '../lib/api';
 import { cn, formatDate } from '../lib/format';
+import { t } from '../lib/i18n';
 import { Markdown } from './Markdown';
 import { Alert, Badge } from './ui';
 
@@ -39,11 +40,17 @@ export function useChatStream(endpoint: string | null, initial: ChatMessage[] = 
   const send = useCallback(
     async (text: string, buildBody: (history: ChatTurn[], text: string) => Record<string, unknown>) => {
       if (!endpoint || !text.trim()) return;
-      const history: ChatTurn[] = messages.filter((m) => m.content && !m.error).map((m) => ({ role: m.role, content: m.content }));
+      const history: ChatTurn[] = messages
+        .filter((m) => m.content && !m.error)
+        .map((m) => ({ role: m.role, content: m.content }));
       // Each stream only patches its own answer, so a stale stream cannot touch another conversation.
       const answerId = uid();
       const update = (fn: (m: ChatMessage) => ChatMessage) => patch(answerId, fn);
-      setMessages((list) => [...list, { id: uid(), role: 'user', content: text.trim() }, { id: answerId, role: 'assistant', content: '', streaming: true, status: 'Thinking…' }]);
+      setMessages((list) => [
+        ...list,
+        { id: uid(), role: 'user', content: text.trim() },
+        { id: answerId, role: 'assistant', content: '', streaming: true, status: t('Thinking…') },
+      ]);
       setBusy(true);
       const c = new AbortController();
       ctrl.current = c;
@@ -63,7 +70,12 @@ export function useChatStream(endpoint: string | null, initial: ChatMessage[] = 
       } catch (err) {
         if (!c.signal.aborted) update((m) => ({ ...m, error: errorMessage(err), status: null }));
       } finally {
-        update((m) => ({ ...m, streaming: false, status: null, content: m.content || (c.signal.aborted ? '*(stopped)*' : m.content) }));
+        update((m) => ({
+          ...m,
+          streaming: false,
+          status: null,
+          content: m.content || (c.signal.aborted ? t('*(stopped)*') : m.content),
+        }));
         // A newer stream may already be running.
         if (ctrl.current === c) {
           setBusy(false);
@@ -79,7 +91,17 @@ export function useChatStream(endpoint: string | null, initial: ChatMessage[] = 
   return { messages, setMessages, busy, send, stop };
 }
 
-export function SourceCard({ source, highlighted, id, muted }: { source: RagSource; highlighted?: boolean; id?: string; muted?: boolean }) {
+export function SourceCard({
+  source,
+  highlighted,
+  id,
+  muted,
+}: {
+  source: RagSource;
+  highlighted?: boolean;
+  id?: string;
+  muted?: boolean;
+}) {
   return (
     <a
       id={id}
@@ -118,14 +140,29 @@ export function SourceCard({ source, highlighted, id, muted }: { source: RagSour
 
 function SourceNumber({ n, className }: { n: number; className?: string }) {
   return (
-    <span className={cn('flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-[10.5px] font-semibold text-accent-text ring-1 ring-accent/20', className)}>
+    <span
+      className={cn(
+        'flex size-5 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-[10.5px] font-semibold text-accent-text ring-1 ring-accent/20',
+        className,
+      )}
+    >
       {n}
     </span>
   );
 }
 
 /** Compact source tile for the horizontal source strip above an answer. */
-function SourceTile({ source, highlighted, muted, id }: { source: RagSource; highlighted?: boolean; muted?: boolean; id?: string }) {
+function SourceTile({
+  source,
+  highlighted,
+  muted,
+  id,
+}: {
+  source: RagSource;
+  highlighted?: boolean;
+  muted?: boolean;
+  id?: string;
+}) {
   return (
     <a
       id={id}
@@ -142,7 +179,10 @@ function SourceTile({ source, highlighted, muted, id }: { source: RagSource; hig
       <div className="line-clamp-2 text-[13px] leading-snug font-medium text-fg">{source.title}</div>
       <div className="flex items-center gap-1.5 text-[11px] text-muted">
         <SourceNumber n={source.n} className="size-4 text-[9.5px]" />
-        <span className="min-w-0 flex-1 truncate">{[source.correspondent, source.created && formatDate(source.created)].filter(Boolean).join(' · ') || source.documentType}</span>
+        <span className="min-w-0 flex-1 truncate">
+          {[source.correspondent, source.created && formatDate(source.created)].filter(Boolean).join(' · ') ||
+            source.documentType}
+        </span>
         <ExternalLink className="size-3 shrink-0 text-faint opacity-0 transition group-hover:opacity-100" />
       </div>
     </a>
@@ -164,7 +204,7 @@ function CopyButton({ text }: { text: string }) {
         }
       }}
     >
-      {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} {done ? 'Copied' : 'Copy'}
+      {done ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} {done ? t('Copied') : t('Copy')}
     </button>
   );
 }
@@ -172,7 +212,12 @@ function CopyButton({ text }: { text: string }) {
 /** Small gradient mark for the assistant. */
 export function AssistantMark({ className }: { className?: string }) {
   return (
-    <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-[9px] bg-linear-to-br from-accent to-accent-2 text-white shadow-[var(--highlight)]', className)}>
+    <span
+      className={cn(
+        'flex size-7 shrink-0 items-center justify-center rounded-[9px] bg-linear-to-br from-accent to-accent-2 text-white shadow-[var(--highlight)]',
+        className,
+      )}
+    >
       <Sparkles className="size-3.5" />
     </span>
   );
@@ -209,11 +254,17 @@ export function MessageView({
   const [showAll, setShowAll] = useState(false);
   if (message.role === 'user') {
     if (layout === 'search') {
-      return <h2 className="animate-in pt-2 text-[22px] leading-snug font-semibold tracking-[-0.02em] break-words whitespace-pre-wrap text-fg">{message.content}</h2>;
+      return (
+        <h2 className="animate-in pt-2 text-[22px] leading-snug font-semibold tracking-[-0.02em] break-words whitespace-pre-wrap text-fg">
+          {message.content}
+        </h2>
+      );
     }
     return (
       <div className="animate-in flex justify-end">
-        <div className="max-w-[85%] rounded-[20px] rounded-br-md bg-surface-3/80 px-4 py-2.5 text-[0.95rem] whitespace-pre-wrap text-fg ring-1 ring-border">{message.content}</div>
+        <div className="max-w-[85%] rounded-[20px] rounded-br-md bg-surface-3/80 px-4 py-2.5 text-[0.95rem] whitespace-pre-wrap text-fg ring-1 ring-border">
+          {message.content}
+        </div>
       </div>
     );
   }
@@ -222,18 +273,35 @@ export function MessageView({
     setHighlight(n);
     setShowAll(true);
     onCite?.(message.id, n);
-    setTimeout(() => document.getElementById(`src-${message.id}-${n}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }), 50);
+    setTimeout(
+      () =>
+        document
+          .getElementById(`src-${message.id}-${n}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }),
+      50,
+    );
     setTimeout(() => setHighlight(null), 2500);
   };
   // Sources the answer actually cites come first; the rest were searched but not used.
   const cited = new Set([...message.content.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])));
-  const primary = cited.size ? sources.filter((s) => cited.has(s.n)) : sources.slice(0, compactSources === false ? sources.length : 3);
+  const primary = cited.size
+    ? sources.filter((s) => cited.has(s.n))
+    : sources.slice(0, compactSources === false ? sources.length : 3);
   const others = sources.filter((s) => !primary.includes(s));
+  const sourceCount = cited.size
+    ? primary.length === 1
+      ? t('{n} cited source', { n: primary.length })
+      : t('{n} cited sources', { n: primary.length })
+    : sources.length === 1
+      ? t('{n} source', { n: sources.length })
+      : t('{n} sources', { n: sources.length });
 
   const answer = (
     <>
       {message.status && !message.content && <Thinking status={message.status} />}
-      {message.content && <Markdown text={message.content} citations={sources.length} onCite={cite} streaming={message.streaming} />}
+      {message.content && (
+        <Markdown text={message.content} citations={sources.length} onCite={cite} streaming={message.streaming} />
+      )}
       {message.error && (
         <Alert tone="danger" className="mt-3">
           {message.error}
@@ -245,7 +313,7 @@ export function MessageView({
           {message.model && (
             <span className="text-[11.5px] text-faint">
               {message.model}
-              {message.tokens ? ` · ${message.tokens} tokens` : ''}
+              {message.tokens ? ` · ${t('{n} tokens', { n: message.tokens })}` : ''}
             </span>
           )}
         </div>
@@ -261,23 +329,32 @@ export function MessageView({
           <div>
             <div className="mb-2.5 flex items-center gap-2 text-[13px] font-medium text-muted">
               <FileText className="size-4" />
-              {cited.size ? `${primary.length} cited source${primary.length === 1 ? '' : 's'}` : `${sources.length} source${sources.length === 1 ? '' : 's'}`}
+              {sourceCount}
               {others.length > 0 && (
-                <button className="ml-auto text-xs font-medium text-accent-text hover:underline" onClick={() => setShowAll((v) => !v)}>
-                  {showAll ? 'Show cited only' : `+${others.length} searched`}
+                <button
+                  className="ml-auto text-xs font-medium text-accent-text hover:underline"
+                  onClick={() => setShowAll((v) => !v)}
+                >
+                  {showAll ? t('Show cited only') : t('+{n} searched', { n: others.length })}
                 </button>
               )}
             </div>
             <div className="-mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1">
               {strip.map((s) => (
-                <SourceTile key={s.documentId} id={`src-${message.id}-${s.n}`} source={s} highlighted={highlight === s.n} muted={cited.size > 0 && !cited.has(s.n)} />
+                <SourceTile
+                  key={s.documentId}
+                  id={`src-${message.id}-${s.n}`}
+                  source={s}
+                  highlighted={highlight === s.n}
+                  muted={cited.size > 0 && !cited.has(s.n)}
+                />
               ))}
             </div>
           </div>
         )}
         <div>
           <div className="mb-2 flex items-center gap-2 text-[13px] font-medium text-muted">
-            <AssistantMark className="size-5 rounded-md [&_svg]:size-3" /> Answer
+            <AssistantMark className="size-5 rounded-md [&_svg]:size-3" /> {t('Answer')}
           </div>
           {answer}
         </div>
@@ -293,16 +370,26 @@ export function MessageView({
         {sources.length > 0 && (
           <div className="mt-4">
             <div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted">
-              <FileText className="size-3.5" /> {cited.size ? `${primary.length} cited source${primary.length === 1 ? '' : 's'}` : `${sources.length} source${sources.length === 1 ? '' : 's'}`}
+              <FileText className="size-3.5" /> {sourceCount}
             </div>
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {(showAll ? [...primary, ...others] : primary).map((s) => (
-                <SourceCard key={s.documentId} id={`src-${message.id}-${s.n}`} source={s} highlighted={highlight === s.n} muted={cited.size > 0 && !cited.has(s.n)} />
+                <SourceCard
+                  key={s.documentId}
+                  id={`src-${message.id}-${s.n}`}
+                  source={s}
+                  highlighted={highlight === s.n}
+                  muted={cited.size > 0 && !cited.has(s.n)}
+                />
               ))}
             </div>
             {!showAll && others.length > 0 && (
               <button className="mt-2 text-xs font-medium text-accent-text hover:underline" onClick={() => setShowAll(true)}>
-                {cited.size ? `Show ${others.length} more searched document${others.length === 1 ? '' : 's'}` : `Show all ${sources.length} sources`}
+                {cited.size
+                  ? others.length === 1
+                    ? t('Show {n} more searched document', { n: others.length })
+                    : t('Show {n} more searched documents', { n: others.length })
+                  : t('Show all {n} sources', { n: sources.length })}
               </button>
             )}
           </div>
@@ -374,7 +461,11 @@ export function Composer({
       <div className="flex items-center gap-2 pt-1 pl-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-[11.5px] text-faint">{footer}</div>
         {busy ? (
-          <button onClick={onStop} className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fg text-surface transition hover:opacity-80" aria-label="Stop">
+          <button
+            onClick={onStop}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-fg text-surface transition hover:opacity-80"
+            aria-label={t('Stop')}
+          >
             <Square className="size-3.5 fill-current" />
           </button>
         ) : (
@@ -382,7 +473,7 @@ export function Composer({
             onClick={submit}
             disabled={!text.trim() || disabled}
             className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent shadow-[var(--highlight)] transition hover:bg-accent-strong disabled:bg-surface-3 disabled:text-faint disabled:shadow-none"
-            aria-label="Send"
+            aria-label={t('Send')}
           >
             <ArrowUp className="size-4" strokeWidth={2.5} />
           </button>

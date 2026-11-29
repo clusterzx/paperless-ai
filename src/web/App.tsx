@@ -4,6 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { Layout } from './components/Layout';
 import { Button, ConfirmProvider, EmptyState, Spinner, ToastProvider } from './components/ui';
 import { SessionProvider, ThemeProvider, useSession } from './lib/session';
+import { t } from './lib/i18n';
 
 const LoginPage = lazy(() => import('./pages/Login'));
 const SetupPage = lazy(() => import('./pages/Setup'));
@@ -57,14 +58,14 @@ class ErrorBoundary extends Component<{ resetKey: string; children: ReactNode },
     return (
       <div className="flex h-full items-center justify-center">
         <EmptyState
-          title="This page could not be displayed"
+          title={t('This page could not be displayed')}
           action={
             <Button variant="primary" icon={<RefreshCw className="size-4" />} onClick={() => window.location.reload()}>
-              Reload
+              {t('Reload')}
             </Button>
           }
         >
-          If Paperless-AI was updated in the meantime, reloading loads the new version.
+          {t('If Paperless-AI was updated in the meantime, reloading loads the new version.')}
           <span className="mt-2 block font-mono text-xs break-words text-faint">{this.state.error.message}</span>
         </EmptyState>
       </div>
@@ -87,7 +88,8 @@ function Routes() {
         : null;
     // `next` keeps the raw query string (wouter's useSearch() returns it decoded).
     if (target === '/setup' && location !== '/setup') navigate('/setup', { replace: true });
-    else if (target === '/login' && location !== '/login') navigate(`/login?next=${encodeURIComponent(location + window.location.search)}`, { replace: true });
+    else if (target === '/login' && location !== '/login')
+      navigate(`/login?next=${encodeURIComponent(location + window.location.search)}`, { replace: true });
     else if (target === null && (location === '/setup' || location === '/login')) navigate('/', { replace: true });
   }, [session, location, navigate]);
 
@@ -152,7 +154,7 @@ function Routes() {
               <Redirect to="/" />
             </Route>
             <Route>
-              <div className="p-10 text-center text-muted">Page not found.</div>
+              <div className="p-10 text-center text-muted">{t('Page not found.')}</div>
             </Route>
           </Switch>
         </Suspense>

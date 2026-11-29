@@ -8,9 +8,11 @@ import type { DocumentDetail } from '@shared/api';
 import { Alert, Button, Field, IconButton, Input, Modal, useToast } from './ui';
 import { errorMessage, post } from '../lib/api';
 import { cn } from '../lib/format';
+import { t } from '../lib/i18n';
 
 /** Whether a document has a PDF that can be edited (a PDF, or an archived PDF of an Office document or e-mail). */
-export const editablePdf = (d: DocumentDetail) => d.library_id != null && (d.mime_type === 'application/pdf' || Boolean(d.has_archive));
+export const editablePdf = (d: DocumentDetail) =>
+  d.library_id != null && (d.mime_type === 'application/pdf' || Boolean(d.has_archive));
 
 interface PageItem {
   page: number;
@@ -21,7 +23,10 @@ interface PageItem {
 export function PageEditorModal({ doc, onClose, onSaved }: { doc: DocumentDetail; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const total = doc.page_count ?? 1;
-  const initial = useMemo(() => Array.from({ length: total }, (_, i): PageItem => ({ page: i + 1, rotate: 0, removed: false })), [total]);
+  const initial = useMemo(
+    () => Array.from({ length: total }, (_, i): PageItem => ({ page: i + 1, rotate: 0, removed: false })),
+    [total],
+  );
   const [items, setItems] = useState(initial);
   const [busy, setBusy] = useState(false);
   const kept = items.filter((p) => !p.removed);
@@ -36,8 +41,10 @@ export function PageEditorModal({ doc, onClose, onSaved }: { doc: DocumentDetail
   const save = async () => {
     setBusy(true);
     try {
-      const res = await post<{ comment: string }>(`/api/documents/${doc.id}/pages`, { pages: kept.map((p) => ({ page: p.page, rotate: p.rotate })) });
-      toast.success(`Saved as a new version: ${res.comment}`);
+      const res = await post<{ comment: string }>(`/api/documents/${doc.id}/pages`, {
+        pages: kept.map((p) => ({ page: p.page, rotate: p.rotate })),
+      });
+      toast.success(t('Saved as a new version: {comment}', { comment: res.comment }));
       onSaved();
       onClose();
     } catch (err) {
@@ -51,29 +58,39 @@ export function PageEditorModal({ doc, onClose, onSaved }: { doc: DocumentDetail
       open
       onClose={onClose}
       size="xl"
-      title="Edit pages"
+      title={t('Edit pages')}
       footer={
         <>
           <span className="mr-auto text-xs text-muted">
-            {kept.length} of {total} page(s) · saved as a new version – the current one stays under Versions
+            {t('{kept} of {total} page(s) · saved as a new version – the current one stays under Versions', {
+              kept: kept.length,
+              total,
+            })}
           </span>
           <Button variant="ghost" icon={<Undo2 className="size-4" />} disabled={!changed} onClick={() => setItems(initial)}>
-            Reset
+            {t('Reset')}
           </Button>
           <Button variant="primary" loading={busy} disabled={!changed || !kept.length} onClick={() => void save()}>
-            Save
+            {t('Save')}
           </Button>
         </>
       }
     >
-      {!kept.length && <Alert tone="warn">At least one page must remain.</Alert>}
+      {!kept.length && <Alert tone="warn">{t('At least one page must remain.')}</Alert>}
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
         {items.map((p, i) => (
-          <li key={p.page} className={cn('rounded-xl border p-2', p.removed ? 'border-danger/40 bg-danger-soft/40 opacity-60' : 'border-border bg-surface')} aria-label={`Page ${p.page}`}>
+          <li
+            key={p.page}
+            className={cn(
+              'rounded-xl border p-2',
+              p.removed ? 'border-danger/40 bg-danger-soft/40 opacity-60' : 'border-border bg-surface',
+            )}
+            aria-label={t('Page {page}', { page: p.page })}
+          >
             <div className="flex aspect-[3/4] items-center justify-center overflow-hidden rounded-lg bg-surface-2">
               <img
                 src={`/api/documents/${doc.id}/pages/${p.page}/image?v=${doc.current_version ?? 1}`}
-                alt={`Page ${p.page}`}
+                alt={t('Page {page}', { page: p.page })}
                 loading="lazy"
                 className="max-h-full max-w-full transition-transform"
                 style={{ transform: `rotate(${p.rotate}deg)` }}
@@ -82,19 +99,32 @@ export function PageEditorModal({ doc, onClose, onSaved }: { doc: DocumentDetail
             <div className="mt-2 flex items-center justify-between gap-1">
               <span className="text-xs text-muted">{p.page}</span>
               <div className="flex">
-                <IconButton label={`Move page ${p.page} back`} disabled={i === 0} onClick={() => move(i, -1)}>
+                <IconButton label={t('Move page {page} back', { page: p.page })} disabled={i === 0} onClick={() => move(i, -1)}>
                   <ArrowLeft className="size-3.5" />
                 </IconButton>
-                <IconButton label={`Move page ${p.page} on`} disabled={i === items.length - 1} onClick={() => move(i, 1)}>
+                <IconButton
+                  label={t('Move page {page} on', { page: p.page })}
+                  disabled={i === items.length - 1}
+                  onClick={() => move(i, 1)}
+                >
                   <ArrowRight className="size-3.5" />
                 </IconButton>
-                <IconButton label={`Turn page ${p.page} left`} onClick={() => update(i, { rotate: (p.rotate + 270) % 360 })}>
+                <IconButton
+                  label={t('Turn page {page} left', { page: p.page })}
+                  onClick={() => update(i, { rotate: (p.rotate + 270) % 360 })}
+                >
                   <RotateCcw className="size-3.5" />
                 </IconButton>
-                <IconButton label={`Turn page ${p.page} right`} onClick={() => update(i, { rotate: (p.rotate + 90) % 360 })}>
+                <IconButton
+                  label={t('Turn page {page} right', { page: p.page })}
+                  onClick={() => update(i, { rotate: (p.rotate + 90) % 360 })}
+                >
                   <RotateCw className="size-3.5" />
                 </IconButton>
-                <IconButton label={p.removed ? `Keep page ${p.page}` : `Remove page ${p.page}`} onClick={() => update(i, { removed: !p.removed })}>
+                <IconButton
+                  label={p.removed ? t('Keep page {page}', { page: p.page }) : t('Remove page {page}', { page: p.page })}
+                  onClick={() => update(i, { removed: !p.removed })}
+                >
                   {p.removed ? <Undo2 className="size-3.5" /> : <Trash2 className="size-3.5" />}
                 </IconButton>
               </div>
@@ -106,7 +136,15 @@ export function PageEditorModal({ doc, onClose, onSaved }: { doc: DocumentDetail
   );
 }
 
-export function SplitModal({ doc, onClose, onDone }: { doc: DocumentDetail; onClose: () => void; onDone: (ids: number[]) => void }) {
+export function SplitModal({
+  doc,
+  onClose,
+  onDone,
+}: {
+  doc: DocumentDetail;
+  onClose: () => void;
+  onDone: (ids: number[]) => void;
+}) {
   const toast = useToast();
   const total = doc.page_count ?? 1;
   const [parts, setParts] = useState(total > 1 ? `1, 2-${total}` : '1');
@@ -116,7 +154,7 @@ export function SplitModal({ doc, onClose, onDone }: { doc: DocumentDetail; onCl
     setBusy(true);
     try {
       const res = await post<{ documents: number[] }>(`/api/documents/${doc.id}/split`, { parts, deleteOriginal });
-      toast.success(`${res.documents.length} new document(s)`);
+      toast.success(t('{n} new document(s)', { n: res.documents.length }));
       onDone(res.documents);
     } catch (err) {
       toast.error(errorMessage(err));
@@ -128,27 +166,38 @@ export function SplitModal({ doc, onClose, onDone }: { doc: DocumentDetail; onCl
     <Modal
       open
       onClose={onClose}
-      title="Split into documents"
+      title={t('Split into documents')}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </Button>
           <Button variant="primary" loading={busy} disabled={!parts.trim()} onClick={() => void split()}>
-            Split
+            {t('Split')}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="Parts" hint={`The PDF has ${total} page(s). Each comma starts a new document, e.g. “1-2, 3, 4-${Math.max(4, total)}”. Pages not named are left out.`}>
+        <Field
+          label={t('Parts')}
+          hint={t(
+            'The PDF has {total} page(s). Each comma starts a new document, e.g. “1-2, 3, 4-{last}”. Pages not named are left out.',
+            {
+              total,
+              last: Math.max(4, total),
+            },
+          )}
+        >
           <Input value={parts} onChange={(e) => setParts(e.target.value)} className="font-mono" />
         </Field>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={deleteOriginal} onChange={(e) => setDeleteOriginal(e.target.checked)} />
-          Move this document to the trash afterwards
+          {t('Move this document to the trash afterwards')}
         </label>
-        <p className="text-xs text-muted">The new documents get the title (numbered), correspondent, type, tags and fields of this one.</p>
+        <p className="text-xs text-muted">
+          {t('The new documents get the title (numbered), correspondent, type, tags and fields of this one.')}
+        </p>
       </div>
     </Modal>
   );
@@ -162,8 +211,12 @@ export function MergeModal({ ids, onClose, onDone }: { ids: number[]; onClose: (
   const merge = async () => {
     setBusy(true);
     try {
-      const res = await post<{ documentId: number }>('/api/documents/merge', { ids, title: title.trim() || undefined, deleteOriginals });
-      toast.success('Merged into a new document');
+      const res = await post<{ documentId: number }>('/api/documents/merge', {
+        ids,
+        title: title.trim() || undefined,
+        deleteOriginals,
+      });
+      toast.success(t('Merged into a new document'));
       onDone(res.documentId);
     } catch (err) {
       toast.error(errorMessage(err));
@@ -175,27 +228,31 @@ export function MergeModal({ ids, onClose, onDone }: { ids: number[]; onClose: (
     <Modal
       open
       onClose={onClose}
-      title={`Merge ${ids.length} documents`}
+      title={t('Merge {n} documents', { n: ids.length })}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </Button>
           <Button variant="primary" loading={busy} onClick={() => void merge()}>
-            Merge
+            {t('Merge')}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="Title" hint="Empty: the title of the first document.">
+        <Field label={t('Title')} hint={t('Empty: the title of the first document.')}>
           <Input value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={deleteOriginals} onChange={(e) => setDeleteOriginals(e.target.checked)} />
-          Move the merged documents to the trash afterwards
+          {t('Move the merged documents to the trash afterwards')}
         </label>
-        <p className="text-xs text-muted">The pages follow the order of the list. The new document gets the metadata of the first and the tags of all; all must be PDFs of the same library.</p>
+        <p className="text-xs text-muted">
+          {t(
+            'The pages follow the order of the list. The new document gets the metadata of the first and the tags of all; all must be PDFs of the same library.',
+          )}
+        </p>
       </div>
     </Modal>
   );

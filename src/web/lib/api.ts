@@ -1,4 +1,5 @@
 /** Minimal typed client for the Paperless-AI REST API. */
+import { t } from './i18n';
 
 export class ApiError extends Error {
   constructor(
@@ -33,7 +34,12 @@ async function parse(res: Response): Promise<unknown> {
 /** Error text of a failed request; validation errors list the offending fields (`details: [{ path, message }]`). */
 function describeError(data: unknown, status: number): string {
   const body = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
-  const message = typeof body?.error === 'string' ? body.error : typeof data === 'string' && data ? data : `Request failed (${status})`;
+  const message =
+    typeof body?.error === 'string'
+      ? body.error
+      : typeof data === 'string' && data
+        ? data
+        : t('Request failed ({status})', { status });
   const details = (Array.isArray(body?.details) ? (body.details as unknown[]) : [])
     .map((d) => {
       if (typeof d === 'string') return d;
@@ -54,7 +60,10 @@ export function setSetupCode(code: string | null): void {
 }
 export const currentSetupCode = () => setupCodeValue;
 
-export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function api<T = unknown>(
+  path: string,
+  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+): Promise<T> {
   const headers: Record<string, string> = { ...APP_HEADER };
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';
   if (setupCodeValue && path.startsWith('/api/setup')) headers['X-Setup-Code'] = setupCodeValue;
@@ -145,11 +154,11 @@ export async function streamEvents<E>(path: string, body: unknown, onEvent: (e: 
       }
     }
   }
-  if (!finished) throw new Error('The connection was interrupted – the answer may be incomplete');
+  if (!finished) throw new Error(t('The connection was interrupted – the answer may be incomplete'));
 }
 
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) return err.message;
-  if (err instanceof Error) return err.name === 'AbortError' ? 'Cancelled' : err.message;
+  if (err instanceof Error) return err.name === 'AbortError' ? t('Cancelled') : err.message;
   return String(err);
 }

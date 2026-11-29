@@ -2,7 +2,18 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Bot, Cloud, Cpu, KeyRound, Plug, Plus, Server, Sparkle, Trash2, Wand2 } from 'lucide-react';
 import type { AppConfig } from '../../server/config/schema';
 import type { ConnectionTestResult } from '@shared/api';
-import { effectiveOcrModel, OCR_LANGUAGE_LABELS, OCR_LANGUAGES, OCR_MODEL_SIZE_LABELS, OCR_MODEL_SIZES, OCR_QUALITY, OCR_QUALITY_PRESETS, OCR_RELEASE, OCR_RELEASE_LABELS } from '@shared/ocr';
+import {
+  effectiveOcrModel,
+  OCR_LANGUAGES,
+  OCR_MODEL_SIZES,
+  OCR_QUALITY,
+  OCR_QUALITY_PRESETS,
+  OCR_RELEASE,
+  type OcrLanguage,
+  type OcrModelSize,
+  type OcrQuality,
+  type OcrRelease,
+} from '@shared/ocr';
 import { buildWizardPrompt } from '@shared/promptWizard';
 import { retirementOf } from '@shared/aiModels';
 import { autoEmbeddingPrompts, DEFAULT_EMBEDDING_MODELS, promptTemplate } from '@shared/embeddingPrompts';
@@ -11,8 +22,55 @@ import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { getIn, SECRET_MASK, type Setter } from '../lib/draft';
 import { cn, formatDate } from '../lib/format';
+import { t, tr } from '../lib/i18n';
 import { Link } from 'wouter';
-import { Alert, Badge, Button, buttonClass, CopySnippet, Field, Input, NumberInput, Select, Switch, TagInput, Textarea } from './ui';
+import {
+  Alert,
+  Badge,
+  Button,
+  buttonClass,
+  CopySnippet,
+  Field,
+  Input,
+  NumberInput,
+  Select,
+  Switch,
+  TagInput,
+  Textarea,
+} from './ui';
+
+/** The OCR options of src/shared/ocr.ts in the language of the interface (same English texts). */
+const OCR_LANGUAGE_TEXT: Record<OcrLanguage, string> = {
+  latin: t('Latin script – German, English, French, Spanish, Italian, Dutch, Polish, … (30+ languages)'),
+  en: t('English only'),
+  multi: t('Chinese, English, Japanese'),
+  cyrillic: t('Cyrillic – Russian, Bulgarian, Serbian, …'),
+  eslav: t('East Slavic – Russian, Ukrainian, Belarusian'),
+  greek: t('Greek'),
+  arabic: t('Arabic script'),
+  devanagari: t('Devanagari – Hindi, Marathi, Nepali, …'),
+  korean: t('Korean'),
+  thai: t('Thai'),
+  tamil: t('Tamil'),
+  telugu: t('Telugu'),
+};
+const OCR_QUALITY_NAME: Record<OcrQuality, string> = { fast: t('Fast'), balanced: t('Balanced'), accurate: t('Accurate') };
+const OCR_QUALITY_TEXT: Record<OcrQuality, string> = {
+  fast: t('Fast – good for clean scans and large print'),
+  balanced: t('Balanced – recommended'),
+  accurate: t('Accurate – small print and difficult scans (larger model, slow on CPU)'),
+};
+const OCR_MODEL_SIZE_NAME: Record<OcrModelSize, string> = { tiny: t('Tiny'), small: t('Small'), medium: t('Medium') };
+const OCR_MODEL_SIZE_TEXT: Record<OcrModelSize, string> = {
+  tiny: t('Tiny – fastest, least memory (6 MB download, no Japanese)'),
+  small: t('Small – recommended (31 MB download)'),
+  medium: t('Medium – most accurate, slow on the CPU (139 MB download)'),
+};
+const OCR_RELEASE_TEXT: Record<OcrRelease, string> = {
+  auto: t('Automatic – GPU: after each document'),
+  document: t('After each document'),
+  idle: t('After 10 idle minutes'),
+};
 
 export type Config = AppConfig;
 export type Locked = Record<string, string>;
@@ -55,7 +113,19 @@ export function TestResult({ result }: { result: ConnectionTestResult | null }) 
  * Password-style input for secrets; an already stored secret is shown as a placeholder.
  * Emptying the field keeps the stored secret – only "Clear" removes it.
  */
-export function SecretInput({ value, onChange, disabled, placeholder, id }: { value: string; onChange: (v: string) => void; disabled?: boolean; placeholder?: string; id?: string }) {
+export function SecretInput({
+  value,
+  onChange,
+  disabled,
+  placeholder,
+  id,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  id?: string;
+}) {
   const stored = value === SECRET_MASK;
   // Remembered while the user types over the stored secret; reset by "Clear", set again by discard/save.
   const [hasStored, setHasStored] = useState(stored);
@@ -72,20 +142,22 @@ export function SecretInput({ value, onChange, disabled, placeholder, id }: { va
         autoComplete="new-password"
         disabled={disabled}
         value={stored ? '' : value}
-        placeholder={stored ? 'Stored – leave empty to keep the current value' : cleared ? 'Removed when you save' : placeholder}
+        placeholder={
+          stored ? t('Stored – leave empty to keep the current value') : cleared ? t('Removed when you save') : placeholder
+        }
         onChange={(e) => onChange(e.target.value === '' && hasStored ? SECRET_MASK : e.target.value)}
       />
       {hasStored && !disabled && (
         <Button
           variant="ghost"
-          title="Remove the stored value"
+          title={t('Remove the stored value')}
           onClick={() => {
             setHasStored(false);
             setCleared(true);
             onChange('');
           }}
         >
-          Clear
+          {t('Clear')}
         </Button>
       )}
     </div>
@@ -115,13 +187,30 @@ export function ConnectionSection({ draft, set, locked, apiBase }: SectionProps 
   return (
     <div className="space-y-5">
       <FormGrid>
-        <Field label="Paperless-ngx URL" locked={locked['paperless.url']} hint="Address Paperless-AI uses to reach Paperless-ngx, e.g. http://paperless:8000 (without /api).">
+        <Field
+          label={t('Paperless-ngx URL')}
+          locked={locked['paperless.url']}
+          hint={t('Address Paperless-AI uses to reach Paperless-ngx, e.g. http://paperless:8000 (without /api).')}
+        >
           <Input placeholder="http://paperless-ngx:8000" {...bind(draft, set, locked, 'paperless.url')} />
         </Field>
-        <Field label="API token" locked={locked['paperless.token']} hint="Paperless → profile menu → “My Profile” → API Auth Token.">
-          <SecretInput value={draft.paperless.token} onChange={(v) => set('paperless.token', v)} disabled={Boolean(locked['paperless.token'])} placeholder="Token of the Paperless user" />
+        <Field
+          label={t('API token')}
+          locked={locked['paperless.token']}
+          hint={t('Paperless → profile menu → “My Profile” → API Auth Token.')}
+        >
+          <SecretInput
+            value={draft.paperless.token}
+            onChange={(v) => set('paperless.token', v)}
+            disabled={Boolean(locked['paperless.token'])}
+            placeholder={t('Token of the Paperless user')}
+          />
         </Field>
-        <Field label="Public URL (optional)" locked={locked['paperless.publicUrl']} hint="Used for links that open in your browser, if it differs from the URL above.">
+        <Field
+          label={t('Public URL (optional)')}
+          locked={locked['paperless.publicUrl']}
+          hint={t('Used for links that open in your browser, if it differs from the URL above.')}
+        >
           <Input placeholder="https://paperless.example.com" {...bind(draft, set, locked, 'paperless.publicUrl')} />
         </Field>
       </FormGrid>
@@ -129,9 +218,16 @@ export function ConnectionSection({ draft, set, locked, apiBase }: SectionProps 
         <Button
           icon={<Plug className="size-4" />}
           loading={test.busy}
-          onClick={() => test.run(() => post<ConnectionTestResult>(`/api/${apiBase}/test-paperless`, { url: draft.paperless.url, token: draft.paperless.token }))}
+          onClick={() =>
+            test.run(() =>
+              post<ConnectionTestResult>(`/api/${apiBase}/test-paperless`, {
+                url: draft.paperless.url,
+                token: draft.paperless.token,
+              }),
+            )
+          }
         >
-          Test connection
+          {t('Test connection')}
         </Button>
         <TestResult result={test.result} />
       </div>
@@ -142,11 +238,21 @@ export function ConnectionSection({ draft, set, locked, apiBase }: SectionProps 
 // ------------------------------------------------------------------ AI provider
 
 const PROVIDERS: { id: Config['ai']['provider']; label: string; description: string; icon: ReactNode }[] = [
-  { id: 'openai', label: 'OpenAI', description: 'GPT models via api.openai.com', icon: <Bot className="size-5" /> },
-  { id: 'anthropic', label: 'Anthropic', description: 'Claude models via api.anthropic.com', icon: <Sparkle className="size-5" /> },
-  { id: 'ollama', label: 'Ollama', description: 'Local models, fully private', icon: <Cpu className="size-5" /> },
-  { id: 'custom', label: 'OpenAI-compatible', description: 'DeepSeek, OpenRouter, LiteLLM, vLLM, Gemini, LM Studio …', icon: <Server className="size-5" /> },
-  { id: 'azure', label: 'Azure OpenAI', description: 'Deployments in Azure', icon: <Cloud className="size-5" /> },
+  { id: 'openai', label: 'OpenAI', description: t('GPT models via api.openai.com'), icon: <Bot className="size-5" /> },
+  {
+    id: 'anthropic',
+    label: 'Anthropic',
+    description: t('Claude models via api.anthropic.com'),
+    icon: <Sparkle className="size-5" />,
+  },
+  { id: 'ollama', label: 'Ollama', description: t('Local models, fully private'), icon: <Cpu className="size-5" /> },
+  {
+    id: 'custom',
+    label: t('OpenAI-compatible'),
+    description: 'DeepSeek, OpenRouter, LiteLLM, vLLM, Gemini, LM Studio …',
+    icon: <Server className="size-5" />,
+  },
+  { id: 'azure', label: 'Azure OpenAI', description: t('Deployments in Azure'), icon: <Cloud className="size-5" /> },
 ];
 
 // No fixed model lists (they age within months): the suggestions are the models of the account,
@@ -169,9 +275,9 @@ function extraBodyError(value: string): string | null {
   if (!value.trim()) return null;
   try {
     const parsed: unknown = JSON.parse(value);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? null : 'Must be a JSON object';
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? null : t('Must be a JSON object');
   } catch {
-    return 'Invalid JSON';
+    return t('Invalid JSON');
   }
 }
 
@@ -192,7 +298,7 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
       setModels(res.models);
       if (quiet) return;
       if (res.error) setModelError(res.error);
-      else if (!res.models.length) setModelError('The provider returned no models');
+      else if (!res.models.length) setModelError(t('The provider returned no models'));
     } catch (err) {
       if (!quiet) setModelError(errorMessage(err));
     } finally {
@@ -213,8 +319,8 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
       <div className="flex gap-2">
         <Input list="model-suggestions" placeholder={placeholder} {...bind(draft, set, locked, modelPath)} />
         {provider !== 'azure' && (
-          <Button onClick={() => void loadModels()} loading={loadingModels} title="Load the models offered by the provider">
-            Load
+          <Button onClick={() => void loadModels()} loading={loadingModels} title={t('Load the models offered by the provider')}>
+            {t('Load')}
           </Button>
         )}
       </div>
@@ -230,13 +336,22 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
           action={
             !locked[modelPath] && (
               <Button size="sm" onClick={() => set(modelPath, retirement.replacement)}>
-                Use {retirement.replacement}
+                {t('Use {model}', { model: retirement.replacement })}
               </Button>
             )
           }
         >
-          OpenAI {retirement.retired ? 'shut' : 'shuts'} {retirement.model} down on {formatDate(retirement.date)}
-          {retirement.retired ? ' – requests to it fail.' : '.'} Its recommended replacement is {retirement.replacement}.
+          {retirement.retired
+            ? t('OpenAI shut {model} down on {date} – requests to it fail. Its recommended replacement is {replacement}.', {
+                model: retirement.model,
+                date: formatDate(retirement.date),
+                replacement: retirement.replacement,
+              })
+            : t('OpenAI shuts {model} down on {date}. Its recommended replacement is {replacement}.', {
+                model: retirement.model,
+                date: formatDate(retirement.date),
+                replacement: retirement.replacement,
+              })}
         </Alert>
       )}
     </Field>
@@ -244,7 +359,7 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5" role="radiogroup" aria-label="AI provider">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5" role="radiogroup" aria-label={t('AI provider')}>
         {PROVIDERS.map((p) => (
           <button
             key={p.id}
@@ -259,7 +374,9 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
             }}
             className={cn(
               'flex items-start gap-3 rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed',
-              provider === p.id ? 'border-accent bg-accent-soft/60 ring-4 ring-accent/15' : 'border-border bg-surface hover:border-border-strong',
+              provider === p.id
+                ? 'border-accent bg-accent-soft/60 ring-4 ring-accent/15'
+                : 'border-border bg-surface hover:border-border-strong',
             )}
           >
             <span className={cn('mt-0.5', provider === p.id ? 'text-accent' : 'text-faint')}>{p.icon}</span>
@@ -270,20 +387,31 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
           </button>
         ))}
       </div>
-      {locked['ai.provider'] && <Badge tone="warn">Provider set by {locked['ai.provider']}</Badge>}
+      {locked['ai.provider'] && <Badge tone="warn">{t('Provider set by {name}', { name: locked['ai.provider'] })}</Badge>}
 
       <FormGrid>
         {provider === 'openai' && (
           <>
-            <Field label="API key" locked={locked['ai.openai.apiKey']}>
-              <SecretInput value={draft.ai.openai.apiKey} onChange={(v) => set('ai.openai.apiKey', v)} disabled={Boolean(locked['ai.openai.apiKey'])} placeholder="sk-…" />
+            <Field label={t('API key')} locked={locked['ai.openai.apiKey']}>
+              <SecretInput
+                value={draft.ai.openai.apiKey}
+                onChange={(v) => set('ai.openai.apiKey', v)}
+                disabled={Boolean(locked['ai.openai.apiKey'])}
+                placeholder="sk-…"
+              />
             </Field>
-            {modelInput('Model', 'gpt-6-luna', 'A small, fast model is enough for document analysis – the suggestions are the models of your account. Reasoning models run with low reasoning effort.')}
+            {modelInput(
+              t('Model'),
+              'gpt-6-luna',
+              t(
+                'A small, fast model is enough for document analysis – the suggestions are the models of your account. Reasoning models run with low reasoning effort.',
+              ),
+            )}
           </>
         )}
         {provider === 'anthropic' && (
           <>
-            <Field label="API key" locked={locked['ai.anthropic.apiKey']} hint="console.anthropic.com → API keys">
+            <Field label={t('API key')} locked={locked['ai.anthropic.apiKey']} hint={t('console.anthropic.com → API keys')}>
               <SecretInput
                 value={draft.ai.anthropic.apiKey}
                 onChange={(v) => set('ai.anthropic.apiKey', v)}
@@ -291,46 +419,78 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
                 placeholder="sk-ant-…"
               />
             </Field>
-            {modelInput('Model', 'claude-haiku-5-5', 'Haiku is fast and inexpensive for document analysis; Sonnet and Opus are more thorough for difficult documents – the suggestions are the current models.')}
-            <Field label="Base URL (optional)" locked={locked['ai.anthropic.baseUrl']} hint="Only for an API gateway or proxy – leave empty for api.anthropic.com.">
+            {modelInput(
+              t('Model'),
+              'claude-haiku-5-5',
+              t(
+                'Haiku is fast and inexpensive for document analysis; Sonnet and Opus are more thorough for difficult documents – the suggestions are the current models.',
+              ),
+            )}
+            <Field
+              label={t('Base URL (optional)')}
+              locked={locked['ai.anthropic.baseUrl']}
+              hint={t('Only for an API gateway or proxy – leave empty for api.anthropic.com.')}
+            >
               <Input placeholder="https://api.anthropic.com" {...bind(draft, set, locked, 'ai.anthropic.baseUrl')} />
             </Field>
           </>
         )}
         {provider === 'ollama' && (
           <>
-            <Field label="Ollama URL" locked={locked['ai.ollama.url']} hint="From Docker use e.g. http://host.docker.internal:11434">
+            <Field
+              label={t('Ollama URL')}
+              locked={locked['ai.ollama.url']}
+              hint={t('From Docker use e.g. http://host.docker.internal:11434')}
+            >
               <Input placeholder="http://localhost:11434" {...bind(draft, set, locked, 'ai.ollama.url')} />
             </Field>
-            {modelInput('Model', 'llama3.2', 'Models with JSON / structured output support work best – the suggestions are the models installed in Ollama.')}
+            {modelInput(
+              t('Model'),
+              'llama3.2',
+              t('Models with JSON / structured output support work best – the suggestions are the models installed in Ollama.'),
+            )}
             <Field
-              label="Context size (num_ctx)"
+              label={t('Context size (num_ctx)')}
               locked={locked['ai.ollama.contextSize']}
-              hint="Tokens for prompt, thinking and answer. A fixed size keeps the model loaded – Ollama reloads it whenever num_ctx changes. 0 = sized per document. Larger sizes need more (V)RAM."
+              hint={t(
+                'Tokens for prompt, thinking and answer. A fixed size keeps the model loaded – Ollama reloads it whenever num_ctx changes. 0 = sized per document. Larger sizes need more (V)RAM.',
+              )}
             >
               <NumberInput min={0} step={1024} {...bindNumber(draft, set, locked, 'ai.ollama.contextSize')} />
             </Field>
             <Field
-              label="Thinking"
+              label={t('Thinking')}
               locked={locked['ai.ollama.think']}
-              hint="For thinking models (qwen3, gpt-oss, deepseek-r1 …). Off is much faster and gives non-thinking models the whole context window."
+              hint={t(
+                'For thinking models (qwen3, gpt-oss, deepseek-r1 …). Off is much faster and gives non-thinking models the whole context window.',
+              )}
             >
-              <Select value={draft.ai.ollama.think} disabled={Boolean(locked['ai.ollama.think'])} onChange={(e) => set('ai.ollama.think', e.target.value)}>
-                <option value="auto">Model default</option>
-                <option value="off">Off</option>
-                <option value="on">On</option>
-                <option value="low">Low (gpt-oss)</option>
-                <option value="medium">Medium (gpt-oss)</option>
-                <option value="high">High (gpt-oss)</option>
+              <Select
+                value={draft.ai.ollama.think}
+                disabled={Boolean(locked['ai.ollama.think'])}
+                onChange={(e) => set('ai.ollama.think', e.target.value)}
+              >
+                <option value="auto">{t('Model default')}</option>
+                <option value="off">{t('Off')}</option>
+                <option value="on">{t('On')}</option>
+                <option value="low">{t('Low (gpt-oss)')}</option>
+                <option value="medium">{t('Medium (gpt-oss)')}</option>
+                <option value="high">{t('High (gpt-oss)')}</option>
               </Select>
             </Field>
-            <Field label="Keep model loaded (optional)" locked={locked['ai.ollama.keepAlive']} hint='Ollama keep_alive, e.g. "5m", "1h" or "0" to unload right after each request.'>
-              <Input placeholder="Ollama default" {...bind(draft, set, locked, 'ai.ollama.keepAlive')} />
+            <Field
+              label={t('Keep model loaded (optional)')}
+              locked={locked['ai.ollama.keepAlive']}
+              hint={t('Ollama keep_alive, e.g. "5m", "1h" or "0" to unload right after each request.')}
+            >
+              <Input placeholder={t('Ollama default')} {...bind(draft, set, locked, 'ai.ollama.keepAlive')} />
             </Field>
             <div className="sm:col-span-2">
               <Switch
-                label="Unload the model when the queue is empty"
-                description="Frees the GPU memory for other applications as soon as all documents are processed. The next document loads the model again."
+                label={t('Unload the model when the queue is empty')}
+                description={t(
+                  'Frees the GPU memory for other applications as soon as all documents are processed. The next document loads the model again.',
+                )}
                 checked={draft.ai.ollama.unloadWhenIdle}
                 locked={locked['ai.ollama.unloadWhenIdle']}
                 onChange={(v) => set('ai.ollama.unloadWhenIdle', v)}
@@ -340,39 +500,63 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
         )}
         {provider === 'custom' && (
           <>
-            <Field label="Base URL" locked={locked['ai.custom.baseUrl']} hint="OpenAI-compatible endpoint including the version, e.g. https://api.deepseek.com/v1 or https://openrouter.ai/api/v1">
+            <Field
+              label={t('Base URL')}
+              locked={locked['ai.custom.baseUrl']}
+              hint={t(
+                'OpenAI-compatible endpoint including the version, e.g. https://api.deepseek.com/v1 or https://openrouter.ai/api/v1',
+              )}
+            >
               <Input placeholder="https://api.example.com/v1" {...bind(draft, set, locked, 'ai.custom.baseUrl')} />
             </Field>
-            <Field label="API key" locked={locked['ai.custom.apiKey']} hint="Leave empty if the endpoint needs no key.">
-              <SecretInput value={draft.ai.custom.apiKey} onChange={(v) => set('ai.custom.apiKey', v)} disabled={Boolean(locked['ai.custom.apiKey'])} />
+            <Field label={t('API key')} locked={locked['ai.custom.apiKey']} hint={t('Leave empty if the endpoint needs no key.')}>
+              <SecretInput
+                value={draft.ai.custom.apiKey}
+                onChange={(v) => set('ai.custom.apiKey', v)}
+                disabled={Boolean(locked['ai.custom.apiKey'])}
+              />
             </Field>
-            {modelInput('Model', 'deepseek-chat')}
+            {modelInput(t('Model'), 'deepseek-chat')}
             <Field
               className="sm:col-span-2"
-              label="Extra request parameters (optional)"
+              label={t('Extra request parameters (optional)')}
               locked={locked['ai.custom.extraBody']}
               error={extraBodyError(draft.ai.custom.extraBody)}
               hint={
                 <>
-                  JSON object added to every request. Turn off thinking on vLLM / llama.cpp: <code>{'{"chat_template_kwargs": {"enable_thinking": false}}'}</code>, OpenRouter:{' '}
-                  <code>{'{"reasoning": {"effort": "low"}}'}</code>
+                  {tr(
+                    'JSON object added to every request. Turn off thinking on vLLM / llama.cpp: {vllm}, OpenRouter: {openrouter}',
+                    {
+                      vllm: <code>{'{"chat_template_kwargs": {"enable_thinking": false}}'}</code>,
+                      openrouter: <code>{'{"reasoning": {"effort": "low"}}'}</code>,
+                    },
+                  )}
                 </>
               }
             >
-              <Textarea rows={3} className="font-mono text-xs" placeholder='{"top_k": 20}' {...bind(draft, set, locked, 'ai.custom.extraBody')} />
+              <Textarea
+                rows={3}
+                className="font-mono text-xs"
+                placeholder='{"top_k": 20}'
+                {...bind(draft, set, locked, 'ai.custom.extraBody')}
+              />
             </Field>
           </>
         )}
         {provider === 'azure' && (
           <>
-            <Field label="Endpoint" locked={locked['ai.azure.endpoint']}>
+            <Field label={t('Endpoint')} locked={locked['ai.azure.endpoint']}>
               <Input placeholder="https://my-resource.openai.azure.com" {...bind(draft, set, locked, 'ai.azure.endpoint')} />
             </Field>
-            <Field label="API key" locked={locked['ai.azure.apiKey']}>
-              <SecretInput value={draft.ai.azure.apiKey} onChange={(v) => set('ai.azure.apiKey', v)} disabled={Boolean(locked['ai.azure.apiKey'])} />
+            <Field label={t('API key')} locked={locked['ai.azure.apiKey']}>
+              <SecretInput
+                value={draft.ai.azure.apiKey}
+                onChange={(v) => set('ai.azure.apiKey', v)}
+                disabled={Boolean(locked['ai.azure.apiKey'])}
+              />
             </Field>
-            {modelInput('Deployment name', 'my-deployment')}
-            <Field label="API version" locked={locked['ai.azure.apiVersion']}>
+            {modelInput(t('Deployment name'), 'my-deployment')}
+            <Field label={t('API version')} locked={locked['ai.azure.apiVersion']}>
               <Input placeholder="2024-10-21" {...bind(draft, set, locked, 'ai.azure.apiVersion')} />
             </Field>
           </>
@@ -380,26 +564,34 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
       </FormGrid>
 
       <details className="group rounded-xl border border-border bg-surface-2/50 px-4 py-3">
-        <summary className="cursor-pointer text-sm font-medium text-fg select-none">Advanced model settings</summary>
+        <summary className="cursor-pointer text-sm font-medium text-fg select-none">{t('Advanced model settings')}</summary>
         <FormGrid className="mt-4 lg:grid-cols-4">
-          <Field label="Context window (tokens)" locked={locked['ai.tokenLimit']} hint="Long documents are truncated to fit.">
+          <Field
+            label={t('Context window (tokens)')}
+            locked={locked['ai.tokenLimit']}
+            hint={t('Long documents are truncated to fit.')}
+          >
             <NumberInput min={1024} {...bindNumber(draft, set, locked, 'ai.tokenLimit')} />
           </Field>
-          <Field label="Answer tokens" locked={locked['ai.responseTokens']} hint="Reserved for the model's answer.">
+          <Field label={t('Answer tokens')} locked={locked['ai.responseTokens']} hint={t("Reserved for the model's answer.")}>
             <NumberInput min={100} {...bindNumber(draft, set, locked, 'ai.responseTokens')} />
           </Field>
-          <Field label="Temperature" locked={locked['ai.temperature']} hint="Low values = consistent results.">
+          <Field label={t('Temperature')} locked={locked['ai.temperature']} hint={t('Low values = consistent results.')}>
             <NumberInput min={0} max={2} step={0.1} {...bindNumber(draft, set, locked, 'ai.temperature')} />
           </Field>
-          <Field label="Timeout (seconds)" locked={locked['ai.timeoutSeconds']}>
+          <Field label={t('Timeout (seconds)')} locked={locked['ai.timeoutSeconds']}>
             <NumberInput min={10} {...bindNumber(draft, set, locked, 'ai.timeoutSeconds')} />
           </Field>
         </FormGrid>
       </details>
 
       <div>
-        <Button icon={<Plug className="size-4" />} loading={test.busy} onClick={() => test.run(() => post<ConnectionTestResult>(`/api/${apiBase}/test-ai`, { ai: draft.ai }))}>
-          Test AI connection
+        <Button
+          icon={<Plug className="size-4" />}
+          loading={test.busy}
+          onClick={() => test.run(() => post<ConnectionTestResult>(`/api/${apiBase}/test-ai`, { ai: draft.ai }))}
+        >
+          {t('Test AI connection')}
         </Button>
         <TestResult result={test.result} />
       </div>
@@ -410,11 +602,11 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
 // ------------------------------------------------------------------ processing
 
 const SCAN_PRESETS = [
-  { label: 'Every 5 minutes', value: '*/5 * * * *' },
-  { label: 'Every 15 minutes', value: '*/15 * * * *' },
-  { label: 'Every 30 minutes', value: '*/30 * * * *' },
-  { label: 'Hourly', value: '0 * * * *' },
-  { label: 'Daily at 02:00', value: '0 2 * * *' },
+  { label: t('Every 5 minutes'), value: '*/5 * * * *' },
+  { label: t('Every 15 minutes'), value: '*/15 * * * *' },
+  { label: t('Every 30 minutes'), value: '*/30 * * * *' },
+  { label: t('Hourly'), value: '0 * * * *' },
+  { label: t('Daily at 02:00'), value: '0 2 * * *' },
 ];
 
 export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: SectionProps & { tagSuggestions?: string[] }) {
@@ -422,18 +614,28 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
   return (
     <div className="space-y-6">
       <Switch
-        label="Process new documents automatically"
+        label={t('Process new documents automatically')}
         description={
           draft.archive.mode === 'builtin'
-            ? 'New documents are analysed as soon as they arrive (upload, e-mail, watch folder, WebDAV). The scan on this schedule picks up what is left: failed analyses to retry and documents not analysed yet (e.g. while processing was paused). Also once after every start.'
-            : 'Scan Paperless on a schedule and analyze documents that have not been processed yet. You can also trigger processing from Paperless workflows via the webhook. Also once after every start.'
+            ? t(
+                'New documents are analysed as soon as they arrive (upload, e-mail, watch folder, WebDAV). The scan on this schedule picks up what is left: failed analyses to retry and documents not analysed yet (e.g. while processing was paused). Also once after every start.',
+              )
+            : t(
+                'Scan Paperless on a schedule and analyze documents that have not been processed yet. You can also trigger processing from Paperless workflows via the webhook. Also once after every start.',
+              )
         }
         checked={p.automatic}
         locked={locked['processing.automatic']}
         onChange={(v) => set('processing.automatic', v)}
       />
       <FormGrid>
-        <Field label="Scan interval (cron)" locked={locked['processing.scanInterval']} hint="Five-field cron expression in server time, e.g. */30 * * * * = every 30 minutes, 0 * * * * = at every full hour.">
+        <Field
+          label={t('Scan interval (cron)')}
+          locked={locked['processing.scanInterval']}
+          hint={t(
+            'Five-field cron expression in server time, e.g. */30 * * * * = every 30 minutes, 0 * * * * = at every full hour.',
+          )}
+        >
           <div className="flex gap-2">
             <Input className="font-mono" {...bind(draft, set, locked, 'processing.scanInterval')} />
             <Select
@@ -441,9 +643,9 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
               value=""
               disabled={Boolean(locked['processing.scanInterval'])}
               onChange={(e) => e.target.value && set('processing.scanInterval', e.target.value)}
-              aria-label="Presets"
+              aria-label={t('Presets')}
             >
-              <option value="">Presets…</option>
+              <option value="">{t('Presets…')}</option>
               {SCAN_PRESETS.map((s) => (
                 <option key={s.value} value={s.value}>
                   {s.label}
@@ -452,44 +654,66 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
             </Select>
           </div>
         </Field>
-        <Field label="Parallel analyses" locked={locked['processing.concurrency']} hint="Use 1 for local models; cloud APIs can handle 2–4.">
+        <Field
+          label={t('Parallel analyses')}
+          locked={locked['processing.concurrency']}
+          hint={t('Use 1 for local models; cloud APIs can handle 2–4.')}
+        >
           <NumberInput min={1} max={8} {...bindNumber(draft, set, locked, 'processing.concurrency')} />
         </Field>
       </FormGrid>
 
       <div className="space-y-4 rounded-xl border border-border p-4">
         <Switch
-          label="Only process documents with specific tags"
-          description="Recommended: tag documents in Paperless (e.g. with a workflow) to decide which ones the AI should analyze."
+          label={t('Only process documents with specific tags')}
+          description={t(
+            'Recommended: tag documents in Paperless (e.g. with a workflow) to decide which ones the AI should analyze.',
+          )}
           checked={p.onlyTagged}
           locked={locked['processing.onlyTagged']}
           onChange={(v) => set('processing.onlyTagged', v)}
         />
         {p.onlyTagged && (
           <div className="space-y-4 pl-0 sm:pl-1">
-            <Field label="Trigger tags" locked={locked['processing.tags']} hint="Documents with at least one of these tags are processed.">
-              <TagInput value={p.tags} onChange={(v) => set('processing.tags', v)} suggestions={tagSuggestions} placeholder="e.g. pre-process" disabled={Boolean(locked['processing.tags'])} />
+            <Field
+              label={t('Trigger tags')}
+              locked={locked['processing.tags']}
+              hint={t('Documents with at least one of these tags are processed.')}
+            >
+              <TagInput
+                value={p.tags}
+                onChange={(v) => set('processing.tags', v)}
+                suggestions={tagSuggestions}
+                placeholder={t('e.g. pre-process')}
+                disabled={Boolean(locked['processing.tags'])}
+              />
             </Field>
             <Switch
-              label="Remove trigger tags after processing"
-              description="Re-adding a trigger tag later processes the document again."
+              label={t('Remove trigger tags after processing')}
+              description={t('Re-adding a trigger tag later processes the document again.')}
               checked={p.removeTriggerTags}
               locked={locked['processing.removeTriggerTags']}
               onChange={(v) => set('processing.removeTriggerTags', v)}
             />
           </div>
         )}
-        {!p.onlyTagged && <Alert tone="warn">All documents of your archive will be analyzed. With large archives and paid APIs this can be expensive.</Alert>}
+        {!p.onlyTagged && (
+          <Alert tone="warn">
+            {t('All documents of your archive will be analyzed. With large archives and paid APIs this can be expensive.')}
+          </Alert>
+        )}
         <Field
-          label="Exclude tags"
+          label={t('Exclude tags')}
           locked={locked['processing.excludeTags']}
-          hint="Documents with any of these tags are never processed automatically (scan or Paperless workflow), even if they match the filters above. Manual review and the OCR page still work."
+          hint={t(
+            'Documents with any of these tags are never processed automatically (scan or Paperless workflow), even if they match the filters above. Manual review and the OCR page still work.',
+          )}
         >
           <TagInput
             value={p.excludeTags}
             onChange={(v) => set('processing.excludeTags', v)}
             suggestions={tagSuggestions}
-            placeholder="e.g. do-not-ai"
+            placeholder={t('e.g. do-not-ai')}
             disabled={Boolean(locked['processing.excludeTags'])}
           />
         </Field>
@@ -497,20 +721,24 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
 
       <div className="space-y-4 rounded-xl border border-border p-4">
         <Switch
-          label="Mark processed documents with a tag"
+          label={t('Mark processed documents with a tag')}
           checked={p.addProcessedTag}
           locked={locked['processing.addProcessedTag']}
           onChange={(v) => set('processing.addProcessedTag', v)}
         />
         {p.addProcessedTag && (
-          <Field label="Tag name" locked={locked['processing.processedTagName']}>
+          <Field label={t('Tag name')} locked={locked['processing.processedTagName']}>
             <Input className="max-w-sm" {...bind(draft, set, locked, 'processing.processedTagName')} />
           </Field>
         )}
       </div>
 
       <FormGrid>
-        <Field label="Retries for failed documents" locked={locked['processing.maxAttempts']} hint="Failed documents are retried on later scans up to this many times.">
+        <Field
+          label={t('Retries for failed documents')}
+          locked={locked['processing.maxAttempts']}
+          hint={t('Failed documents are retried on later scans up to this many times.')}
+        >
           <NumberInput min={1} max={20} {...bindNumber(draft, set, locked, 'processing.maxAttempts')} />
         </Field>
       </FormGrid>
@@ -521,13 +749,17 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
 // ------------------------------------------------------------------ functions & restrictions
 
 const FUNCTIONS: { key: keyof Config['processing']['functions']; label: string; description: string }[] = [
-  { key: 'title', label: 'Title', description: 'Generate a meaningful title' },
-  { key: 'tags', label: 'Tags', description: 'Assign thematic tags (existing tags are kept)' },
-  { key: 'correspondent', label: 'Correspondent', description: 'Detect the sender' },
-  { key: 'documentType', label: 'Document type', description: 'Classify the document' },
-  { key: 'documentDate', label: 'Document date', description: 'Extract the date of the document' },
-  { key: 'customFields', label: 'Custom fields', description: 'Fill the custom fields configured below' },
-  { key: 'events', label: 'Appointments & deadlines', description: 'Find due dates, appointments and deadlines for the calendar (iCal subscription)' },
+  { key: 'title', label: t('Title'), description: t('Generate a meaningful title') },
+  { key: 'tags', label: t('Tags'), description: t('Assign thematic tags (existing tags are kept)') },
+  { key: 'correspondent', label: t('Correspondent'), description: t('Detect the sender') },
+  { key: 'documentType', label: t('Document type'), description: t('Classify the document') },
+  { key: 'documentDate', label: t('Document date'), description: t('Extract the date of the document') },
+  { key: 'customFields', label: t('Custom fields'), description: t('Fill the custom fields configured below') },
+  {
+    key: 'events',
+    label: t('Appointments & deadlines'),
+    description: t('Find due dates, appointments and deadlines for the calendar (iCal subscription)'),
+  },
 ];
 
 export function FunctionsSection({ draft, set, locked }: SectionProps) {
@@ -548,33 +780,52 @@ export function FunctionsSection({ draft, set, locked }: SectionProps) {
       </div>
       <div className="grid gap-x-8 gap-y-4 border-t border-border pt-5 sm:grid-cols-2">
         <Switch
-          label="Overwrite existing correspondents"
-          description="Off: the AI only fills in empty correspondents and keeps the ones set by you or Paperless' matching."
+          label={t('Overwrite existing correspondents')}
+          description={t("Off: the AI only fills in empty correspondents and keeps the ones set by you or Paperless' matching.")}
           checked={p.overwriteCorrespondent}
           locked={locked['processing.overwriteCorrespondent']}
           onChange={(v) => set('processing.overwriteCorrespondent', v)}
         />
         <Switch
-          label="Share created tags, correspondents and types"
-          description="New objects get no owner, so every Paperless user can see and use them. Off: they belong to the API user."
+          label={t('Share created tags, correspondents and types')}
+          description={t(
+            'New objects get no owner, so every Paperless user can see and use them. Off: they belong to the API user.',
+          )}
           checked={p.shareCreatedObjects}
           locked={locked['processing.shareCreatedObjects']}
           onChange={(v) => set('processing.shareCreatedObjects', v)}
         />
       </div>
       <div className="border-t border-border pt-5">
-        <h3 className="mb-1 text-sm font-semibold text-fg">Restrict the AI to existing values</h3>
-        <p className="mb-4 text-xs text-muted">The AI only uses values that already exist in Paperless instead of creating new ones.</p>
+        <h3 className="mb-1 text-sm font-semibold text-fg">{t('Restrict the AI to existing values')}</h3>
+        <p className="mb-4 text-xs text-muted">
+          {t('The AI only uses values that already exist in Paperless instead of creating new ones.')}
+        </p>
         <div className="grid gap-x-8 gap-y-4 sm:grid-cols-3">
-          <Switch label="Tags" checked={p.restrict.tags} locked={locked['processing.restrict.tags']} onChange={(v) => set('processing.restrict.tags', v)} />
-          <Switch label="Correspondents" checked={p.restrict.correspondents} locked={locked['processing.restrict.correspondents']} onChange={(v) => set('processing.restrict.correspondents', v)} />
-          <Switch label="Document types" checked={p.restrict.documentTypes} locked={locked['processing.restrict.documentTypes']} onChange={(v) => set('processing.restrict.documentTypes', v)} />
+          <Switch
+            label={t('Tags')}
+            checked={p.restrict.tags}
+            locked={locked['processing.restrict.tags']}
+            onChange={(v) => set('processing.restrict.tags', v)}
+          />
+          <Switch
+            label={t('Correspondents')}
+            checked={p.restrict.correspondents}
+            locked={locked['processing.restrict.correspondents']}
+            onChange={(v) => set('processing.restrict.correspondents', v)}
+          />
+          <Switch
+            label={t('Document types')}
+            checked={p.restrict.documentTypes}
+            locked={locked['processing.restrict.documentTypes']}
+            onChange={(v) => set('processing.restrict.documentTypes', v)}
+          />
         </div>
       </div>
       <div className="border-t border-border pt-5">
         <Switch
-          label="Send existing tags, correspondents and document types to the AI"
-          description="Helps the AI to reuse existing values. Increases the prompt size for large archives."
+          label={t('Send existing tags, correspondents and document types to the AI')}
+          description={t('Helps the AI to reuse existing values. Increases the prompt size for large archives.')}
           checked={p.useExistingData}
           locked={locked['processing.useExistingData']}
           onChange={(v) => set('processing.useExistingData', v)}
@@ -586,41 +837,65 @@ export function FunctionsSection({ draft, set, locked }: SectionProps) {
 
 // ------------------------------------------------------------------ prompt
 
-export function PromptSection({ draft, set, locked, defaultPrompt, tagSuggestions = [] }: SectionProps & { defaultPrompt: string; tagSuggestions?: string[] }) {
+export function PromptSection({
+  draft,
+  set,
+  locked,
+  defaultPrompt,
+  tagSuggestions = [],
+}: SectionProps & { defaultPrompt: string; tagSuggestions?: string[] }) {
   const p = draft.processing;
   const fromWizard = p.promptWizard.used && p.systemPrompt.trim() === buildWizardPrompt(p.promptWizard).trim();
+  const ruleCount = p.promptRules.filter((r) => r.enabled).length;
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/30 bg-accent-soft/40 p-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm font-medium">
-            <Wand2 className="size-4 text-accent" /> Prompt wizard
-            {fromWizard ? <Badge tone="success">in use</Badge> : p.promptWizard.used ? <Badge tone="warn">edited by hand</Badge> : null}
+            <Wand2 className="size-4 text-accent" /> {t('Prompt wizard')}
+            {fromWizard ? (
+              <Badge tone="success">{t('in use')}</Badge>
+            ) : p.promptWizard.used ? (
+              <Badge tone="warn">{t('edited by hand')}</Badge>
+            ) : null}
           </div>
-          <p className="mt-0.5 text-xs text-muted">Answer a few questions (language, titles, tags, your own name, …) and get a tested prompt – no prompt writing needed.</p>
+          <p className="mt-0.5 text-xs text-muted">
+            {t(
+              'Answer a few questions (language, titles, tags, your own name, …) and get a tested prompt – no prompt writing needed.',
+            )}
+          </p>
         </div>
         <Link href="/prompt-wizard" className={buttonClass({ variant: 'primary', size: 'sm' })}>
           <Wand2 className="size-3.5" />
-          {p.promptWizard.used ? 'Open wizard' : 'Start wizard'}
+          {p.promptWizard.used ? t('Open wizard') : t('Start wizard')}
         </Link>
       </div>
       {p.promptRules.some((r) => r.enabled) && (
         <Alert tone="info">
-          {p.promptRules.filter((r) => r.enabled).length} prompt rule{p.promptRules.filter((r) => r.enabled).length === 1 ? '' : 's'} analyse matching documents with other prompts
-          and settings – the system prompt applies to all other documents.{' '}
+          {ruleCount === 1
+            ? t(
+                '{n} prompt rule analyse matching documents with other prompts and settings – the system prompt applies to all other documents.',
+                { n: ruleCount },
+              )
+            : t(
+                '{n} prompt rules analyse matching documents with other prompts and settings – the system prompt applies to all other documents.',
+                { n: ruleCount },
+              )}{' '}
           <Link href="/prompts" className="font-medium underline">
-            Prompt library
+            {t('Prompt library')}
           </Link>
         </Alert>
       )}
       <Field
-        label="System prompt"
+        label={t('System prompt')}
         locked={locked['processing.systemPrompt']}
         hint={
           <>
-            Describe how documents should be analyzed. The required JSON output format is appended automatically. Placeholders:{' '}
-            <code className="kbd">%RESTRICTED_TAGS%</code> <code className="kbd">%RESTRICTED_CORRESPONDENTS%</code> <code className="kbd">%RESTRICTED_DOCUMENT_TYPES%</code>{' '}
-            <code className="kbd">%CUSTOMFIELDS%</code>
+            {t(
+              'Describe how documents should be analyzed. The required JSON output format is appended automatically. Placeholders:',
+            )}{' '}
+            <code className="kbd">%RESTRICTED_TAGS%</code> <code className="kbd">%RESTRICTED_CORRESPONDENTS%</code>{' '}
+            <code className="kbd">%RESTRICTED_DOCUMENT_TYPES%</code> <code className="kbd">%CUSTOMFIELDS%</code>
           </>
         }
       >
@@ -643,20 +918,25 @@ export function PromptSection({ draft, set, locked, defaultPrompt, tagSuggestion
             set('processing.promptWizard.used', false);
           }}
         >
-          Use default prompt
+          {t('Use default prompt')}
         </Button>
       </div>
       <div className="space-y-4 rounded-xl border border-border p-4">
         <Switch
-          label="Only use a fixed list of tags"
-          description="Replaces the system prompt with a prompt that only assigns tags from this list."
+          label={t('Only use a fixed list of tags')}
+          description={t('Replaces the system prompt with a prompt that only assigns tags from this list.')}
           checked={p.usePromptTags}
           locked={locked['processing.usePromptTags']}
           onChange={(v) => set('processing.usePromptTags', v)}
         />
         {p.usePromptTags && (
-          <Field label="Allowed tags" locked={locked['processing.promptTags']}>
-            <TagInput value={p.promptTags} onChange={(v) => set('processing.promptTags', v)} suggestions={tagSuggestions} disabled={Boolean(locked['processing.promptTags'])} />
+          <Field label={t('Allowed tags')} locked={locked['processing.promptTags']}>
+            <TagInput
+              value={p.promptTags}
+              onChange={(v) => set('processing.promptTags', v)}
+              suggestions={tagSuggestions}
+              disabled={Boolean(locked['processing.promptTags'])}
+            />
           </Field>
         )}
       </div>
@@ -667,15 +947,15 @@ export function PromptSection({ draft, set, locked, defaultPrompt, tagSuggestion
 // ------------------------------------------------------------------ custom fields
 
 const FIELD_TYPES: { value: Config['processing']['customFields'][number]['type']; label: string }[] = [
-  { value: 'string', label: 'Text' },
-  { value: 'longtext', label: 'Long text' },
-  { value: 'select', label: 'Select' },
-  { value: 'integer', label: 'Integer' },
-  { value: 'float', label: 'Number' },
-  { value: 'monetary', label: 'Monetary' },
-  { value: 'date', label: 'Date' },
-  { value: 'boolean', label: 'Yes / No' },
-  { value: 'url', label: 'URL' },
+  { value: 'string', label: t('Text') },
+  { value: 'longtext', label: t('Long text') },
+  { value: 'select', label: t('Select|field type') },
+  { value: 'integer', label: t('Integer') },
+  { value: 'float', label: t('Number') },
+  { value: 'monetary', label: t('Monetary') },
+  { value: 'date', label: t('Date') },
+  { value: 'boolean', label: t('Yes / No') },
+  { value: 'url', label: t('URL') },
 ];
 const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF', 'JPY', 'AUD', 'CAD', 'CNY', 'INR', 'NZD', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK'];
 
@@ -691,24 +971,42 @@ export function CustomFieldsSection({ draft, set, locked }: SectionProps) {
   };
   return (
     <div className="space-y-4">
-      {locked['processing.customFields'] && <Badge tone="warn">Set by {locked['processing.customFields']}</Badge>}
-      {!fields.length && <p className="text-sm text-muted">No custom fields configured. Add fields the AI should fill (e.g. invoice amount, invoice number, due date).</p>}
+      {locked['processing.customFields'] && (
+        <Badge tone="warn">{t('Set by {name}', { name: locked['processing.customFields'] })}</Badge>
+      )}
+      {!fields.length && (
+        <p className="text-sm text-muted">
+          {t('No custom fields configured. Add fields the AI should fill (e.g. invoice amount, invoice number, due date).')}
+        </p>
+      )}
       <div className="space-y-3">
         {fields.map((f, i) => (
-          <div key={i} className="grid items-end gap-3 rounded-xl border border-border p-3 sm:grid-cols-[1.2fr_0.8fr_0.6fr_2fr_auto]">
-            <Field label="Name">
-              <Input value={f.name} disabled={disabled} onChange={(e) => update(fields.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} placeholder="Invoice amount" />
+          <div
+            key={i}
+            className="grid items-end gap-3 rounded-xl border border-border p-3 sm:grid-cols-[1.2fr_0.8fr_0.6fr_2fr_auto]"
+          >
+            <Field label={t('Name')}>
+              <Input
+                value={f.name}
+                disabled={disabled}
+                onChange={(e) => update(fields.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
+                placeholder={t('Invoice amount')}
+              />
             </Field>
-            <Field label="Type">
-              <Select value={f.type} disabled={disabled} onChange={(e) => update(fields.map((x, j) => (j === i ? { ...x, type: e.target.value as typeof f.type } : x)))}>
-                {FIELD_TYPES.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
+            <Field label={t('Type')}>
+              <Select
+                value={f.type}
+                disabled={disabled}
+                onChange={(e) => update(fields.map((x, j) => (j === i ? { ...x, type: e.target.value as typeof f.type } : x)))}
+              >
+                {FIELD_TYPES.map((ft) => (
+                  <option key={ft.value} value={ft.value}>
+                    {ft.label}
                   </option>
                 ))}
               </Select>
             </Field>
-            <Field label="Currency">
+            <Field label={t('Currency')}>
               <Select
                 value={f.currency ?? ''}
                 disabled={disabled || f.type !== 'monetary'}
@@ -722,28 +1020,57 @@ export function CustomFieldsSection({ draft, set, locked }: SectionProps) {
                 ))}
               </Select>
             </Field>
-            <Field label="Hint for the AI (optional)">
-              <Input value={f.description} disabled={disabled} onChange={(e) => update(fields.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} placeholder="Total amount incl. VAT" />
+            <Field label={t('Hint for the AI (optional)')}>
+              <Input
+                value={f.description}
+                disabled={disabled}
+                onChange={(e) => update(fields.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))}
+                placeholder={t('Total amount incl. VAT')}
+              />
             </Field>
             <div className="flex gap-1 pb-0.5">
-              <Button size="sm" variant="ghost" disabled={disabled || i === 0} onClick={() => move(i, -1)} aria-label="Move up">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={disabled || i === 0}
+                onClick={() => move(i, -1)}
+                aria-label={t('Move up')}
+              >
                 <ArrowUp className="size-3.5" />
               </Button>
-              <Button size="sm" variant="ghost" disabled={disabled || i === fields.length - 1} onClick={() => move(i, 1)} aria-label="Move down">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={disabled || i === fields.length - 1}
+                onClick={() => move(i, 1)}
+                aria-label={t('Move down')}
+              >
                 <ArrowDown className="size-3.5" />
               </Button>
-              <Button size="sm" variant="ghost" disabled={disabled} onClick={() => update(fields.filter((_, j) => j !== i))} aria-label="Remove">
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={disabled}
+                onClick={() => update(fields.filter((_, j) => j !== i))}
+                aria-label={t('Remove')}
+              >
                 <Trash2 className="size-3.5 text-danger" />
               </Button>
             </div>
           </div>
         ))}
       </div>
-      <Button icon={<Plus className="size-4" />} disabled={disabled} onClick={() => update([...fields, { name: '', type: 'string', description: '' }])}>
-        Add custom field
+      <Button
+        icon={<Plus className="size-4" />}
+        disabled={disabled}
+        onClick={() => update([...fields, { name: '', type: 'string', description: '' }])}
+      >
+        {t('Add custom field')}
       </Button>
       <p className="text-xs text-muted">
-        Fields that do not exist in Paperless yet are created when you save. Select fields must exist in Paperless – the AI picks one of their options.
+        {t(
+          'Fields that do not exist in Paperless yet are created when you save. Select fields must exist in Paperless – the AI picks one of their options.',
+        )}
       </p>
     </div>
   );
@@ -758,8 +1085,8 @@ export function ExternalApiSection({ draft, set, locked }: SectionProps) {
   return (
     <div className="space-y-5">
       <Switch
-        label="Add data from an external API to the prompt"
-        description="E.g. a list of your customers or projects, so the AI can match documents against it."
+        label={t('Add data from an external API to the prompt')}
+        description={t('E.g. a list of your customers or projects, so the AI can match documents against it.')}
         checked={e.enabled}
         locked={locked['externalApi.enabled']}
         onChange={(v) => set('externalApi.enabled', v)}
@@ -767,34 +1094,46 @@ export function ExternalApiSection({ draft, set, locked }: SectionProps) {
       {e.enabled && (
         <>
           <FormGrid className="sm:grid-cols-[1fr_8rem_9rem]">
-            <Field label="URL" locked={locked['externalApi.url']}>
+            <Field label={t('URL')} locked={locked['externalApi.url']}>
               <Input placeholder="https://api.example.com/customers" {...bind(draft, set, locked, 'externalApi.url')} />
             </Field>
-            <Field label="Method" locked={locked['externalApi.method']}>
+            <Field label={t('Method')} locked={locked['externalApi.method']}>
               <Select {...bind(draft, set, locked, 'externalApi.method')}>
                 <option>GET</option>
                 <option>POST</option>
                 <option>PUT</option>
               </Select>
             </Field>
-            <Field label="Timeout (ms)" locked={locked['externalApi.timeoutMs']}>
+            <Field label={t('Timeout (ms)')} locked={locked['externalApi.timeoutMs']}>
               <NumberInput min={100} {...bindNumber(draft, set, locked, 'externalApi.timeoutMs')} />
             </Field>
           </FormGrid>
           <FormGrid>
-            <Field label="Headers (JSON)" locked={locked['externalApi.headers']}>
-              <Textarea rows={4} className="font-mono text-xs" {...bind(draft, set, locked, 'externalApi.headers')} placeholder='{"Authorization": "Bearer …"}' />
+            <Field label={t('Headers (JSON)')} locked={locked['externalApi.headers']}>
+              <Textarea
+                rows={4}
+                className="font-mono text-xs"
+                {...bind(draft, set, locked, 'externalApi.headers')}
+                placeholder='{"Authorization": "Bearer …"}'
+              />
             </Field>
-            <Field label="Body (JSON, POST/PUT only)" locked={locked['externalApi.body']}>
+            <Field label={t('Body (JSON, POST/PUT only)')} locked={locked['externalApi.body']}>
               <Textarea rows={4} className="font-mono text-xs" {...bind(draft, set, locked, 'externalApi.body')} />
             </Field>
           </FormGrid>
           <Field
-            label="Transformation (optional)"
+            label={t('Transformation (optional)')}
             locked={locked['externalApi.transform']}
-            hint="JavaScript receiving the response as `data`, e.g. `return data.items.map(i => i.name)`. It runs in a sandbox (QuickJS): it sees only the response – no files, network or server – within 2 s and 64 MB."
+            hint={t(
+              'JavaScript receiving the response as `data`, e.g. `return data.items.map(i => i.name)`. It runs in a sandbox (QuickJS): it sees only the response – no files, network or server – within 2 s and 64 MB.',
+            )}
           >
-            <Textarea rows={4} className="font-mono text-xs" {...bind(draft, set, locked, 'externalApi.transform')} placeholder="return data;" />
+            <Textarea
+              rows={4}
+              className="font-mono text-xs"
+              {...bind(draft, set, locked, 'externalApi.transform')}
+              placeholder="return data;"
+            />
           </Field>
           <div>
             <Button
@@ -808,10 +1147,12 @@ export function ExternalApiSection({ draft, set, locked }: SectionProps) {
                 })
               }
             >
-              Test request
+              {t('Test request')}
             </Button>
             <TestResult result={test.result} />
-            {preview && test.result?.ok && <pre className="mt-3 max-h-64 overflow-auto rounded-lg bg-surface-2 p-3 text-xs">{preview}</pre>}
+            {preview && test.result?.ok && (
+              <pre className="mt-3 max-h-64 overflow-auto rounded-lg bg-surface-2 p-3 text-xs">{preview}</pre>
+            )}
           </div>
         </>
       )}
@@ -834,7 +1175,8 @@ function EmbeddingPromptFields({ draft, set, locked }: SectionProps) {
   const [switchError, setSwitchError] = useState<string | null>(null);
   const upgrade = status.data?.embeddingPrompts.upgrade;
   // Only for the saved model – a changed model is embedded again anyway.
-  const saved = status.data && status.data.embeddingProvider === r.embeddingProvider && status.data.embeddingModel === (model || null);
+  const saved =
+    status.data && status.data.embeddingProvider === r.embeddingProvider && status.data.embeddingModel === (model || null);
   const switchOn = async () => {
     setSwitching(true);
     setSwitchError(null);
@@ -851,42 +1193,72 @@ function EmbeddingPromptFields({ draft, set, locked }: SectionProps) {
     <div className="space-y-3">
       <FormGrid>
         <Field
-          label="Prompt for questions"
+          label={t('Prompt for questions')}
           locked={locked['rag.queryPrompt']}
-          hint={auto.query ? 'Empty: automatic (shown) for this model.' : 'Empty: no prompt – this model gets none automatically.'}
+          hint={
+            auto.query
+              ? t('Empty: automatic (shown) for this model.')
+              : t('Empty: no prompt – this model gets none automatically.')
+          }
         >
-          <Input placeholder={auto.query ? promptTemplate(auto.query, '{query}') : '{query}'} spellCheck={false} {...bind(draft, set, locked, 'rag.queryPrompt')} />
+          <Input
+            placeholder={auto.query ? promptTemplate(auto.query, '{query}') : '{query}'}
+            spellCheck={false}
+            {...bind(draft, set, locked, 'rag.queryPrompt')}
+          />
         </Field>
         <Field
-          label="Prompt for documents"
+          label={t('Prompt for documents')}
           locked={locked['rag.documentPrompt']}
-          hint={auto.document ? 'Empty: automatic (shown) for this model.' : 'Empty: no prompt – this model gets none automatically.'}
+          hint={
+            auto.document
+              ? t('Empty: automatic (shown) for this model.')
+              : t('Empty: no prompt – this model gets none automatically.')
+          }
         >
-          <Input placeholder={auto.document ? promptTemplate(auto.document, '{text}') : '{text}'} spellCheck={false} {...bind(draft, set, locked, 'rag.documentPrompt')} />
+          <Input
+            placeholder={auto.document ? promptTemplate(auto.document, '{text}') : '{text}'}
+            spellCheck={false}
+            {...bind(draft, set, locked, 'rag.documentPrompt')}
+          />
         </Field>
       </FormGrid>
       <p className="text-xs text-muted">
-        Some embedding models expect a prompt in front of the text. In a prompt, <code className="font-mono">{'{query}'}</code> stands for the question,{' '}
-        <code className="font-mono">{'{text}'}</code> for the passage and <code className="font-mono">{'{title}'}</code> for the document title. Example EmbeddingGemma:{' '}
-        <code className="font-mono">task: search result | query: {'{query}'}</code> and <code className="font-mono">title: none | text: {'{text}'}</code>. Changing a prompt embeds
-        all documents again.
+        {tr(
+          'Some embedding models expect a prompt in front of the text. In a prompt, {query} stands for the question, {text} for the passage and {title} for the document title. Example EmbeddingGemma: {queryExample} and {documentExample}. Changing a prompt embeds all documents again.',
+          {
+            query: <code className="font-mono">{'{query}'}</code>,
+            text: <code className="font-mono">{'{text}'}</code>,
+            title: <code className="font-mono">{'{title}'}</code>,
+            queryExample: <code className="font-mono">task: search result | query: {'{query}'}</code>,
+            documentExample: <code className="font-mono">title: none | text: {'{text}'}</code>,
+          },
+        )}
       </p>
       {saved && upgrade && (
         <Alert tone="accent">
           <div className="space-y-2">
             <p>
-              Your index was built without the prompts this model works better with (<code className="font-mono">{promptTemplate(upgrade.query, '{query}')}</code>
-              {upgrade.document && (
-                <>
-                  {' '}
-                  / <code className="font-mono">{promptTemplate(upgrade.document, '{text}')}</code>
-                </>
+              {tr(
+                'Your index was built without the prompts this model works better with ({prompts}). Switching to them embeds all documents again; until that is done, the search finds fewer documents by meaning.',
+                {
+                  prompts: (
+                    <>
+                      <code className="font-mono">{promptTemplate(upgrade.query, '{query}')}</code>
+                      {upgrade.document && (
+                        <>
+                          {' '}
+                          / <code className="font-mono">{promptTemplate(upgrade.document, '{text}')}</code>
+                        </>
+                      )}
+                    </>
+                  ),
+                },
               )}
-              ). Switching to them embeds all documents again; until that is done, the search finds fewer documents by meaning.
             </p>
             {switchError && <p className="text-danger">{switchError}</p>}
             <Button size="sm" loading={switching} onClick={switchOn}>
-              Use the prompts and re-embed
+              {t('Use the prompts and re-embed')}
             </Button>
           </div>
         </Alert>
@@ -898,18 +1270,18 @@ function EmbeddingPromptFields({ draft, set, locked }: SectionProps) {
 export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps & { localEmbeddings: boolean }) {
   const r = draft.rag;
   const hints: Record<Config['rag']['embeddingProvider'], string> = {
-    local: 'Built-in multilingual model (runs on the CPU, no external service). Default: Xenova/multilingual-e5-small',
-    ollama: 'Uses the Ollama URL from the AI settings. Default: nomic-embed-text (run "ollama pull nomic-embed-text")',
-    openai: 'Uses the OpenAI API key. Default: text-embedding-3-small',
-    custom: 'Uses the base URL / key of the OpenAI-compatible provider. Default: text-embedding-3-small',
-    azure: 'Uses the Azure endpoint and key; enter the name of your embedding deployment as model.',
-    none: 'Keyword search only (BM25). Smallest footprint, no semantic search.',
+    local: t('Built-in multilingual model (runs on the CPU, no external service). Default: Xenova/multilingual-e5-small'),
+    ollama: t('Uses the Ollama URL from the AI settings. Default: nomic-embed-text (run "ollama pull nomic-embed-text")'),
+    openai: t('Uses the OpenAI API key. Default: text-embedding-3-small'),
+    custom: t('Uses the base URL / key of the OpenAI-compatible provider. Default: text-embedding-3-small'),
+    azure: t('Uses the Azure endpoint and key; enter the name of your embedding deployment as model.'),
+    none: t('Keyword search only (BM25). Smallest footprint, no semantic search.'),
   };
   return (
     <div className="space-y-6">
       <Switch
-        label="Enable “Ask your archive”"
-        description="Builds a search index of all documents (stored locally) to answer questions about your archive."
+        label={t('Enable “Ask your archive”')}
+        description={t('Builds a search index of all documents (stored locally) to answer questions about your archive.')}
         checked={r.enabled}
         locked={locked['rag.enabled']}
         onChange={(v) => set('rag.enabled', v)}
@@ -917,39 +1289,62 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
       {r.enabled && (
         <>
           <FormGrid>
-            <Field label="Embeddings (semantic search)" locked={locked['rag.embeddingProvider']} hint={hints[r.embeddingProvider]}>
+            <Field
+              label={t('Embeddings (semantic search)')}
+              locked={locked['rag.embeddingProvider']}
+              hint={hints[r.embeddingProvider]}
+            >
               <Select {...bind(draft, set, locked, 'rag.embeddingProvider')}>
                 <option value="local" disabled={!localEmbeddings}>
-                  Local model{!localEmbeddings ? ' (not installed)' : ''}
+                  {!localEmbeddings ? t('Local model (not installed)') : t('Local model')}
                 </option>
                 <option value="ollama">Ollama</option>
                 <option value="openai">OpenAI</option>
-                <option value="custom">OpenAI-compatible provider</option>
+                <option value="custom">{t('OpenAI-compatible provider')}</option>
                 <option value="azure">Azure OpenAI</option>
-                <option value="none">None (keyword search only)</option>
+                <option value="none">{t('None (keyword search only)')}</option>
               </Select>
             </Field>
             {r.embeddingProvider !== 'none' && (
-              <Field label="Embedding model" locked={locked['rag.embeddingModel']} hint="Leave empty for the default. Changing the model re-embeds all documents.">
-                <Input placeholder="Default" {...bind(draft, set, locked, 'rag.embeddingModel')} />
+              <Field
+                label={t('Embedding model')}
+                locked={locked['rag.embeddingModel']}
+                hint={t('Leave empty for the default. Changing the model re-embeds all documents.')}
+              >
+                <Input placeholder={t('Default')} {...bind(draft, set, locked, 'rag.embeddingModel')} />
               </Field>
             )}
           </FormGrid>
           {r.embeddingProvider !== 'none' && <EmbeddingPromptFields draft={draft} set={set} locked={locked} />}
           <FormGrid className="lg:grid-cols-3">
-            <Field label="Documents per answer" locked={locked['rag.topK']} hint="How many documents are given to the AI.">
+            <Field
+              label={t('Documents per answer')}
+              locked={locked['rag.topK']}
+              hint={t('How many documents are given to the AI.')}
+            >
               <NumberInput min={2} max={40} {...bindNumber(draft, set, locked, 'rag.topK')} />
             </Field>
-            <Field label="Context budget (tokens)" locked={locked['rag.contextTokens']} hint="Maximum size of the document excerpts.">
+            <Field
+              label={t('Context budget (tokens)')}
+              locked={locked['rag.contextTokens']}
+              hint={t('Maximum size of the document excerpts.')}
+            >
               <NumberInput min={1000} {...bindNumber(draft, set, locked, 'rag.contextTokens')} />
             </Field>
             <div className="flex items-end pb-2">
-              <Switch label="Keep index up to date automatically" checked={r.autoSync} locked={locked['rag.autoSync']} onChange={(v) => set('rag.autoSync', v)} />
+              <Switch
+                label={t('Keep index up to date automatically')}
+                checked={r.autoSync}
+                locked={locked['rag.autoSync']}
+                onChange={(v) => set('rag.autoSync', v)}
+              />
             </div>
           </FormGrid>
           <Switch
-            label="Smart search terms"
-            description="One short additional AI request per question extracts keywords, synonyms and translations (e.g. “rental agreement” → “Mietvertrag”). Noticeably better results; turn off for very slow local models."
+            label={t('Smart search terms')}
+            description={t(
+              'One short additional AI request per question extracts keywords, synonyms and translations (e.g. “rental agreement” → “Mietvertrag”). Noticeably better results; turn off for very slow local models.',
+            )}
             checked={r.queryExpansion}
             locked={locked['rag.queryExpansion']}
             onChange={(v) => set('rag.queryExpansion', v)}
@@ -963,10 +1358,26 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
 // ------------------------------------------------------------------ OCR
 
 const OCR_MODE_OPTIONS: { value: Config['ocr']['mode']; label: string; hint: string }[] = [
-  { value: 'poor', label: 'Automatic – no text or poor text', hint: 'Recommended. Before the AI analysis, documents without text or with garbled text are read with OCR.' },
-  { value: 'missing', label: 'Automatic – only documents without text', hint: 'Only documents for which Paperless has (almost) no text are read before the AI analysis.' },
-  { value: 'always', label: 'Automatic – every document', hint: 'Every document is read with OCR before the AI analysis. Best text, but costs time for every document.' },
-  { value: 'manual', label: 'Manual', hint: 'OCR only runs when you start it on the OCR page (or via the API). The documents are analyzed by the AI afterwards.' },
+  {
+    value: 'poor',
+    label: t('Automatic – no text or poor text'),
+    hint: t('Recommended. Before the AI analysis, documents without text or with garbled text are read with OCR.'),
+  },
+  {
+    value: 'missing',
+    label: t('Automatic – only documents without text'),
+    hint: t('Only documents for which Paperless has (almost) no text are read before the AI analysis.'),
+  },
+  {
+    value: 'always',
+    label: t('Automatic – every document'),
+    hint: t('Every document is read with OCR before the AI analysis. Best text, but costs time for every document.'),
+  },
+  {
+    value: 'manual',
+    label: t('Manual'),
+    hint: t('OCR only runs when you start it on the OCR page (or via the API). The documents are analyzed by the AI afterwards.'),
+  },
 ];
 
 /** How to use the OCR API server: Paperless-ngx (remote OCR engine "azureai") and other apps. */
@@ -986,7 +1397,7 @@ function OcrApiSetup() {
     }
   };
   const origin = window.location.origin;
-  const shownKey = key ?? '<API key with the permission "OCR API">';
+  const shownKey = key ?? t('<API key with the permission "OCR API">');
   const paperless = [
     'PAPERLESS_REMOTE_OCR_ENGINE=azureai',
     `PAPERLESS_REMOTE_OCR_ENDPOINT=${origin}`,
@@ -997,36 +1408,57 @@ function OcrApiSetup() {
     <div className="space-y-3 rounded-xl border border-border p-4 text-sm">
       <div className="font-medium">Paperless-ngx</div>
       <p className="text-muted">
-        Add these lines to the environment of Paperless-ngx (e.g. its <code className="kbd">docker-compose.yml</code>) and restart it: it then sends the scans and photos it
-        consumes here instead of reading them with Tesseract. The endpoint is the address at which Paperless-ngx reaches Paperless-AI – in the same Docker network for
-        example <code className="kbd">http://paperless-ai:3000</code>.
+        {tr(
+          'Add these lines to the environment of Paperless-ngx (e.g. its {file}) and restart it: it then sends the scans and photos it consumes here instead of reading them with Tesseract. The endpoint is the address at which Paperless-ngx reaches Paperless-AI – in the same Docker network for example {url}.',
+          { file: <code className="kbd">docker-compose.yml</code>, url: <code className="kbd">http://paperless-ai:3000</code> },
+        )}
       </p>
       <CopySnippet text={paperless} />
       <p className="text-xs text-muted">
-        Digital PDFs keep their own text and are not sent. While Paperless-AI cannot be reached, Paperless-ngx cannot consume scans – it stops with an error instead of storing
-        a document without text.
+        {t(
+          'Digital PDFs keep their own text and are not sent. While Paperless-AI cannot be reached, Paperless-ngx cannot consume scans – it stops with an error instead of storing a document without text.',
+        )}
       </p>
-      <div className="pt-1 font-medium">Other apps</div>
+      <div className="pt-1 font-medium">{t('Other apps')}</div>
       <p className="text-muted">
-        Send a file to <code className="kbd">POST /api/ocr/read</code> and get its text back (<code className="kbd">format=json</code> with the lines and where they are,{' '}
-        <code className="kbd">text</code>, or <code className="kbd">pdf</code> for the searchable PDF). Apps that support Azure AI Document Intelligence use the address of
-        Paperless-AI as their endpoint (model <code className="kbd">prebuilt-read</code>).
+        {tr(
+          'Send a file to {endpoint} and get its text back ({json} with the lines and where they are, {text}, or {pdf} for the searchable PDF). Apps that support Azure AI Document Intelligence use the address of Paperless-AI as their endpoint (model {model}).',
+          {
+            endpoint: <code className="kbd">POST /api/ocr/read</code>,
+            json: <code className="kbd">format=json</code>,
+            text: <code className="kbd">text</code>,
+            pdf: <code className="kbd">pdf</code>,
+            model: <code className="kbd">prebuilt-read</code>,
+          },
+        )}
       </p>
       <CopySnippet text={curl} />
       {error && <Alert tone="danger">{error}</Alert>}
       {key ? (
-        <p className="text-xs text-muted">The key is shown only now – copy the lines. It can only have files read, nothing else; revoke it under Settings → API keys.</p>
+        <p className="text-xs text-muted">
+          {t(
+            'The key is shown only now – copy the lines. It can only have files read, nothing else; revoke it under Settings → API keys.',
+          )}
+        </p>
       ) : (
         <Button size="sm" icon={<KeyRound className="size-3.5" />} onClick={createKey} disabled={busy}>
-          Create the API key
+          {t('Create the API key')}
         </Button>
       )}
-      <p className="text-xs text-muted">Save the settings first. Files are read one after the other; Max. pages per document applies.</p>
+      <p className="text-xs text-muted">
+        {t('Save the settings first. Files are read one after the other; Max. pages per document applies.')}
+      </p>
     </div>
   );
 }
 
-export function OcrSection({ draft, set, locked, available, cudaAvailable }: SectionProps & { available: boolean; cudaAvailable: boolean }) {
+export function OcrSection({
+  draft,
+  set,
+  locked,
+  available,
+  cudaAvailable,
+}: SectionProps & { available: boolean; cudaAvailable: boolean }) {
   const o = draft.ocr;
   const mode = OCR_MODE_OPTIONS.find((m) => m.value === o.mode) ?? OCR_MODE_OPTIONS[0];
   // The model really used (PP-OCRv6 falls back to v5 for languages it cannot read).
@@ -1035,20 +1467,22 @@ export function OcrSection({ draft, set, locked, available, cudaAvailable }: Sec
   return (
     <div className="space-y-6">
       {!available && (
-        <Alert tone="danger" title="OCR is not available">
-          The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.
+        <Alert tone="danger" title={t('OCR is not available')}>
+          {t('The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.')}
         </Alert>
       )}
       <Switch
-        label="Enable OCR with PaddleOCR"
-        description="Reads the scans and photos of your documents locally (no external service). The models (6–140 MB, depending on the choice below) are downloaded on first use into the data directory."
+        label={t('Enable OCR with PaddleOCR')}
+        description={t(
+          'Reads the scans and photos of your documents locally (no external service). The models (6–140 MB, depending on the choice below) are downloaded on first use into the data directory.',
+        )}
         checked={o.enabled}
         locked={locked['ocr.enabled']}
         onChange={(v) => set('ocr.enabled', v)}
       />
       {o.enabled && (
         <>
-          <Field label="When should OCR run?" locked={locked['ocr.mode']} hint={mode.hint}>
+          <Field label={t('When should OCR run?')} locked={locked['ocr.mode']} hint={mode.hint}>
             <Select {...bind(draft, set, locked, 'ocr.mode')}>
               {OCR_MODE_OPTIONS.map((m) => (
                 <option key={m.value} value={m.value}>
@@ -1060,19 +1494,25 @@ export function OcrSection({ draft, set, locked, available, cudaAvailable }: Sec
           {/* The built-in archive always keeps the better OCR text (with undo) – the switch would do nothing there. */}
           {!builtin && (
             <Switch
-              label="Save the OCR text in Paperless"
-              description="Replaces the document text in Paperless with the OCR result when it scores better than the existing text – the Paperless full-text search improves too. The previous text is kept and can be restored on the OCR page."
+              label={t('Save the OCR text in Paperless')}
+              description={t(
+                'Replaces the document text in Paperless with the OCR result when it scores better than the existing text – the Paperless full-text search improves too. The previous text is kept and can be restored on the OCR page.',
+              )}
               checked={o.writeBack}
               locked={locked['ocr.writeBack']}
               onChange={(v) => set('ocr.writeBack', v)}
             />
           )}
           <Switch
-            label="Make searchable PDFs"
+            label={t('Make searchable PDFs')}
             description={
               builtin
-                ? 'Lays the OCR text into the PDF as an invisible text layer, exactly where it was read: search, select and copy work in every PDF viewer. The archive keeps it as the PDF of the document (images become a PDF), the original file stays as it is.'
-                : 'Lays the OCR text into the PDF as an invisible text layer, exactly where it was read, and uploads it to Paperless-ngx as a new version of the document (needs a Paperless-ngx with document versions). Paperless-ngx then shows that PDF, searchable and selectable, and takes its text; the original stays as the first version.'
+                ? t(
+                    'Lays the OCR text into the PDF as an invisible text layer, exactly where it was read: search, select and copy work in every PDF viewer. The archive keeps it as the PDF of the document (images become a PDF), the original file stays as it is.',
+                  )
+                : t(
+                    'Lays the OCR text into the PDF as an invisible text layer, exactly where it was read, and uploads it to Paperless-ngx as a new version of the document (needs a Paperless-ngx with document versions). Paperless-ngx then shows that PDF, searchable and selectable, and takes its text; the original stays as the first version.',
+                  )
             }
             checked={o.searchablePdf}
             locked={locked['ocr.searchablePdf']}
@@ -1081,8 +1521,10 @@ export function OcrSection({ draft, set, locked, available, cudaAvailable }: Sec
         </>
       )}
       <Switch
-        label="OCR API server"
-        description="Other applications send files here and get the text and a searchable PDF back – Paperless-ngx as its remote OCR engine, or any app through a simple API. Works on its own, whatever the archive and the setting above: the models load with the first file and are unloaded as set below."
+        label={t('OCR API server')}
+        description={t(
+          'Other applications send files here and get the text and a searchable PDF back – Paperless-ngx as its remote OCR engine, or any app through a simple API. Works on its own, whatever the archive and the setting above: the models load with the first file and are unloaded as set below.',
+        )}
         checked={o.apiServer}
         locked={locked['ocr.apiServer']}
         onChange={(v) => set('ocr.apiServer', v)}
@@ -1091,24 +1533,34 @@ export function OcrSection({ draft, set, locked, available, cudaAvailable }: Sec
       {(o.enabled || o.apiServer) && (
         <>
           <FormGrid>
-            <Field label="Language / script" locked={locked['ocr.language']} hint="The recognition model. “Latin script” covers German, English and most European languages.">
+            <Field
+              label={t('Language / script')}
+              locked={locked['ocr.language']}
+              hint={t('The recognition model. “Latin script” covers German, English and most European languages.')}
+            >
               <Select {...bind(draft, set, locked, 'ocr.language')}>
                 {OCR_LANGUAGES.map((l) => (
                   <option key={l} value={l}>
-                    {OCR_LANGUAGE_LABELS[l]}
+                    {OCR_LANGUAGE_TEXT[l]}
                   </option>
                 ))}
               </Select>
             </Field>
             <Field
-              label="Quality"
+              label={t('Quality')}
               locked={locked['ocr.quality']}
-              hint={`${OCR_QUALITY_PRESETS[o.quality].label}${model.version === 'v6' ? ' – with PP-OCRv6 it sets the resolution, the model size sets the models' : ''}`}
+              hint={
+                model.version === 'v6'
+                  ? t('{quality} – with PP-OCRv6 it sets the resolution, the model size sets the models', {
+                      quality: OCR_QUALITY_TEXT[o.quality],
+                    })
+                  : OCR_QUALITY_TEXT[o.quality]
+              }
             >
               <Select {...bind(draft, set, locked, 'ocr.quality')}>
                 {OCR_QUALITY.map((q) => (
                   <option key={q} value={q}>
-                    {q[0].toUpperCase() + q.slice(1)} ({OCR_QUALITY_PRESETS[q].dpi} dpi)
+                    {OCR_QUALITY_NAME[q]} ({OCR_QUALITY_PRESETS[q].dpi} dpi)
                   </option>
                 ))}
               </Select>
@@ -1116,61 +1568,77 @@ export function OcrSection({ draft, set, locked, available, cudaAvailable }: Sec
           </FormGrid>
           <FormGrid>
             <Field
-              label="Model"
+              label={t('Model')}
               locked={locked['ocr.modelVersion']}
               hint={
                 o.modelVersion === 'v6'
-                  ? 'PP-OCRv6 (2026): one model for Latin-script languages, Chinese and Japanese, in three sizes – the smaller, the faster.'
-                  : 'PP-OCRv5: a recognition model per language group – all languages of the list.'
+                  ? t(
+                      'PP-OCRv6 (2026): one model for Latin-script languages, Chinese and Japanese, in three sizes – the smaller, the faster.',
+                    )
+                  : t('PP-OCRv5: a recognition model per language group – all languages of the list.')
               }
             >
               <Select {...bind(draft, set, locked, 'ocr.modelVersion')}>
-                <option value="v5">PP-OCRv5 – all languages</option>
-                <option value="v6">PP-OCRv6 – Latin, Chinese, Japanese</option>
+                <option value="v5">{t('PP-OCRv5 – all languages')}</option>
+                <option value="v6">{t('PP-OCRv6 – Latin, Chinese, Japanese')}</option>
               </Select>
             </Field>
             {o.modelVersion === 'v6' && (
-              <Field label="Model size" locked={locked['ocr.modelSize']} hint={OCR_MODEL_SIZE_LABELS[o.modelSize]}>
+              <Field label={t('Model size')} locked={locked['ocr.modelSize']} hint={OCR_MODEL_SIZE_TEXT[o.modelSize]}>
                 <Select {...bind(draft, set, locked, 'ocr.modelSize')}>
                   {OCR_MODEL_SIZES.map((size) => (
                     <option key={size} value={size}>
-                      {size[0].toUpperCase() + size.slice(1)}
+                      {OCR_MODEL_SIZE_NAME[size]}
                     </option>
                   ))}
                 </Select>
               </Field>
             )}
           </FormGrid>
-          {model.note && <Alert tone="info">{model.note}</Alert>}
+          {model.note && (
+            <Alert tone="info">
+              {o.language === 'multi' && o.modelSize === 'tiny' && o.modelVersion === 'v6'
+                ? t('PP-OCRv6 tiny does not read Japanese – PP-OCRv5 is used (small and medium do)')
+                : t('PP-OCRv6 does not read {language} – PP-OCRv5 is used', {
+                    language: OCR_LANGUAGE_TEXT[o.language].split(' – ')[0],
+                  })}
+            </Alert>
+          )}
           <FormGrid className="lg:grid-cols-3">
             <Field
-              label="Device"
+              label={t('Device')}
               locked={locked['ocr.device']}
-              hint={cudaAvailable ? 'NVIDIA GPU support (CUDA) is installed.' : 'GPU needs the CUDA image (:latest-cuda) – otherwise the CPU is used.'}
+              hint={
+                cudaAvailable
+                  ? t('NVIDIA GPU support (CUDA) is installed.')
+                  : t('GPU needs the CUDA image (:latest-cuda) – otherwise the CPU is used.')
+              }
             >
               <Select {...bind(draft, set, locked, 'ocr.device')}>
-                <option value="auto">Automatic (GPU if available)</option>
+                <option value="auto">{t('Automatic (GPU if available)')}</option>
                 <option value="cpu">CPU</option>
-                <option value="cuda">NVIDIA GPU (CUDA)</option>
+                <option value="cuda">{t('NVIDIA GPU (CUDA)')}</option>
               </Select>
             </Field>
-            <Field label="CPU threads" locked={locked['ocr.threads']} hint="0 = automatic (all cores, at most 8).">
+            <Field label={t('CPU threads')} locked={locked['ocr.threads']} hint={t('0 = automatic (all cores, at most 8).')}>
               <NumberInput min={0} max={64} {...bindNumber(draft, set, locked, 'ocr.threads')} />
             </Field>
-            <Field label="Max. pages per document" locked={locked['ocr.maxPages']} hint="0 = all pages.">
+            <Field label={t('Max. pages per document')} locked={locked['ocr.maxPages']} hint={t('0 = all pages.')}>
               <NumberInput min={0} max={2000} {...bindNumber(draft, set, locked, 'ocr.maxPages')} />
             </Field>
           </FormGrid>
           <FormGrid>
             <Field
-              label="Unload the OCR models"
+              label={t('Unload the OCR models')}
               locked={locked['ocr.release']}
-              hint="Frees their memory. Automatic: on the GPU after each document – before the AI analysis, so that a local model (Ollama, llama.cpp) on the same GPU gets it; on the CPU after 10 idle minutes. Loading them again takes a few seconds."
+              hint={t(
+                'Frees their memory. Automatic: on the GPU after each document – before the AI analysis, so that a local model (Ollama, llama.cpp) on the same GPU gets it; on the CPU after 10 idle minutes. Loading them again takes a few seconds.',
+              )}
             >
               <Select {...bind(draft, set, locked, 'ocr.release')}>
                 {OCR_RELEASE.map((r) => (
                   <option key={r} value={r}>
-                    {OCR_RELEASE_LABELS[r]}
+                    {OCR_RELEASE_TEXT[r]}
                   </option>
                 ))}
               </Select>
@@ -1178,14 +1646,18 @@ export function OcrSection({ draft, set, locked, available, cudaAvailable }: Sec
           </FormGrid>
           <FormGrid>
             <Switch
-              label="Straighten rotated pages"
-              description="Detects pages scanned sideways or upside down."
+              label={t('Straighten rotated pages')}
+              description={t('Detects pages scanned sideways or upside down.')}
               checked={o.autoRotate}
               locked={locked['ocr.autoRotate']}
               onChange={(v) => set('ocr.autoRotate', v)}
             />
             {o.enabled && (
-              <Field label="“Poor text” below score" locked={locked['ocr.poorBelow']} hint="Text quality is rated 0–100. Lower values read fewer documents automatically.">
+              <Field
+                label={t('“Poor text” below score')}
+                locked={locked['ocr.poorBelow']}
+                hint={t('Text quality is rated 0–100. Lower values read fewer documents automatically.')}
+              >
                 <NumberInput min={1} max={99} {...bindNumber(draft, set, locked, 'ocr.poorBelow')} />
               </Field>
             )}
@@ -1212,15 +1684,26 @@ export function SignInSection({ draft, set, locked, linked }: SectionProps & { l
       .catch(() => setServer(null));
   }, [o.enabled]);
   const configured = a.publicUrl.replace(/\/+$/, '');
-  const callbackUrl = configured ? `${configured}/api/auth/oidc/callback` : (server?.callbackUrl ?? `${window.location.origin}/api/auth/oidc/callback`);
+  const callbackUrl = configured
+    ? `${configured}/api/auth/oidc/callback`
+    : (server?.callbackUrl ?? `${window.location.origin}/api/auth/oidc/callback`);
   const logoutUrl = configured ? `${configured}/login` : (server?.postLogoutUrl ?? `${window.location.origin}/login`);
   // The server sees another address than the browser (a proxy without X-Forwarded-Proto/-Host).
-  const mismatch = !configured && server && new URL(server.callbackUrl).origin !== window.location.origin ? new URL(server.callbackUrl).origin : null;
+  const mismatch =
+    !configured && server && new URL(server.callbackUrl).origin !== window.location.origin
+      ? new URL(server.callbackUrl).origin
+      : null;
   const lockedOidc = (key: keyof typeof o) => locked[`auth.oidc.${key}`];
   const runTest = async () => {
     setTesting(true);
     try {
-      setTest(await post<ConnectionTestResult>('/api/settings/test-oidc', { issuer: o.issuer, clientId: o.clientId, clientSecret: o.clientSecret }));
+      setTest(
+        await post<ConnectionTestResult>('/api/settings/test-oidc', {
+          issuer: o.issuer,
+          clientId: o.clientId,
+          clientSecret: o.clientSecret,
+        }),
+      );
     } catch (err) {
       setTest({ ok: false, message: errorMessage(err) });
     } finally {
@@ -1230,8 +1713,8 @@ export function SignInSection({ draft, set, locked, linked }: SectionProps & { l
   return (
     <div className="space-y-6">
       <Switch
-        label="Single sign-on (OpenID Connect)"
-        description="Sign in with Authentik, Keycloak, Authelia, Zitadel, Pocket ID or any other OpenID Connect provider."
+        label={t('Single sign-on (OpenID Connect)')}
+        description={t('Sign in with Authentik, Keycloak, Authelia, Zitadel, Pocket ID or any other OpenID Connect provider.')}
         checked={o.enabled}
         locked={lockedOidc('enabled')}
         onChange={(v) => set('auth.oidc.enabled', v)}
@@ -1239,75 +1722,114 @@ export function SignInSection({ draft, set, locked, linked }: SectionProps & { l
       {o.enabled && (
         <>
           <FormGrid>
-            <Field label="Issuer URL" locked={lockedOidc('issuer')} hint="e.g. https://auth.example.com/application/o/paperless-ai/ (Authentik) or https://sso.example.com/realms/home (Keycloak)">
+            <Field
+              label={t('Issuer URL')}
+              locked={lockedOidc('issuer')}
+              hint={t(
+                'e.g. https://auth.example.com/application/o/paperless-ai/ (Authentik) or https://sso.example.com/realms/home (Keycloak)',
+              )}
+            >
               <Input placeholder="https://auth.example.com/…" {...bind(draft, set, locked, 'auth.oidc.issuer')} />
             </Field>
-            <Field label="Public address of Paperless-AI" locked={locked['auth.publicUrl']} hint="As your browser opens it. Empty: the address of the current request.">
+            <Field
+              label={t('Public address of Paperless-AI')}
+              locked={locked['auth.publicUrl']}
+              hint={t('As your browser opens it. Empty: the address of the current request.')}
+            >
               <Input placeholder={window.location.origin} {...bind(draft, set, locked, 'auth.publicUrl')} />
             </Field>
-            <Field label="Client ID" locked={lockedOidc('clientId')}>
+            <Field label={t('Client ID')} locked={lockedOidc('clientId')}>
               <Input {...bind(draft, set, locked, 'auth.oidc.clientId')} />
             </Field>
-            <Field label="Client secret" locked={lockedOidc('clientSecret')} hint="Empty for a public client.">
-              <SecretInput value={o.clientSecret} onChange={(v) => set('auth.oidc.clientSecret', v)} disabled={Boolean(lockedOidc('clientSecret'))} />
+            <Field label={t('Client secret')} locked={lockedOidc('clientSecret')} hint={t('Empty for a public client.')}>
+              <SecretInput
+                value={o.clientSecret}
+                onChange={(v) => set('auth.oidc.clientSecret', v)}
+                disabled={Boolean(lockedOidc('clientSecret'))}
+              />
             </Field>
           </FormGrid>
           <div className="rounded-xl border border-border bg-surface-2 p-3 text-sm">
-            <div className="text-xs text-muted">Redirect URI to register at the provider</div>
-            <code className="mt-1 block font-mono text-[13px] break-all" aria-label="Redirect URI">
+            <div className="text-xs text-muted">{t('Redirect URI to register at the provider')}</div>
+            <code className="mt-1 block font-mono text-[13px] break-all" aria-label={t('Redirect URI')}>
               {callbackUrl}
             </code>
             <div className="mt-2 text-xs text-muted">
-              Post-logout redirect URI (if the provider asks for one): <code className="font-mono">{logoutUrl}</code>
+              {tr('Post-logout redirect URI (if the provider asks for one): {url}', {
+                url: <code className="font-mono">{logoutUrl}</code>,
+              })}
             </div>
           </div>
           {mismatch && (
             <Alert tone="warn">
-              Paperless-AI sees itself as <code className="font-mono">{mismatch}</code>, your browser opens <code className="font-mono">{window.location.origin}</code> – the sign-in would
-              come back to the wrong address. Enter the public address above (or <code className="font-mono">PAPERLESS_AI_URL</code>), or let the reverse proxy send
-              X-Forwarded-Proto and X-Forwarded-Host.
+              {tr(
+                'Paperless-AI sees itself as {server}, your browser opens {browser} – the sign-in would come back to the wrong address. Enter the public address above (or {env}), or let the reverse proxy send X-Forwarded-Proto and X-Forwarded-Host.',
+                {
+                  server: <code className="font-mono">{mismatch}</code>,
+                  browser: <code className="font-mono">{window.location.origin}</code>,
+                  env: <code className="font-mono">PAPERLESS_AI_URL</code>,
+                },
+              )}
             </Alert>
           )}
           <div>
             <Button size="sm" icon={<Plug className="size-3.5" />} loading={testing} disabled={!o.issuer} onClick={runTest}>
-              Test provider
+              {t('Test provider')}
             </Button>
             <TestResult result={test} />
           </div>
           <FormGrid>
-            <Field label="Button label" locked={lockedOidc('buttonLabel')}>
+            <Field label={t('Button label')} locked={lockedOidc('buttonLabel')}>
               <Input {...bind(draft, set, locked, 'auth.oidc.buttonLabel')} />
             </Field>
-            <Field label="Scopes" locked={lockedOidc('scopes')} hint="Add “groups” if your provider needs it for the groups claim.">
+            <Field
+              label={t('Scopes')}
+              locked={lockedOidc('scopes')}
+              hint={t('Add “groups” if your provider needs it for the groups claim.')}
+            >
               <Input {...bind(draft, set, locked, 'auth.oidc.scopes')} />
             </Field>
-            <Field label="User name claim" locked={lockedOidc('usernameClaim')} hint="For new accounts; falls back to email, name and sub.">
+            <Field
+              label={t('User name claim')}
+              locked={lockedOidc('usernameClaim')}
+              hint={t('For new accounts; falls back to email, name and sub.')}
+            >
               <Input {...bind(draft, set, locked, 'auth.oidc.usernameClaim')} />
             </Field>
-            <Field label="Groups claim" locked={lockedOidc('groupsClaim')}>
+            <Field label={t('Groups claim')} locked={lockedOidc('groupsClaim')}>
               <Input {...bind(draft, set, locked, 'auth.oidc.groupsClaim')} />
             </Field>
           </FormGrid>
-          <Field label="Allowed groups" locked={lockedOidc('allowedGroups')} hint="Only members of one of these groups may sign in. Empty: everyone your provider lets through.">
-            <TagInput value={o.allowedGroups} onChange={(v) => set('auth.oidc.allowedGroups', v)} placeholder="e.g. paperless-admins" disabled={Boolean(lockedOidc('allowedGroups'))} />
+          <Field
+            label={t('Allowed groups')}
+            locked={lockedOidc('allowedGroups')}
+            hint={t('Only members of one of these groups may sign in. Empty: everyone your provider lets through.')}
+          >
+            <TagInput
+              value={o.allowedGroups}
+              onChange={(v) => set('auth.oidc.allowedGroups', v)}
+              placeholder={t('e.g. paperless-admins')}
+              disabled={Boolean(lockedOidc('allowedGroups'))}
+            />
           </Field>
           {!o.allowedGroups.length && (
             <Alert tone="warn">
-              Without allowed groups, everyone your provider lets through for this application can sign in – and every Paperless-AI account can change all settings. Restrict access at
-              the provider (e.g. application bindings in Authentik) or name allowed groups here.
+              {t(
+                'Without allowed groups, everyone your provider lets through for this application can sign in – and every Paperless-AI account can change all settings. Restrict access at the provider (e.g. application bindings in Authentik) or name allowed groups here.',
+              )}
             </Alert>
           )}
           <FormGrid>
             <Switch
-              label="Create accounts automatically"
-              description="On the first sign-in. Off: only accounts linked in Settings → Account can sign in."
+              label={t('Create accounts automatically')}
+              description={t('On the first sign-in. Off: only accounts linked in Settings → Account can sign in.')}
               checked={o.autoCreate}
               locked={lockedOidc('autoCreate')}
               onChange={(v) => set('auth.oidc.autoCreate', v)}
             />
             <Switch
-              label="Sign out at the provider too"
-              description="Signing out of Paperless-AI also ends the session at the provider (if it supports it)."
+              label={t('Sign out at the provider too')}
+              description={t('Signing out of Paperless-AI also ends the session at the provider (if it supports it).')}
               checked={o.providerLogout}
               locked={lockedOidc('providerLogout')}
               onChange={(v) => set('auth.oidc.providerLogout', v)}
@@ -1317,13 +1839,15 @@ export function SignInSection({ draft, set, locked, linked }: SectionProps & { l
       )}
       <div className="border-t border-border pt-5">
         <Switch
-          label="Sign in with user name and password"
+          label={t('Sign in with user name and password')}
           description={
             o.enabled
               ? linked
-                ? 'Off: only single sign-on. Two-factor authentication applies to the password login only.'
-                : 'To switch it off, link your account with single sign-on first (Settings → Account) – otherwise you could not sign in any more.'
-              : 'Can be switched off once single sign-on is set up.'
+                ? t('Off: only single sign-on. Two-factor authentication applies to the password login only.')
+                : t(
+                    'To switch it off, link your account with single sign-on first (Settings → Account) – otherwise you could not sign in any more.',
+                  )
+              : t('Can be switched off once single sign-on is set up.')
           }
           checked={a.passwordLogin}
           locked={locked['auth.passwordLogin']}

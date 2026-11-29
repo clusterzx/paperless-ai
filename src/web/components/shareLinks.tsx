@@ -9,13 +9,14 @@ import { Badge, Button, EmptyState, Field, IconButton, Modal, Select, Skeleton, 
 import { del, errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { formatDate } from '../lib/format';
+import { t } from '../lib/i18n';
 
 const LIFETIMES = [
-  { value: '1', label: '1 day' },
-  { value: '7', label: '7 days' },
-  { value: '30', label: '30 days' },
-  { value: '365', label: '1 year' },
-  { value: '', label: 'Until revoked' },
+  { value: '1', label: t('1 day') },
+  { value: '7', label: t('7 days') },
+  { value: '30', label: t('30 days') },
+  { value: '365', label: t('1 year') },
+  { value: '', label: t('Until revoked') },
 ];
 
 export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () => void }) {
@@ -27,8 +28,8 @@ export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () 
   const [busy, setBusy] = useState(false);
   const copy = (url: string) =>
     navigator.clipboard.writeText(url).then(
-      () => toast.success('Link copied'),
-      () => toast.error('Copying failed – select the link and copy it by hand'),
+      () => toast.success(t('Link copied')),
+      () => toast.error(t('Copying failed – select the link and copy it by hand')),
     );
   const create = async () => {
     setBusy(true);
@@ -48,9 +49,9 @@ export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () 
   const revoke = async (l: ShareLinkInfo) => {
     if (
       !(await confirm({
-        title: 'Revoke this link?',
-        message: 'Whoever has it can no longer open the document.',
-        confirmLabel: 'Revoke',
+        title: t('Revoke this link?'),
+        message: t('Whoever has it can no longer open the document.'),
+        confirmLabel: t('Revoke'),
         danger: true,
       }))
     )
@@ -63,13 +64,13 @@ export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () 
     }
   };
   return (
-    <Modal open onClose={onClose} size="lg" title="Share">
+    <Modal open onClose={onClose} size="lg" title={t('Share')}>
       <div className="space-y-5">
         <p className="text-sm text-muted">
-          Anyone with the link can open this document – without an account. Revoke it when it is no longer needed.
+          {t('Anyone with the link can open this document – without an account. Revoke it when it is no longer needed.')}
         </p>
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="Valid for" className="min-w-36">
+          <Field label={t('Valid for')} className="min-w-36">
             <Select value={days} onChange={(e) => setDays(e.target.value)}>
               {LIFETIMES.map((l) => (
                 <option key={l.value} value={l.value}>
@@ -79,15 +80,15 @@ export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () 
             </Select>
           </Field>
           {doc.has_archive && (
-            <Field label="File" className="min-w-48">
+            <Field label={t('File')} className="min-w-48">
               <Select value={fileVersion} onChange={(e) => setFileVersion(e.target.value as 'archive' | 'original')}>
-                <option value="archive">PDF (as shown here)</option>
-                <option value="original">Original file</option>
+                <option value="archive">{t('PDF (as shown here)')}</option>
+                <option value="original">{t('Original file')}</option>
               </Select>
             </Field>
           )}
           <Button variant="primary" icon={<Link2 className="size-4" />} loading={busy} onClick={() => void create()}>
-            Create link
+            {t('Create link')}
           </Button>
         </div>
         {links.error ? (
@@ -95,38 +96,41 @@ export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () 
         ) : !links.data ? (
           <Skeleton className="h-20" />
         ) : links.data.length === 0 ? (
-          <EmptyState icon={<Link2 className="size-6" />} title="Not shared" />
+          <EmptyState icon={<Link2 className="size-6" />} title={t('Not shared')} />
         ) : (
-          <ul className="divide-y divide-border rounded-xl border border-border" aria-label="Share links">
+          <ul className="divide-y divide-border rounded-xl border border-border" aria-label={t('Share links')}>
             {links.data.map((l) => (
               <li key={l.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
                 <div className="min-w-0 flex-1">
                   <input
                     readOnly
                     value={l.url}
-                    aria-label="Link"
+                    aria-label={t('Link')}
                     onFocus={(e) => e.target.select()}
                     className="w-full truncate bg-transparent font-mono text-xs text-fg outline-none"
                   />
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
                     {l.expired ? (
-                      <Badge tone="danger">ended</Badge>
+                      <Badge tone="danger">{t('ended')}</Badge>
                     ) : l.expiresAt ? (
-                      <span>until {formatDate(l.expiresAt, true)}</span>
+                      <span>{t('until {date}', { date: formatDate(l.expiresAt, true) })}</span>
                     ) : (
-                      <span>until revoked</span>
+                      <span>{t('until revoked')}</span>
                     )}
-                    {l.fileVersion === 'original' && <span>· original file</span>}
+                    {l.fileVersion === 'original' && <span>· {t('original file')}</span>}
                     <span>
-                      · opened {l.downloads}×{l.lastAccessAt ? `, last ${formatDate(l.lastAccessAt, true)}` : ''}
+                      ·{' '}
+                      {l.lastAccessAt
+                        ? t('opened {n}×, last {date}', { n: l.downloads, date: formatDate(l.lastAccessAt, true) })
+                        : t('opened {n}×', { n: l.downloads })}
                     </span>
-                    {l.createdBy && <span>· by {l.createdBy}</span>}
+                    {l.createdBy && <span>· {t('by {name}', { name: l.createdBy })}</span>}
                   </div>
                 </div>
-                <IconButton label="Copy link" onClick={() => void copy(l.url)} disabled={l.expired}>
+                <IconButton label={t('Copy link')} onClick={() => void copy(l.url)} disabled={l.expired}>
                   <Copy className="size-4" />
                 </IconButton>
-                <IconButton label="Revoke link" onClick={() => void revoke(l)}>
+                <IconButton label={t('Revoke link')} onClick={() => void revoke(l)}>
                   <Trash2 className="size-4" />
                 </IconButton>
               </li>

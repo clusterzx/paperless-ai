@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Heart } from 'lucide-react';
 import { Button, IconChip, Modal } from './ui';
+import { t } from '../lib/i18n';
 
 /** Ways to support the project – the badges are the shields.io images, shipped with the app (no request to shields.io). */
 export const SUPPORT_LINKS = [
@@ -64,10 +65,10 @@ export function SupportModal({ open, onClose }: { open: boolean; onClose: () => 
     <Modal
       open={open}
       onClose={onClose}
-      title="Enjoying Paperless-AI?"
+      title={t('Enjoying Paperless-AI?')}
       footer={
         <Button variant="ghost" onClick={onClose}>
-          Maybe later
+          {t('Maybe later')}
         </Button>
       }
     >
@@ -77,20 +78,29 @@ export function SupportModal({ open, onClose }: { open: boolean; onClose: () => 
             <Heart className="fill-current" />
           </IconChip>
           <p className="text-sm text-muted">
-            Paperless-AI is free and open source and is developed in my spare time. If it saves you time and keeps your archive tidy, please consider supporting the project –
-            every contribution helps to keep it going.
+            {t(
+              'Paperless-AI is free and open source and is developed in my spare time. If it saves you time and keeps your archive tidy, please consider supporting the project – every contribution helps to keep it going.',
+            )}
           </p>
         </div>
-        <ul className="flex flex-wrap items-center gap-2.5" aria-label="Ways to support the project">
+        <ul className="flex flex-wrap items-center gap-2.5" aria-label={t('Ways to support the project')}>
           {SUPPORT_LINKS.map((l) => (
             <li key={l.name}>
-              <a href={l.href} target="_blank" rel="noopener noreferrer" onClick={onClose} className="block rounded transition hover:-translate-y-0.5 hover:brightness-110">
-                <img src={l.badge} alt={`Support on ${l.name}`} className="h-7" />
+              <a
+                href={l.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={onClose}
+                className="block rounded transition hover:-translate-y-0.5 hover:brightness-110"
+              >
+                <img src={l.badge} alt={t('Support on {name}', { name: l.name })} className="h-7" />
               </a>
             </li>
           ))}
         </ul>
-        <p className="text-xs text-faint">“Maybe later” hides this for {SNOOZE_DAYS} days. You can find it again in the account menu.</p>
+        <p className="text-xs text-faint">
+          {t('“Maybe later” hides this for {n} days. You can find it again in the account menu.', { n: SNOOZE_DAYS })}
+        </p>
       </div>
     </Modal>
   );

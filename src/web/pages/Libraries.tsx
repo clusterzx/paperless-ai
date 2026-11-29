@@ -45,12 +45,13 @@ import { del, errorMessage, get, patch, post, put } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { formatDate, formatNumber } from '../lib/format';
 import { useSession } from '../lib/session';
+import { t, tr } from '../lib/i18n';
 
-const ROLE_LABEL: Record<LibraryRole, string> = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
+const ROLE_LABEL: Record<LibraryRole, string> = { owner: t('Owner'), editor: t('Editor'), viewer: t('Viewer') };
 const ROLE_HINT: Record<LibraryRole, string> = {
-  owner: 'everything, including members and settings',
-  editor: 'add and change documents',
-  viewer: 'read and ask only',
+  owner: t('everything, including members and settings'),
+  editor: t('add and change documents'),
+  viewer: t('read and ask only'),
 };
 
 export default function LibrariesPage() {
@@ -67,7 +68,7 @@ export default function LibrariesPage() {
   const [back] = useState(() => new URLSearchParams(search));
   useEffect(() => {
     if (!back.has('library') && !back.has('mailError') && !back.has('mailConnected')) return;
-    if (back.get('mailConnected')) toast.success('The e-mail account is connected');
+    if (back.get('mailConnected')) toast.success(t('The e-mail account is connected'));
     if (back.get('mailError')) toast.error(back.get('mailError'));
     navigate('/libraries', { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -84,12 +85,14 @@ export default function LibrariesPage() {
   return (
     <Page>
       <PageHeader
-        title="Libraries"
-        description="Each library is a separate collection with its own members, tags and settings. Members only see the libraries they belong to."
+        title={t('Libraries')}
+        description={t(
+          'Each library is a separate collection with its own members, tags and settings. Members only see the libraries they belong to.',
+        )}
         actions={
           admin && (
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
-              New library
+              {t('New library')}
             </Button>
           )
         }
@@ -98,7 +101,7 @@ export default function LibrariesPage() {
       {!libraries.data ? (
         <Skeleton className="h-40 rounded-2xl" />
       ) : libraries.data.length === 0 ? (
-        <EmptyState icon={<Library className="size-6" />} title="No library yet" />
+        <EmptyState icon={<Library className="size-6" />} title={t('No library yet')} />
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {libraries.data.map((l) => (
@@ -116,11 +119,13 @@ export default function LibrariesPage() {
                   {l.role ? (
                     <Badge tone={l.role === 'owner' ? 'accent' : 'neutral'}>{ROLE_LABEL[l.role]}</Badge>
                   ) : (
-                    <Badge>admin</Badge>
+                    <Badge>{t('admin')}</Badge>
                   )}
                 </div>
                 <div className="mt-3 text-xs text-muted">
-                  {formatNumber(l.documents)} document{l.documents === 1 ? '' : 's'} · since {formatDate(l.createdAt)}
+                  {l.documents === 1
+                    ? t('{n} document · since {date}', { n: formatNumber(l.documents), date: formatDate(l.createdAt) })
+                    : t('{n} documents · since {date}', { n: formatNumber(l.documents), date: formatDate(l.createdAt) })}
                 </div>
               </button>
             </li>
@@ -173,7 +178,7 @@ function NewLibraryModal({
     setBusy(true);
     try {
       const l = await post<LibraryInfo>('/api/libraries', { name, description });
-      toast.success(`Library “${l.name}” created`);
+      toast.success(t('Library “{name}” created', { name: l.name }));
       setName('');
       setDescription('');
       onCreated(l);
@@ -187,32 +192,32 @@ function NewLibraryModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="New library"
+      title={t('New library')}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </Button>
           <Button variant="primary" disabled={!name.trim() || busy} onClick={create}>
-            Create
+            {t('Create')}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <Field label="Name">
+        <Field label={t('Name')}>
           <Input
             value={name}
             maxLength={100}
             autoFocus
-            placeholder="e.g. Family, Company, Club"
+            placeholder={t('e.g. Family, Company, Club')}
             onChange={(e) => setName(e.target.value)}
           />
         </Field>
-        <Field label="Description (optional)">
+        <Field label={t('Description (optional)')}>
           <Textarea value={description} maxLength={500} rows={2} onChange={(e) => setDescription(e.target.value)} />
         </Field>
-        <p className="text-xs text-muted">You become its owner and can add members afterwards.</p>
+        <p className="text-xs text-muted">{t('You become its owner and can add members afterwards.')}</p>
       </div>
     </Modal>
   );
@@ -236,17 +241,23 @@ function LibraryPanel({
   const manage = admin || library.role === 'owner';
   const [tab, setTab] = useState<PanelTab>(manage ? initialTab : 'settings');
   const tabs: { id: PanelTab; label: string }[] = [
-    { id: 'settings', label: 'Settings' },
-    { id: 'members', label: 'Members' },
+    { id: 'settings', label: t('Settings') },
+    { id: 'members', label: t('Members') },
     ...(manage
       ? [
-          { id: 'folders' as const, label: 'Watch folders' },
-          { id: 'mail' as const, label: 'E-mail' },
+          { id: 'folders' as const, label: t('Watch folders') },
+          { id: 'mail' as const, label: t('E-mail') },
         ]
       : []),
   ];
   return (
-    <SlideOver open onClose={onClose} size="lg" title={library.name} description={`${formatNumber(library.documents)} documents`}>
+    <SlideOver
+      open
+      onClose={onClose}
+      size="lg"
+      title={library.name}
+      description={t('{n} documents', { n: formatNumber(library.documents) })}
+    >
       <Tabs id="library" value={tab} onChange={setTab} tabs={tabs} />
       <div className="mt-5" {...tabPanelProps('library', tab)}>
         {tab === 'settings' ? (
@@ -287,7 +298,7 @@ function SettingsTab({
     setBusy(true);
     try {
       await patch(`/api/libraries/${library.id}`, { name, description, settings });
-      toast.success('Saved');
+      toast.success(t('Saved'));
       await onChanged();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -298,16 +309,16 @@ function SettingsTab({
   const remove = async () => {
     if (
       !(await confirm({
-        title: `Delete the library “${library.name}”?`,
-        message: 'Only empty libraries can be deleted (including the trash).',
-        confirmLabel: 'Delete library',
+        title: t('Delete the library “{name}”?', { name: library.name }),
+        message: t('Only empty libraries can be deleted (including the trash).'),
+        confirmLabel: t('Delete library'),
         danger: true,
       }))
     )
       return;
     try {
       await del(`/api/libraries/${library.id}`);
-      toast.success('Library deleted');
+      toast.success(t('Library deleted'));
       onDeleted();
       await onChanged();
     } catch (err) {
@@ -317,10 +328,10 @@ function SettingsTab({
 
   return (
     <div className="space-y-5">
-      <Field label="Name">
+      <Field label={t('Name')}>
         <Input value={name} maxLength={100} disabled={!manage} onChange={(e) => setName(e.target.value)} />
       </Field>
-      <Field label="Description">
+      <Field label={t('Description')}>
         <Textarea
           value={description}
           maxLength={500}
@@ -330,7 +341,7 @@ function SettingsTab({
         />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Days in the trash" hint="Deleted documents are removed for good afterwards.">
+        <Field label={t('Days in the trash')} hint={t('Deleted documents are removed for good afterwards.')}>
           <NumberInput
             min={1}
             max={3650}
@@ -339,7 +350,7 @@ function SettingsTab({
             onChange={(v) => set('trashDays', v)}
           />
         </Field>
-        <Field label="Keep versions" hint="Per document, the newest ones; 0 = all.">
+        <Field label={t('Keep versions')} hint={t('Per document, the newest ones; 0 = all.')}>
           <NumberInput
             min={0}
             max={1000}
@@ -348,7 +359,7 @@ function SettingsTab({
             onChange={(v) => set('maxVersions', v)}
           />
         </Field>
-        <Field label="Delete versions older than (days)" hint="Never the current one or the first; 0 = never.">
+        <Field label={t('Delete versions older than (days)')} hint={t('Never the current one or the first; 0 = never.')}>
           <NumberInput
             min={0}
             max={36500}
@@ -362,23 +373,23 @@ function SettingsTab({
         checked={Boolean(settings.reanalyzeOnNewVersion)}
         disabled={!manage}
         onChange={(v) => set('reanalyzeOnNewVersion', v)}
-        label="Analyse new versions again"
-        description="Title, tags and dates are suggested again for the new file. Off: the details stay as they are."
+        label={t('Analyse new versions again')}
+        description={t('Title, tags and dates are suggested again for the new file. Off: the details stay as they are.')}
       />
       <Switch
         checked={Boolean(settings.allowDuplicates)}
         disabled={!manage}
         onChange={(v) => set('allowDuplicates', v)}
-        label="Allow duplicates"
-        description="Store a file again although the same file is in this library already."
+        label={t('Allow duplicates')}
+        description={t('Store a file again although the same file is in this library already.')}
       />
       {manage && (
         <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-4">
           <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={remove}>
-            Delete library
+            {t('Delete library')}
           </Button>
           <Button variant="primary" disabled={busy || !name.trim()} onClick={save}>
-            Save
+            {t('Save')}
           </Button>
         </div>
       )}
@@ -404,7 +415,7 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
     ...(candidates.data?.users ?? []).map((u) => ({ key: `user:${u.id}`, label: u.name, type: 'user' as const, id: u.id })),
     ...(candidates.data?.groups ?? []).map((g) => ({
       key: `group:${g.id}`,
-      label: `${g.name} (group)`,
+      label: t('{name} (group)', { name: g.name }),
       type: 'group' as const,
       id: g.id,
     })),
@@ -421,7 +432,7 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
     setBusy(true);
     try {
       await put(`/api/libraries/${library.id}/members`, { members: list.map((m) => ({ type: m.type, id: m.id, role: m.role })) });
-      toast.success('Members saved');
+      toast.success(t('Members saved'));
       setDraft(null);
       await members.reload();
     } catch (err) {
@@ -436,7 +447,7 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
   return (
     <div className="space-y-4">
       <ul className="divide-y divide-border rounded-xl border border-border">
-        {list.length === 0 && <li className="px-3 py-4 text-sm text-muted">Nobody yet.</li>}
+        {list.length === 0 && <li className="px-3 py-4 text-sm text-muted">{t('Nobody yet.')}</li>}
         {list.map((m) => (
           <li key={key(m)} className="flex items-center gap-3 px-3 py-2">
             {m.type === 'group' ? <Users className="size-4 shrink-0 text-muted" /> : <span className="size-4 shrink-0" />}
@@ -444,7 +455,7 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
             {manage ? (
               <>
                 <Select
-                  aria-label={`Role of ${m.name}`}
+                  aria-label={t('Role of {name}', { name: m.name })}
                   className="w-32"
                   value={m.role}
                   onChange={(e) =>
@@ -457,7 +468,10 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
                     </option>
                   ))}
                 </Select>
-                <IconButton label={`Remove ${m.name}`} onClick={() => change(list.filter((x) => key(x) !== key(m)))}>
+                <IconButton
+                  label={t('Remove {name}', { name: m.name })}
+                  onClick={() => change(list.filter((x) => key(x) !== key(m)))}
+                >
                   <Trash2 className="size-4" />
                 </IconButton>
               </>
@@ -470,9 +484,9 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
       {manage && (
         <>
           <div className="flex flex-wrap items-end gap-2">
-            <Field label="Add" className="min-w-48 flex-1">
+            <Field label={t('Add')} className="min-w-48 flex-1">
               <Select value={adding.key} onChange={(e) => setAdding({ ...adding, key: e.target.value })}>
-                <option value="">Choose a user or group…</option>
+                <option value="">{t('Choose a user or group…')}</option>
                 {options.map((o) => (
                   <option key={o.key} value={o.key}>
                     {o.label}
@@ -480,7 +494,7 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
                 ))}
               </Select>
             </Field>
-            <Field label="Role" className="w-32">
+            <Field label={t('Role')} className="w-32">
               <Select value={adding.role} onChange={(e) => setAdding({ ...adding, role: e.target.value as LibraryRole })}>
                 {(['viewer', 'editor', 'owner'] as const).map((r) => (
                   <option key={r} value={r}>
@@ -490,22 +504,20 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
               </Select>
             </Field>
             <Button icon={<UserPlus className="size-4" />} disabled={!adding.key} onClick={add}>
-              Add
+              {t('Add')}
             </Button>
           </div>
           <p className="text-xs text-muted">
-            Existing accounts and groups.{' '}
-            {admin ? (
-              <>
-                New people:{' '}
-                <a className="text-accent hover:underline" href="/settings?tab=users">
-                  Settings → Users &amp; groups
-                </a>
-                .
-              </>
-            ) : (
-              'New people are added by an administrator.'
-            )}
+            {t('Existing accounts and groups.')}{' '}
+            {admin
+              ? tr('New people: {link}.', {
+                  link: (
+                    <a className="text-accent hover:underline" href="/settings?tab=users">
+                      {t('Settings → Users & groups')}
+                    </a>
+                  ),
+                })
+              : t('New people are added by an administrator.')}
           </p>
           <ul className="space-y-0.5 text-xs text-muted">
             {(['owner', 'editor', 'viewer'] as const).map((r) => (
@@ -517,10 +529,10 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
           {draft && (
             <div className="flex justify-end gap-2 border-t border-border pt-4">
               <Button variant="ghost" onClick={() => setDraft(null)}>
-                Discard
+                {t('Discard')}
               </Button>
               <Button variant="primary" disabled={busy} onClick={save}>
-                Save members
+                {t('Save members')}
               </Button>
             </div>
           )}
@@ -547,7 +559,7 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
     setBusy(true);
     try {
       await post(`/api/libraries/${library.id}/intake/folders`, form);
-      toast.success('Watch folder added');
+      toast.success(t('Watch folder added'));
       setForm({ ...form, path: '', tags: [] });
       await folders.reload();
     } catch (err) {
@@ -557,7 +569,8 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
     }
   };
   const remove = async (f: WatchFolder) => {
-    if (!(await confirm({ title: 'Stop watching this folder?', message: f.path, confirmLabel: 'Remove', danger: true }))) return;
+    if (!(await confirm({ title: t('Stop watching this folder?'), message: f.path, confirmLabel: t('Remove'), danger: true })))
+      return;
     try {
       await del(`/api/intake/folders/${f.id}`);
       await folders.reload();
@@ -571,10 +584,10 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted">
-        Files put into a watch folder are stored in this library once they stopped changing, then removed from the folder.
+        {t('Files put into a watch folder are stored in this library once they stopped changing, then removed from the folder.')}
       </p>
       {folders.data.length === 0 ? (
-        <EmptyState icon={<FolderInput className="size-6" />} title="No watch folder" />
+        <EmptyState icon={<FolderInput className="size-6" />} title={t('No watch folder')} />
       ) : (
         <ul className="divide-y divide-border rounded-xl border border-border">
           {folders.data.map((f) => (
@@ -583,15 +596,21 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
               <div className="min-w-0 flex-1">
                 <div className="font-mono text-sm break-all text-fg">{f.path}</div>
                 <div className="text-xs text-muted">
-                  Subfolders:{' '}
-                  {f.subfolders === 'tags' ? 'become tags' : f.subfolders === 'library' ? 'choose the library' : 'ignored'}
-                  {f.tags.length ? ` · tags ${f.tags.join(', ')}` : ''}
-                  {f.skipAnalysis ? ' · no AI analysis' : ''}
-                  {!f.enabled ? ' · paused' : ''}
+                  {t('Subfolders: {mode}', {
+                    mode:
+                      f.subfolders === 'tags'
+                        ? t('become tags')
+                        : f.subfolders === 'library'
+                          ? t('choose the library')
+                          : t('ignored'),
+                  })}
+                  {f.tags.length ? ` · ${t('tags {tags}', { tags: f.tags.join(', ') })}` : ''}
+                  {f.skipAnalysis ? ` · ${t('no AI analysis')}` : ''}
+                  {!f.enabled ? ` · ${t('paused')}` : ''}
                 </div>
                 {f.problem && <div className="mt-0.5 text-xs text-danger">{f.problem}</div>}
               </div>
-              <IconButton label={`Remove ${f.path}`} onClick={() => remove(f)}>
+              <IconButton label={t('Remove {name}', { name: f.path })} onClick={() => remove(f)}>
                 <Trash2 className="size-4" />
               </IconButton>
             </li>
@@ -600,39 +619,39 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
       )}
       {admin ? (
         <div className="space-y-3 rounded-xl border border-dashed border-border p-4">
-          <div className="text-sm font-medium text-fg">Add a watch folder</div>
+          <div className="text-sm font-medium text-fg">{t('Add a watch folder')}</div>
           <Field
-            label="Folder on the server"
-            hint="An absolute path the Paperless-AI process can read and write, e.g. a mounted scanner share."
+            label={t('Folder on the server')}
+            hint={t('An absolute path the Paperless-AI process can read and write, e.g. a mounted scanner share.')}
           >
             <Input value={form.path} placeholder="/scans/family" onChange={(e) => setForm({ ...form, path: e.target.value })} />
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Subfolders">
+            <Field label={t('Subfolders')}>
               <Select
                 value={form.subfolders}
                 onChange={(e) => setForm({ ...form, subfolders: e.target.value as WatchFolder['subfolders'] })}
               >
-                <option value="tags">Become tags</option>
-                <option value="ignore">Ignored</option>
+                <option value="tags">{t('Become tags')}</option>
+                <option value="ignore">{t('Ignored')}</option>
               </Select>
             </Field>
-            <Field label="Tags for every file">
+            <Field label={t('Tags for every file')}>
               <TagInput value={form.tags} onChange={(tags) => setForm({ ...form, tags })} />
             </Field>
           </div>
           <Switch
             checked={form.skipAnalysis}
             onChange={(v) => setForm({ ...form, skipAnalysis: v })}
-            label="Store only"
-            description="Do not run the AI analysis for these files."
+            label={t('Store only')}
+            description={t('Do not run the AI analysis for these files.')}
           />
           <Button variant="primary" disabled={!form.path.trim() || busy} onClick={add}>
-            Add folder
+            {t('Add folder')}
           </Button>
         </div>
       ) : (
-        <p className="text-xs text-muted">Only administrators can add folders – they are paths on the server.</p>
+        <p className="text-xs text-muted">{t('Only administrators can add folders – they are paths on the server.')}</p>
       )}
     </div>
   );
@@ -711,7 +730,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
     try {
       const r = await post<{ messages: number; stored: number; errors: string[] }>(`/api/intake/mail/${a.id}/check`);
       if (r.errors.length) toast.error(r.errors[0]);
-      else toast.success(`${r.messages} new message(s), ${r.stored} document(s) stored`);
+      else toast.success(t('{messages} new message(s), {stored} document(s) stored', { messages: r.messages, stored: r.stored }));
       await accounts.reload();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -722,9 +741,9 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
   const remove = async (a: MailAccountInfo) => {
     if (
       !(await confirm({
-        title: `Remove the account “${a.name}”?`,
-        message: 'Messages already stored stay in the archive.',
-        confirmLabel: 'Remove',
+        title: t('Remove the account “{name}”?', { name: a.name }),
+        message: t('Messages already stored stay in the archive.'),
+        confirmLabel: t('Remove'),
         danger: true,
       }))
     )
@@ -742,7 +761,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
     try {
       const r = await post<{ folders: string[] }>('/api/intake/mail/test', { ...editing, accountId: editing.id });
       setFolders(r.folders);
-      toast.success('Connected');
+      toast.success(t('Connected'));
     } catch (err) {
       setFolders(null);
       toast.error(errorMessage(err));
@@ -757,7 +776,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
       const { id: accountId, connected: _c, savedAuth: _s, ...body } = editing;
       if (accountId) await put(`/api/intake/mail/${accountId}`, body);
       else await post(`/api/libraries/${library.id}/intake/mail`, body);
-      toast.success('E-mail account saved');
+      toast.success(t('E-mail account saved'));
       setEditing(null);
       await accounts.reload();
     } catch (err) {
@@ -774,10 +793,10 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted">
-        Attachments (PDF, images) of new messages in these mailboxes are stored in this library, checked every few minutes.
+        {t('Attachments (PDF, images) of new messages in these mailboxes are stored in this library, checked every few minutes.')}
       </p>
       {accounts.data.length === 0 ? (
-        <EmptyState icon={<Mail className="size-6" />} title="No e-mail account" />
+        <EmptyState icon={<Mail className="size-6" />} title={t('No e-mail account')} />
       ) : (
         <ul className="divide-y divide-border rounded-xl border border-border">
           {accounts.data.map((a) => (
@@ -788,24 +807,30 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                 <div className="text-xs text-muted">
                   {a.auth !== 'password' && (
                     <span className={a.connected ? '' : 'text-warn'}>
-                      {OAUTH_SERVERS[a.auth].label} sign-in{a.connected ? '' : ' (not connected)'} ·{' '}
+                      {a.connected
+                        ? t('{provider} sign-in', { provider: OAUTH_SERVERS[a.auth].label })
+                        : t('{provider} sign-in (not connected)', { provider: OAUTH_SERVERS[a.auth].label })}{' '}
+                      ·{' '}
                     </span>
                   )}
-                  {a.username || '—'} @ {a.host} · {a.folders.join(', ')} · then{' '}
-                  {a.after === 'seen'
-                    ? 'mark as read'
-                    : a.after === 'move'
-                      ? `move to ${a.afterFolder}`
-                      : a.after === 'leave'
-                        ? 'leave untouched'
-                        : 'delete'}
-                  {a.lastCheckedAt ? ` · checked ${formatDate(a.lastCheckedAt, true)}` : ''}
-                  {!a.enabled ? ' · paused' : ''}
+                  {a.username || '—'} @ {a.host} · {a.folders.join(', ')} ·{' '}
+                  {t('then {action}', {
+                    action:
+                      a.after === 'seen'
+                        ? t('mark as read')
+                        : a.after === 'move'
+                          ? t('move to {folder}', { folder: String(a.afterFolder) })
+                          : a.after === 'leave'
+                            ? t('leave untouched')
+                            : t('delete'),
+                  })}
+                  {a.lastCheckedAt ? ` · ${t('checked {date}', { date: formatDate(a.lastCheckedAt, true) })}` : ''}
+                  {!a.enabled ? ` · ${t('paused')}` : ''}
                 </div>
                 {a.lastError && <div className="text-xs text-danger">{a.lastError}</div>}
               </div>
               <Button size="sm" variant="ghost" disabled={busy} onClick={() => void check(a)}>
-                Check now
+                {t('Check now')}
               </Button>
               {admin && (
                 <Button
@@ -813,10 +838,10 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                   variant="ghost"
                   onClick={() => setEditing({ ...EMPTY_ACCOUNT, ...a, password: '', savedAuth: a.auth })}
                 >
-                  Edit
+                  {t('Edit')}
                 </Button>
               )}
-              <IconButton label={`Remove ${a.name}`} onClick={() => void remove(a)}>
+              <IconButton label={t('Remove {name}', { name: a.name })} onClick={() => void remove(a)}>
                 <Trash2 className="size-4" />
               </IconButton>
             </li>
@@ -826,54 +851,58 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
       {admin ? (
         editing ? (
           <div className="space-y-3 rounded-xl border border-dashed border-border p-4">
-            <div className="text-sm font-medium text-fg">{editing.id ? 'Edit the account' : 'Add an e-mail account'}</div>
+            <div className="text-sm font-medium text-fg">{editing.id ? t('Edit the account') : t('Add an e-mail account')}</div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Name">
+              <Field label={t('Name')}>
                 <Input
                   value={editing.name}
-                  placeholder="e.g. Scans"
+                  placeholder={t('e.g. Scans')}
                   onChange={(e) => setEditing({ ...editing, name: e.target.value })}
                 />
               </Field>
               <Field
-                label="Sign-in"
+                label={t('Sign-in')}
                 hint={
                   editing.auth === 'password'
-                    ? 'Outlook.com and Microsoft 365 need the sign-in with Microsoft; Gmail takes an app password or the sign-in with Google.'
+                    ? t(
+                        'Outlook.com and Microsoft 365 need the sign-in with Microsoft; Gmail takes an app password or the sign-in with Google.',
+                      )
                     : oauth.data && !oauth.data[editing.auth]
-                      ? `Not set up yet: register an app under Settings → Archive → E-mail sign-in.`
-                      : `You sign in at ${OAUTH_SERVERS[editing.auth].label} – Paperless-AI keeps no password.`
+                      ? t('Not set up yet: register an app under Settings → Archive → E-mail sign-in.')
+                      : t('You sign in at {provider} – Paperless-AI keeps no password.', {
+                          provider: OAUTH_SERVERS[editing.auth].label,
+                        })
                 }
               >
                 <Select value={editing.auth} onChange={(e) => setAuth(e.target.value as MailAuth)}>
-                  <option value="password">Password</option>
+                  <option value="password">{t('Password')}</option>
                   <option value="microsoft">Microsoft (Outlook.com, Microsoft 365)</option>
                   <option value="google">Google (Gmail, Workspace)</option>
                 </Select>
               </Field>
-              <Field label="IMAP server">
+              <Field label={t('IMAP server')}>
                 <Input
                   value={editing.host}
                   placeholder="imap.example.com"
                   onChange={(e) => setEditing({ ...editing, host: e.target.value })}
                 />
               </Field>
-              <Field label="Port">
+              <Field label={t('Port')}>
                 <NumberInput min={1} max={65535} value={editing.port} onChange={(port) => setEditing({ ...editing, port })} />
               </Field>
-              <Field label="Security">
+              <Field label={t('Security')}>
                 <Select
                   value={editing.security}
                   onChange={(e) => setEditing({ ...editing, security: e.target.value as MailAccountInfo['security'] })}
                 >
                   <option value="tls">TLS (993)</option>
                   <option value="starttls">STARTTLS (143)</option>
-                  <option value="none">none</option>
+                  <option value="none">{t('none')}</option>
                 </Select>
               </Field>
               {editing.auth === 'password' ? (
                 <>
-                  <Field label="User name">
+                  <Field label={t('User name')}>
                     <Input
                       value={editing.username}
                       autoComplete="off"
@@ -881,8 +910,10 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                     />
                   </Field>
                   <Field
-                    label="Password"
-                    hint={editing.id && editing.savedAuth === 'password' ? 'Empty: keep the stored one.' : 'Stored encrypted.'}
+                    label={t('Password')}
+                    hint={
+                      editing.id && editing.savedAuth === 'password' ? t('Empty: keep the stored one.') : t('Stored encrypted.')
+                    }
                   >
                     <Input
                       type="password"
@@ -898,11 +929,9 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                     <KeyRound className="size-4 text-muted" />
                     <div className="min-w-0 flex-1 text-sm">
                       {editing.connected && editing.savedAuth === editing.auth ? (
-                        <>
-                          Connected as <strong>{editing.username}</strong>
-                        </>
+                        tr('Connected as {name}', { name: <strong>{editing.username}</strong> })
                       ) : (
-                        <span className="text-muted">Not connected yet</span>
+                        <span className="text-muted">{t('Not connected yet')}</span>
                       )}
                     </div>
                     <Button
@@ -912,17 +941,19 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                       onClick={() => void connect()}
                     >
                       {editing.connected && editing.savedAuth === editing.auth
-                        ? 'Connect again'
-                        : `Sign in with ${OAUTH_SERVERS[editing.auth].label}`}
+                        ? t('Connect again')
+                        : t('Sign in with {provider}', { provider: OAUTH_SERVERS[editing.auth].label })}
                     </Button>
                   </div>
                   <p className="text-xs text-muted">
-                    Saves the account and opens the sign-in page of {OAUTH_SERVERS[editing.auth].label}; afterwards you come back
-                    here. The mailbox is the account you sign in with.
+                    {t(
+                      'Saves the account and opens the sign-in page of {provider}; afterwards you come back here. The mailbox is the account you sign in with.',
+                      { provider: OAUTH_SERVERS[editing.auth].label },
+                    )}
                   </p>
                 </div>
               )}
-              <Field label="Folders">
+              <Field label={t('Folders')}>
                 <TagInput
                   value={editing.folders}
                   onChange={(v) => setEditing({ ...editing, folders: v })}
@@ -930,10 +961,12 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                 />
               </Field>
               <Field
-                label="Afterwards"
+                label={t('Afterwards')}
                 hint={
                   editing.after === 'leave'
-                    ? 'Messages stay unread where they are – your mail app still shows them as new. Paperless-AI remembers which ones it has read.'
+                    ? t(
+                        'Messages stay unread where they are – your mail app still shows them as new. Paperless-AI remembers which ones it has read.',
+                      )
                     : undefined
                 }
               >
@@ -941,14 +974,14 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                   value={editing.after}
                   onChange={(e) => setEditing({ ...editing, after: e.target.value as MailAccountInfo['after'] })}
                 >
-                  <option value="seen">Mark as read</option>
-                  <option value="leave">Leave untouched (keep unread)</option>
-                  <option value="move">Move to a folder</option>
-                  <option value="delete">Delete</option>
+                  <option value="seen">{t('Mark as read')}</option>
+                  <option value="leave">{t('Leave untouched (keep unread)')}</option>
+                  <option value="move">{t('Move to a folder')}</option>
+                  <option value="delete">{t('Delete')}</option>
                 </Select>
               </Field>
               {editing.after === 'move' && (
-                <Field label="Folder for processed messages">
+                <Field label={t('Folder for processed messages')}>
                   <Input
                     list="mail-folders"
                     value={editing.afterFolder ?? ''}
@@ -963,10 +996,11 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
               )}
             </div>
             <div className="space-y-2">
-              <div className="text-sm font-medium text-fg">Rules</div>
+              <div className="text-sm font-medium text-fg">{t('Rules')}</div>
               <p className="text-xs text-muted">
-                The first rule whose sender and subject match applies (empty: every message). A rule can store into another
-                library – one mailbox for several libraries – and keep the e-mail itself as a document.
+                {t(
+                  'The first rule whose sender and subject match applies (empty: every message). A rule can store into another library – one mailbox for several libraries – and keep the e-mail itself as a document.',
+                )}
               </p>
               {editing.rules.map((r, i) => (
                 <div
@@ -974,30 +1008,30 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                   className="grid gap-2 rounded-lg bg-surface-2 p-2 ring-1 ring-border sm:grid-cols-[1fr_1fr_1fr_auto]"
                 >
                   <Input
-                    aria-label="Sender contains"
-                    placeholder="Sender contains"
+                    aria-label={t('Sender contains')}
+                    placeholder={t('Sender contains')}
                     value={r.from ?? ''}
                     onChange={(e) => setRule(i, { from: e.target.value || undefined })}
                   />
                   <Input
-                    aria-label="Subject contains"
-                    placeholder="Subject contains"
+                    aria-label={t('Subject contains')}
+                    placeholder={t('Subject contains')}
                     value={r.subject ?? ''}
                     onChange={(e) => setRule(i, { subject: e.target.value || undefined })}
                   />
                   <Select
-                    aria-label="Then"
+                    aria-label={t('Then')}
                     value={r.ignore ? 'ignore' : r.skipAnalysis ? 'store' : 'tags'}
                     onChange={(e) =>
                       setRule(i, { ignore: e.target.value === 'ignore', skipAnalysis: e.target.value === 'store' })
                     }
                   >
-                    <option value="tags">store and analyse</option>
-                    <option value="store">store only</option>
-                    <option value="ignore">ignore</option>
+                    <option value="tags">{t('store and analyse')}</option>
+                    <option value="store">{t('store only')}</option>
+                    <option value="ignore">{t('ignore')}</option>
                   </Select>
                   <IconButton
-                    label="Remove rule"
+                    label={t('Remove rule')}
                     onClick={() => setEditing({ ...editing, rules: editing.rules.filter((_, j) => j !== i) })}
                   >
                     <Trash2 className="size-4" />
@@ -1008,28 +1042,28 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                         <TagInput
                           value={r.tags ?? []}
                           onChange={(tags) => setRule(i, { tags })}
-                          placeholder="Tags for these documents"
+                          placeholder={t('Tags for these documents')}
                         />
                       </div>
                       <Select
-                        aria-label="What is stored"
+                        aria-label={t('What is stored')}
                         value={r.storeMail ?? 'never'}
                         onChange={(e) => setRule(i, { storeMail: e.target.value as MailRuleInfo['storeMail'] })}
                       >
-                        <option value="never">the attachments</option>
-                        <option value="no_attachments">the attachments – or the e-mail when it has none</option>
-                        <option value="always">the attachments and the e-mail itself</option>
+                        <option value="never">{t('the attachments')}</option>
+                        <option value="no_attachments">{t('the attachments – or the e-mail when it has none')}</option>
+                        <option value="always">{t('the attachments and the e-mail itself')}</option>
                       </Select>
                       {otherLibraries.length > 0 && (
                         <Select
-                          aria-label="Library"
+                          aria-label={t('Library')}
                           value={r.libraryId ?? ''}
                           onChange={(e) => setRule(i, { libraryId: e.target.value ? Number(e.target.value) : undefined })}
                         >
-                          <option value="">into this library</option>
+                          <option value="">{t('into this library')}</option>
                           {otherLibraries.map((l) => (
                             <option key={l.id} value={l.id}>
-                              into “{l.name}”
+                              {t('into “{name}”', { name: l.name })}
                             </option>
                           ))}
                         </Select>
@@ -1044,30 +1078,38 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                 icon={<Plus className="size-3.5" />}
                 onClick={() => setEditing({ ...editing, rules: [...editing.rules, {}] })}
               >
-                Add rule
+                {t('Add rule')}
               </Button>
             </div>
             <Switch
               checked={editing.skipExisting}
               onChange={(skipExisting) => setEditing({ ...editing, skipExisting })}
-              label="Only e-mails that arrive from now on"
-              description="The first check skips the messages already in the folders (read or not). Off: all of them are imported."
+              label={t('Only e-mails that arrive from now on')}
+              description={t(
+                'The first check skips the messages already in the folders (read or not). Off: all of them are imported.',
+              )}
             />
             {!editing.id && !editing.skipExisting && (editing.after === 'move' || editing.after === 'delete') && (
               <Alert tone="warn">
-                All messages already in {editing.folders.join(', ') || 'the folders'} are imported first – and then{' '}
-                {editing.after === 'delete' ? 'deleted' : 'moved'}. Switch on “Only e-mails that arrive from now on” to leave them
-                alone.
+                {editing.after === 'delete'
+                  ? t(
+                      'All messages already in {folders} are imported first – and then deleted. Switch on “Only e-mails that arrive from now on” to leave them alone.',
+                      { folders: editing.folders.join(', ') || t('the folders') },
+                    )
+                  : t(
+                      'All messages already in {folders} are imported first – and then moved. Switch on “Only e-mails that arrive from now on” to leave them alone.',
+                      { folders: editing.folders.join(', ') || t('the folders') },
+                    )}
               </Alert>
             )}
             <Switch
               checked={editing.enabled}
               onChange={(enabled) => setEditing({ ...editing, enabled })}
-              label="Check this account"
+              label={t('Check this account')}
             />
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="ghost" onClick={() => setEditing(null)}>
-                Cancel
+                {t('Cancel')}
               </Button>
               <Button
                 disabled={
@@ -1077,7 +1119,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                 }
                 onClick={() => void test()}
               >
-                Test connection
+                {t('Test connection')}
               </Button>
               <Button
                 variant="primary"
@@ -1089,17 +1131,17 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                 }
                 onClick={() => void save()}
               >
-                Save
+                {t('Save')}
               </Button>
             </div>
           </div>
         ) : (
           <Button icon={<Plus className="size-4" />} onClick={() => setEditing({ ...EMPTY_ACCOUNT })}>
-            Add an e-mail account
+            {t('Add an e-mail account')}
           </Button>
         )
       ) : (
-        <p className="text-xs text-muted">Only administrators can add e-mail accounts.</p>
+        <p className="text-xs text-muted">{t('Only administrators can add e-mail accounts.')}</p>
       )}
     </div>
   );

@@ -12,6 +12,8 @@ import { cn, formatDate } from '../lib/format';
 import { useMetadata } from '../lib/metadata';
 import { useLiveEvents } from '../lib/live';
 import { clearFinishedUploads, enqueueUploads, useUploads, type UploadItem } from '../lib/uploads';
+import { t } from '../lib/i18n';
+import { sourceLabel, statusLabel } from '../lib/labels';
 
 interface IntakeRow {
   id: number;
@@ -29,16 +31,23 @@ interface LibraryOption {
   role: string | null;
 }
 
-/** "12 of 200 stored · 3 being sent · 185 waiting" */
+/** "12 of 200 stored · 3 being sent · 185 waiting" – every German text starts with "{n} " as well (the filter below). */
 function sessionSummary(items: UploadItem[]): string {
   const count = (f: (i: UploadItem) => boolean) => items.filter(f).length;
   const parts = [
-    `${count((i) => i.state === 'done' && (i.result?.status === 'stored' || i.result?.status === 'forwarded'))} of ${items.length} stored`,
-    `${count((i) => i.state === 'done' && i.result?.status === 'duplicate')} duplicate(s)`,
-    `${count((i) => i.state === 'error' || (i.state === 'done' && (i.result?.status === 'rejected' || i.result?.status === 'failed')))} not stored`,
-    `${count((i) => i.state === 'processing')} being stored`,
-    `${count((i) => i.state === 'sending')} being sent`,
-    `${count((i) => i.state === 'queued')} waiting`,
+    t('{n} of {total} stored', {
+      n: count((i) => i.state === 'done' && (i.result?.status === 'stored' || i.result?.status === 'forwarded')),
+      total: items.length,
+    }),
+    t('{n} duplicate(s)', { n: count((i) => i.state === 'done' && i.result?.status === 'duplicate') }),
+    t('{n} not stored', {
+      n: count(
+        (i) => i.state === 'error' || (i.state === 'done' && (i.result?.status === 'rejected' || i.result?.status === 'failed')),
+      ),
+    }),
+    t('{n} being stored', { n: count((i) => i.state === 'processing') }),
+    t('{n} being sent', { n: count((i) => i.state === 'sending') }),
+    t('{n} waiting', { n: count((i) => i.state === 'queued') }),
   ];
   return parts.filter((p, n) => n === 0 || !p.startsWith('0 ')).join(' · ');
 }
@@ -70,11 +79,17 @@ export default function InboxPage() {
     if (!q.has('shared') && !q.has('shareError')) return;
     const error = q.get('shareError');
     if (error) toast.error(error);
-    else toast.success(`${q.get('shared')} of ${q.get('of')} shared file(s) received`);
+    else toast.success(t('{n} of {total} shared file(s) received', { n: q.get('shared'), total: q.get('of') }));
     window.history.replaceState(null, '', '/inbox');
   }, [toast]);
-  const libraries = useAsync((signal) => (archive?.capabilities.libraries ? get<LibraryOption[]>('/api/libraries', signal) : Promise.resolve([])), [archive?.capabilities.libraries]);
-  const intake = useAsync((signal) => (native ? get<IntakeRow[]>('/api/intake?limit=50', signal) : Promise.resolve([] as IntakeRow[])), [native]);
+  const libraries = useAsync(
+    (signal) => (archive?.capabilities.libraries ? get<LibraryOption[]>('/api/libraries', signal) : Promise.resolve([])),
+    [archive?.capabilities.libraries],
+  );
+  const intake = useAsync(
+    (signal) => (native ? get<IntakeRow[]>('/api/intake?limit=50', signal) : Promise.resolve([] as IntakeRow[])),
+    [native],
+  );
   // At most one reload a second (hundreds of uploads send two events each).
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (reloadTimer.current && clearTimeout(reloadTimer.current)), []);
@@ -88,9 +103,13 @@ export default function InboxPage() {
 
   // Libraries the user can add to (administrators are not members of every library: role null).
   const writable = (libraries.data ?? []).filter((l) => l.role === 'owner' || l.role === 'editor');
-  const account = useAsync((signal) => (archive?.capabilities.libraries ? get<AccountInfo>('/api/account', signal) : Promise.resolve(null)), [archive?.capabilities.libraries]);
+  const account = useAsync(
+    (signal) => (archive?.capabilities.libraries ? get<AccountInfo>('/api/account', signal) : Promise.resolve(null)),
+    [archive?.capabilities.libraries],
+  );
   // Where "Default" goes: the user's default library, else the oldest one they can add to.
-  const defaultLibrary = writable.find((l) => l.id === account.data?.defaultLibraryId) ?? [...writable].sort((a, b) => a.id - b.id)[0];
+  const defaultLibrary =
+    writable.find((l) => l.id === account.data?.defaultLibraryId) ?? [...writable].sort((a, b) => a.id - b.id)[0];
   const start = (files: File[]) => {
     const fields: Record<string, string> = {};
     if (tags.length) fields.tags = tags.join(',');
@@ -125,8 +144,14 @@ export default function InboxPage() {
   return (
     <Page>
       <PageHeader
-        title="Inbox"
-        description={native ? 'Upload documents – they are stored, read and analysed right away.' : `Upload documents – they are handed to ${archive?.label ?? 'the archive'} and analysed once it has consumed them.`}
+        title={t('Inbox')}
+        description={
+          native
+            ? t('Upload documents – they are stored, read and analysed right away.')
+            : t('Upload documents – they are handed to {archive} and analysed once it has consumed them.', {
+                archive: archive?.label ?? t('the archive'),
+              })
+        }
       />
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="space-y-6">
@@ -143,11 +168,20 @@ export default function InboxPage() {
             )}
           >
             <UploadCloud className="mb-3 size-10 text-accent" />
-            <p className="font-medium">Drop documents here</p>
-            <p className="mt-1 max-w-md text-xs text-muted">PDF, images, text, HTML and e-mails (.eml){archive?.officeDocuments ? ', Word, Excel, PowerPoint and OpenDocument' : ''}</p>
-            <p className="mt-1 text-sm text-muted">or</p>
-            <Button className="mt-3" variant="primary" icon={<FileUp className="size-4" />} onClick={() => input.current?.click()}>
-              Choose files
+            <p className="font-medium">{t('Drop documents here')}</p>
+            <p className="mt-1 max-w-md text-xs text-muted">
+              {archive?.officeDocuments
+                ? t('PDF, images, text, HTML and e-mails (.eml), Word, Excel, PowerPoint and OpenDocument')
+                : t('PDF, images, text, HTML and e-mails (.eml)')}
+            </p>
+            <p className="mt-1 text-sm text-muted">{t('or')}</p>
+            <Button
+              className="mt-3"
+              variant="primary"
+              icon={<FileUp className="size-4" />}
+              onClick={() => input.current?.click()}
+            >
+              {t('Choose files')}
             </Button>
             <input
               ref={input}
@@ -166,12 +200,12 @@ export default function InboxPage() {
 
           {items.length > 0 && (
             <Card
-              title="This session"
+              title={t('This session')}
               description={sessionSummary(items)}
               actions={
                 items.some((i) => i.state === 'done' || i.state === 'error') ? (
                   <Button size="sm" variant="ghost" onClick={clearFinishedUploads}>
-                    Clear finished
+                    {t('Clear finished')}
                   </Button>
                 ) : undefined
               }
@@ -194,19 +228,32 @@ export default function InboxPage() {
                         <div className="truncate font-medium">{it.file.name}</div>
                         {it.state === 'sending' && (
                           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-3">
-                            <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${Math.round(it.progress * 100)}%` }} />
+                            <div
+                              className="h-full rounded-full bg-accent transition-all"
+                              style={{ width: `${Math.round(it.progress * 100)}%` }}
+                            />
                           </div>
                         )}
-                        {it.state === 'queued' && <div className="text-xs text-muted">Waiting to be sent</div>}
-                        {it.state === 'processing' && <div className="text-xs text-muted">Received – being stored and read</div>}
-                        {(it.error || (bad && it.result?.reason)) && <div className="text-xs text-danger">{it.error ?? it.result?.reason}</div>}
-                        {final === 'duplicate' && it.result?.reason && <div className="text-xs text-muted">{it.result.reason}</div>}
-                        {final === 'forwarded' && <div className="text-xs text-muted">Handed to {archive?.label} – it appears in the list once it is consumed.</div>}
+                        {it.state === 'queued' && <div className="text-xs text-muted">{t('Waiting to be sent')}</div>}
+                        {it.state === 'processing' && (
+                          <div className="text-xs text-muted">{t('Received – being stored and read')}</div>
+                        )}
+                        {(it.error || (bad && it.result?.reason)) && (
+                          <div className="text-xs text-danger">{it.error ?? it.result?.reason}</div>
+                        )}
+                        {final === 'duplicate' && it.result?.reason && (
+                          <div className="text-xs text-muted">{it.result.reason}</div>
+                        )}
+                        {final === 'forwarded' && (
+                          <div className="text-xs text-muted">
+                            {t('Handed to {archive} – it appears in the list once it is consumed.', { archive: archive?.label })}
+                          </div>
+                        )}
                       </div>
                       {final && <Badge tone={STATUS_TONE[final] ?? 'neutral'}>{final}</Badge>}
                       {final && it.result?.documentId && (
                         <Link href={`/documents/${it.result.documentId}`} className="text-xs text-accent-text hover:underline">
-                          Open
+                          {t('Open')}
                         </Link>
                       )}
                     </li>
@@ -218,12 +265,14 @@ export default function InboxPage() {
         </div>
 
         <div className="space-y-6">
-          <Card title="Options">
+          <Card title={t('Options')}>
             <div className="space-y-4">
               {writable.length > 1 && (
-                <Field label="Library">
+                <Field label={t('Library')}>
                   <Select value={library} onChange={(e) => setLibrary(e.target.value)}>
-                    <option value="">{defaultLibrary ? `Default (${defaultLibrary.name})` : 'Default'}</option>
+                    <option value="">
+                      {defaultLibrary ? t('Default ({name})', { name: defaultLibrary.name }) : t('Default')}
+                    </option>
                     {writable.map((l) => (
                       <option key={l.id} value={l.id}>
                         {l.name}
@@ -232,17 +281,22 @@ export default function InboxPage() {
                   </Select>
                 </Field>
               )}
-              <Field label="Tags for the uploads" hint="In addition to what the AI suggests.">
-                <TagInput value={tags} onChange={setTags} suggestions={meta.tags.map((t) => t.name)} />
+              <Field label={t('Tags for the uploads')} hint={t('In addition to what the AI suggests.')}>
+                <TagInput value={tags} onChange={setTags} suggestions={meta.tags.map((tag) => tag.name)} />
               </Field>
-              <Switch checked={skipAnalysis} onChange={setSkipAnalysis} label="Do not analyse with the AI" description="Store and read only (OCR and search)." />
+              <Switch
+                checked={skipAnalysis}
+                onChange={setSkipAnalysis}
+                label={t('Do not analyse with the AI')}
+                description={t('Store and read only (OCR and search).')}
+              />
             </div>
           </Card>
           {native && (
-            <Card title="Recent intake" description="Uploads, watch folder, e-mail and WebDAV." bodyClassName="p-0">
+            <Card title={t('Recent intake')} description={t('Uploads, watch folder, e-mail and WebDAV.')} bodyClassName="p-0">
               {intake.error && <Alert tone="danger">{intake.error}</Alert>}
               {!intake.data?.length ? (
-                <EmptyState title="Nothing received yet" />
+                <EmptyState title={t('Nothing received yet')} />
               ) : (
                 <ul className="divide-y divide-border text-sm">
                   {intake.data.map((r) => (
@@ -250,19 +304,23 @@ export default function InboxPage() {
                       <div className="min-w-0 flex-1">
                         <div className="truncate">{r.filename ?? `#${r.id}`}</div>
                         <div className="text-xs text-muted">
-                          {r.channel} · {formatDate(r.createdAt, true)}
+                          {sourceLabel(r.channel)} · {formatDate(r.createdAt, true)}
                           {r.error ? ` · ${r.error}` : ''}
                         </div>
                       </div>
-                      <Badge tone={STATUS_TONE[r.status] ?? 'neutral'}>{r.status}</Badge>
+                      <Badge tone={STATUS_TONE[r.status] ?? 'neutral'}>{statusLabel(r.status)}</Badge>
                       {r.documentId && (
-                        <Link href={`/documents/${r.documentId}`} className="text-xs text-accent-text hover:underline" aria-label="Open document">
-                          Open
+                        <Link
+                          href={`/documents/${r.documentId}`}
+                          className="text-xs text-accent-text hover:underline"
+                          aria-label={t('Open document')}
+                        >
+                          {t('Open')}
                         </Link>
                       )}
                       {r.status === 'failed' && (
                         <Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />} onClick={() => retry(r)}>
-                          Retry
+                          {t('Retry')}
                         </Button>
                       )}
                     </li>

@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { makePdf } from '../test/helpers/pdf.js';
 import { makeBarcodePdf } from '../test/helpers/barcodes.js';
+import { de as germanTexts } from '../src/web/i18n/de/index.js';
 
 /** Requests as the pages of the app send them: with the header the server wants for changes (CSRF, app.ts). */
 function appRequest(page: Page) {
@@ -619,4 +620,39 @@ test('splits a scanned stack at separator pages', async ({ page }) => {
   expect(result.documentIds).toHaveLength(2);
   await page.goto(`/documents/${result.documentIds[1]}`);
   await expect(page.getByRole('heading', { level: 1, name: 'stapel_2' })).toBeVisible();
+});
+
+test('speaks German to a German browser and switches the language in the account menu', async ({ browser }) => {
+  const de = (text: string) => germanTexts[text] ?? text;
+  const greeting = (texts: string[]) => new RegExp(`^(${texts.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
+  const context = await browser.newContext({ locale: 'de-DE' });
+  await context.addInitScript(() => localStorage.setItem('pai-support-snoozed-until', String(Date.now() + 86_400_000)));
+  const page = await context.newPage();
+  await page.goto('/login');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+  await page.fill('#username', USER);
+  await page.fill('#password', PASSWORD);
+  await page.getByRole('button', { name: de('Sign in'), exact: true }).click();
+  await expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: greeting(['Good night', 'Good morning', 'Good afternoon', 'Good evening'].map(de)),
+    }),
+  ).toBeVisible();
+  expect(de('Sign in')).not.toBe('Sign in');
+  await expect(
+    page
+      .getByRole('navigation', { name: de('Main') })
+      .getByRole('link', { name: new RegExp(de('Documents')) })
+      .first(),
+  ).toBeVisible();
+
+  // The account menu switches to English – kept in this browser.
+  await page.getByRole('button', { name: new RegExp(de('Account & appearance')) }).click();
+  await page.getByRole('radio', { name: 'English' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening|night)/ })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening|night)/ })).toBeVisible();
+  await context.close();
 });

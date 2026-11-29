@@ -67,7 +67,8 @@ export function useDebounced<T>(value: T, ms = 300): T {
   return v;
 }
 
-const isQuotaError = (err: unknown) => err instanceof DOMException && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+const isQuotaError = (err: unknown) =>
+  err instanceof DOMException && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
 
 /**
  * State persisted in localStorage. When the storage quota is exceeded, `shrink` can make the value

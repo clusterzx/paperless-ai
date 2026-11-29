@@ -7,6 +7,7 @@ import { DocumentThumb } from '../components/documents';
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { formatDate, timeAgo } from '../lib/format';
+import { t } from '../lib/i18n';
 import { useMetadata } from '../lib/metadata';
 
 type TrashRow = DocumentRow & { deletedAt: number; deletedBy: string | null; purgeAt: number | null };
@@ -25,7 +26,7 @@ export default function TrashPage() {
     setBusy(true);
     try {
       await post('/api/documents/bulk', { ids: list, action: 'restore' });
-      toast.success(`${list.length} document(s) restored`);
+      toast.success(t('{n} document(s) restored', { n: list.length }));
       setSelected(new Set());
       await trash.reload();
     } catch (err) {
@@ -35,13 +36,20 @@ export default function TrashPage() {
     }
   };
   const purge = async (list: number[]) => {
-    if (!(await confirm({ title: `Delete ${list.length} document(s) for good?`, message: 'The files and everything recorded about them are removed. This cannot be undone.', confirmLabel: 'Delete for good', danger: true })))
+    if (
+      !(await confirm({
+        title: t('Delete {n} document(s) for good?', { n: list.length }),
+        message: t('The files and everything recorded about them are removed. This cannot be undone.'),
+        confirmLabel: t('Delete for good'),
+        danger: true,
+      }))
+    )
       return;
     setBusy(true);
     try {
       const res = await post<{ purged: number; failed: { error: string }[] }>('/api/trash/purge', { ids: list });
       if (res.failed.length) toast.error(res.failed[0].error);
-      if (res.purged) toast.success(`${res.purged} document(s) deleted for good`);
+      if (res.purged) toast.success(t('{n} document(s) deleted for good', { n: res.purged }));
       setSelected(new Set());
       await trash.reload();
     } catch (err) {
@@ -54,16 +62,16 @@ export default function TrashPage() {
   return (
     <Page>
       <PageHeader
-        title="Trash"
-        description="Deleted documents stay here for a while – the library decides how long – and can be restored."
+        title={t('Trash')}
+        description={t('Deleted documents stay here for a while – the library decides how long – and can be restored.')}
         actions={
           rows.length > 0 && (
             <>
               <Button icon={<RotateCcw className="size-4" />} disabled={busy} onClick={() => restore(ids)}>
-                Restore {selected.size ? selected.size : 'all'}
+                {selected.size ? t('Restore {n}', { n: selected.size }) : t('Restore all')}
               </Button>
               <Button variant="ghost" icon={<Trash2 className="size-4" />} disabled={busy} onClick={() => purge(ids)}>
-                Delete {selected.size ? selected.size : 'all'} for good
+                {selected.size ? t('Delete {n} for good', { n: selected.size }) : t('Delete all for good')}
               </Button>
             </>
           )
@@ -73,14 +81,14 @@ export default function TrashPage() {
       {!trash.data ? (
         <Skeleton className="h-48 rounded-2xl" />
       ) : rows.length === 0 ? (
-        <EmptyState icon={<Trash2 className="size-6" />} title="The trash is empty" />
+        <EmptyState icon={<Trash2 className="size-6" />} title={t('The trash is empty')} />
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface shadow-card">
           {rows.map((r) => (
             <li key={r.id} className="flex items-center gap-3 px-4 py-3">
               <input
                 type="checkbox"
-                aria-label={`Select ${r.title}`}
+                aria-label={t('Select {title}', { title: r.title })}
                 checked={selected.has(r.id)}
                 onChange={(e) =>
                   setSelected((s) => {
@@ -96,13 +104,21 @@ export default function TrashPage() {
                 <div className="truncate font-medium">{r.title}</div>
                 <div className="text-xs text-muted">
                   {formatDate(r.created)}
-                  {r.correspondent ? ` · ${meta.correspondentName(r.correspondent)}` : ''} · deleted {timeAgo(r.deletedAt)}
-                  {r.deletedBy ? ` by ${r.deletedBy}` : ''}
-                  {r.purgeAt ? ` · gone for good ${formatDate(r.purgeAt)}` : ''}
+                  {r.correspondent ? ` · ${meta.correspondentName(r.correspondent)}` : ''} ·{' '}
+                  {r.deletedBy
+                    ? t('deleted {when} by {user}', { when: timeAgo(r.deletedAt), user: r.deletedBy })
+                    : t('deleted {when}', { when: timeAgo(r.deletedAt) })}
+                  {r.purgeAt ? ` · ${t('gone for good {date}', { date: formatDate(r.purgeAt) })}` : ''}
                 </div>
               </div>
-              <Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />} disabled={busy} onClick={() => restore([r.id])}>
-                Restore
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<RotateCcw className="size-3.5" />}
+                disabled={busy}
+                onClick={() => restore([r.id])}
+              >
+                {t('Restore')}
               </Button>
             </li>
           ))}

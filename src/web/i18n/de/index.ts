@@ -1,0 +1,26 @@
+/**
+ * The German dictionary: English text (as in the code) → German. One file per part of the
+ * interface; common.ts holds the words used everywhere (Save, Cancel, Library …).
+ * Style: informal "du", „…“ quotes, the glossary in common.ts.
+ */
+import common from './common.js';
+import settings from './settings.js';
+import libraries from './libraries.js';
+import shell from './shell.js';
+import archive from './archive.js';
+import documents from './documents.js';
+import overview from './overview.js';
+import prompts from './prompts.js';
+import assistant from './assistant.js';
+
+export const de: Record<string, string> = {
+  ...common,
+  ...settings,
+  ...libraries,
+  ...shell,
+  ...archive,
+  ...documents,
+  ...overview,
+  ...prompts,
+  ...assistant,
+};

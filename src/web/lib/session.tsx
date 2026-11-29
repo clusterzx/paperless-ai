@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { SessionInfo } from '@shared/api';
 import { get, onUnauthorized } from './api';
+import { t } from './i18n';
 
 interface SessionContextValue {
   session: SessionInfo | null;
@@ -17,7 +18,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSession(s);
       return s;
     } catch {
-      const fallback: SessionInfo = { authenticated: false, setupRequired: false, needsUser: false, version: '', features: { rag: false, calendar: false }, archive: null, login: { password: true, sso: null }, setupCode: false };
+      const fallback: SessionInfo = {
+        authenticated: false,
+        setupRequired: false,
+        needsUser: false,
+        version: '',
+        features: { rag: false, calendar: false },
+        archive: null,
+        login: { password: true, sso: null },
+        setupCode: false,
+      };
       setSession(fallback);
       return fallback;
     }
@@ -42,16 +52,16 @@ function apply(pref: ThemePref) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 }
 
-type ThemeContextValue = [ThemePref, (t: ThemePref) => void];
+type ThemeContextValue = [ThemePref, (pref: ThemePref) => void];
 
 const ThemeContext = createContext<ThemeContextValue>(['system', () => undefined]);
 
 export const ACCENTS = [
-  { id: 'iris', label: 'Iris', swatch: '#5b3ff3' },
-  { id: 'ocean', label: 'Ocean', swatch: '#1d5fe0' },
-  { id: 'emerald', label: 'Emerald', swatch: '#04805a' },
-  { id: 'amber', label: 'Amber', swatch: '#c2570c' },
-  { id: 'rose', label: 'Rose', swatch: '#d1204f' },
+  { id: 'iris', label: t('Iris'), swatch: '#5b3ff3' },
+  { id: 'ocean', label: t('Ocean'), swatch: '#1d5fe0' },
+  { id: 'emerald', label: t('Emerald'), swatch: '#04805a' },
+  { id: 'amber', label: t('Amber'), swatch: '#c2570c' },
+  { id: 'rose', label: t('Rose'), swatch: '#d1204f' },
 ] as const;
 export type Accent = (typeof ACCENTS)[number]['id'];
 
@@ -79,13 +89,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, [pref]);
-  const set = useCallback((t: ThemePref) => {
+  const set = useCallback((next: ThemePref) => {
     try {
-      localStorage.setItem('pai-theme', t);
+      localStorage.setItem('pai-theme', next);
     } catch {
       /* ignore */
     }
-    setPref(t);
+    setPref(next);
   }, []);
   const value = useMemo<ThemeContextValue>(() => [pref, set], [pref, set]);
 

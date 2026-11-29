@@ -10,6 +10,7 @@ import { get } from '../lib/api';
 import { cn } from '../lib/format';
 import type { MetadataLookup } from '../lib/metadata';
 import { IconButton, Input } from './ui';
+import { t, tr } from '../lib/i18n';
 
 interface Suggestion {
   label: string;
@@ -30,16 +31,33 @@ const KEY_LABEL: Record<SearchKey, string> = {
   library: 'library',
 };
 
+/** The descriptions of SEARCH_KEYS (src/shared/searchSyntax.ts) in the language of the interface. */
+const KEY_DESCRIPTION: Record<string, string> = {
+  'Words in the title': t('Words in the title'),
+  'Words in the text of the document': t('Words in the text of the document'),
+  'Correspondent (part of the name is enough)': t('Correspondent (part of the name is enough)'),
+  'Has this tag (each tag: all must match)': t('Has this tag (each tag: all must match)'),
+  'Document type': t('Document type'),
+  'Document date: 2024, 2024-03, 2024-03-15, >2024-01-01, 2023..2024': t(
+    'Document date: 2024, 2024-03, 2024-03-15, >2024-01-01, 2023..2024',
+  ),
+  'Added to the archive (same forms as created)': t('Added to the archive (same forms as created)'),
+  'Archive serial number': t('Archive serial number'),
+  'Document ids': t('Document ids'),
+  'Library (built-in archive)': t('Library (built-in archive)'),
+};
+const keyDescription = (description: string) => KEY_DESCRIPTION[description] ?? description;
+
 function dateSuggestions(prefix: string): Suggestion[] {
   const now = new Date();
   const y = now.getFullYear();
   const month = `${y}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   return [
-    { label: String(y), hint: 'this year', insert: `${prefix}${y} ` },
-    { label: String(y - 1), hint: 'last year', insert: `${prefix}${y - 1} ` },
-    { label: month, hint: 'this month', insert: `${prefix}${month} ` },
-    { label: `>=${y}-01-01`, hint: 'from a day on', insert: `${prefix}>=${y}-01-01` },
-    { label: `${y - 1}..${y}`, hint: 'a range', insert: `${prefix}${y - 1}..${y} ` },
+    { label: String(y), hint: t('this year'), insert: `${prefix}${y} ` },
+    { label: String(y - 1), hint: t('last year'), insert: `${prefix}${y - 1} ` },
+    { label: month, hint: t('this month'), insert: `${prefix}${month} ` },
+    { label: `>=${y}-01-01`, hint: t('from a day on'), insert: `${prefix}>=${y}-01-01` },
+    { label: `${y - 1}..${y}`, hint: t('a range'), insert: `${prefix}${y - 1}..${y} ` },
   ];
 }
 
@@ -111,7 +129,7 @@ export function DocumentSearchBox({
     return SEARCH_KEYS.filter((k) => (k.key !== 'library' || withLibraries) && (!token.negate || k.negatable))
       .map((k) => ({ k, alias: k.aliases.find((a) => a.startsWith(word) && a !== word) }))
       .filter((x): x is { k: (typeof SEARCH_KEYS)[number]; alias: string } => Boolean(x.alias))
-      .map(({ k, alias }) => ({ label: `${alias}:`, hint: k.description, insert: `${neg}${alias}:` }));
+      .map(({ k, alias }) => ({ label: `${alias}:`, hint: keyDescription(k.description), insert: `${neg}${alias}:` }));
   }, [token, meta, libraryNames, withLibraries]);
 
   useEffect(() => {
@@ -169,9 +187,9 @@ export function DocumentSearchBox({
               setDismissed(true);
             }
           }}
-          placeholder="Search… e.g. tag:steuer from:adac created:2024"
+          placeholder={t('Search… e.g. tag:steuer from:adac created:2024')}
           className="pr-10 pl-9"
-          aria-label="Search documents"
+          aria-label={t('Search documents')}
           role="combobox"
           aria-expanded={open}
           aria-controls="document-search-suggestions"
@@ -180,7 +198,7 @@ export function DocumentSearchBox({
           spellCheck={false}
         />
         <IconButton
-          label="Search help"
+          label={t('Search help')}
           onClick={() => setHelp((h) => !h)}
           className="absolute top-1/2 right-1 -translate-y-1/2"
           aria-expanded={help}
@@ -221,12 +239,18 @@ export function DocumentSearchBox({
         <div
           className="absolute top-full right-0 z-30 mt-1 w-[min(34rem,calc(100vw-2rem))] rounded-xl border border-border bg-surface p-4 shadow-pop"
           role="dialog"
-          aria-label="Search help"
+          aria-label={t('Search help')}
         >
-          <div className="mb-2 text-sm font-semibold">Search syntax</div>
+          <div className="mb-2 text-sm font-semibold">{t('Search syntax')}</div>
           <p className="mb-3 text-xs text-muted">
-            Words search title and text. Combine them with filters below; <code>-</code> leaves out (<code>-tag:erledigt</code>,{' '}
-            <code>-werbung</code>), quotes keep words together. Parts of names are enough.
+            {tr(
+              'Words search title and text. Combine them with filters below; {minus} leaves out ({example1}, {example2}), quotes keep words together. Parts of names are enough.',
+              {
+                minus: <code>-</code>,
+                example1: <code>-tag:erledigt</code>,
+                example2: <code>-werbung</code>,
+              },
+            )}
           </p>
           <ul className="space-y-1.5 text-sm">
             {SEARCH_KEYS.filter((k) => k.key !== 'library' || withLibraries).map((k) => (
@@ -239,7 +263,7 @@ export function DocumentSearchBox({
                 >
                   {k.example}
                 </button>
-                <span className="text-xs text-muted">{k.description}</span>
+                <span className="text-xs text-muted">{keyDescription(k.description)}</span>
               </li>
             ))}
           </ul>
@@ -247,24 +271,26 @@ export function DocumentSearchBox({
       )}
 
       {interpretation.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Search understood as">
-          {interpretation.map((t, i) => (
+        <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label={t('Search understood as')}>
+          {interpretation.map((item, i) => (
             <span
-              key={`${t.key}-${i}`}
-              title={t.problem ?? t.matched.join(', ')}
+              key={`${item.key}-${i}`}
+              title={item.problem ?? item.matched.join(', ')}
               className={cn(
                 'inline-flex max-w-full items-center gap-1 truncate rounded-full px-2 py-0.5 text-xs ring-1',
-                t.problem ? 'bg-warn/10 text-warn ring-warn/30' : 'bg-surface-2 text-muted ring-border',
+                item.problem ? 'bg-warn/10 text-warn ring-warn/30' : 'bg-surface-2 text-muted ring-border',
               )}
             >
-              {t.problem && <AlertTriangle className="size-3 shrink-0" />}
+              {item.problem && <AlertTriangle className="size-3 shrink-0" />}
               <span className="font-medium">
-                {t.negate ? 'not ' : ''}
-                {KEY_LABEL[t.key]}:
+                {item.negate ? `${t('not')} ` : ''}
+                {KEY_LABEL[item.key]}:
               </span>
               <span className="truncate">
-                {t.problem ??
-                  (t.matched.length > 3 ? `${t.matched.slice(0, 3).join(', ')} +${t.matched.length - 3}` : t.matched.join(', '))}
+                {item.problem ??
+                  (item.matched.length > 3
+                    ? `${item.matched.slice(0, 3).join(', ')} +${item.matched.length - 3}`
+                    : item.matched.join(', '))}
               </span>
             </span>
           ))}
