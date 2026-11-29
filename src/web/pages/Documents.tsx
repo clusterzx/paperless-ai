@@ -3,6 +3,7 @@ import { Link, useLocation, useSearch } from 'wouter';
 import {
   Bookmark,
   CheckSquare,
+  Download,
   FileUp,
   Filter,
   LayoutGrid,
@@ -135,6 +136,51 @@ function Filters({ state, set, facets, meta }: { state: ListState; set: (patch: 
 
 // ---------------------------------------------------------------- bulk actions
 
+/** As the server allows (MAX_ZIP_DOCUMENTS). */
+const MAX_DOWNLOAD = 1000;
+
+/** The selected documents as one ZIP file – a normal browser download, streamed by the server. */
+function DownloadModal({ count, query, onClose }: { count: number; query: Record<string, string>; onClose: () => void }) {
+  const [original, setOriginal] = useState(false);
+  const tooMany = count > MAX_DOWNLOAD;
+  const start = () => {
+    const a = document.createElement('a');
+    a.href = `/api/documents/download${qs({ ...query, original: original || undefined })}`;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    onClose();
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Download ${formatNumber(count)} document${count === 1 ? '' : 's'}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" icon={<Download className="size-4" />} disabled={tooMany} onClick={start}>
+            Download ZIP
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {tooMany && <Alert tone="warn">At most {formatNumber(MAX_DOWNLOAD)} documents can be downloaded at once – narrow the selection.</Alert>}
+        <Field label="Files" hint="One ZIP file; the download starts in your browser. Documents you cannot read are listed in _errors.txt.">
+          <Select value={original ? 'original' : 'archive'} onChange={(e) => setOriginal(e.target.value === 'original')}>
+            <option value="archive">As shown – the archived PDF where there is one</option>
+            <option value="original">The original files, as they were added</option>
+          </Select>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
 type BulkKind = 'addTags' | 'removeTags' | 'correspondent' | 'documentType';
 
 function BulkEditModal({ kind, meta, onClose, onApply }: { kind: BulkKind; meta: MetadataLookup; onClose: () => void; onApply: (edit: BulkEditInput['edit']) => void }) {
@@ -216,6 +262,7 @@ export default function DocumentsPage() {
   const [facets, setFacets] = useState<DocumentFacetsResponse | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [runWorkflow, setRunWorkflow] = useState(false);
+  const [download, setDownload] = useState(false);
   const [allMatching, setAllMatching] = useState(false);
   const [bulk, setBulk] = useState<BulkKind | null>(null);
   const [busy, setBusy] = useState(false);
@@ -551,6 +598,9 @@ export default function DocumentsPage() {
               OCR
             </Button>
           )}
+          <Button size="sm" variant="ghost" icon={<Download className="size-3.5" />} disabled={busy} onClick={() => setDownload(true)}>
+            Download
+          </Button>
           <Button
             size="sm"
             variant="ghost"
@@ -584,6 +634,7 @@ export default function DocumentsPage() {
       </div>
 
       {runWorkflow && <RunWorkflowModal documentIds={[...selected]} onClose={() => setRunWorkflow(false)} />}
+      {download && <DownloadModal count={targetCount} query={allMatching ? params : { ids: [...selected].join(',') }} onClose={() => setDownload(false)} />}
       {bulk && (
         <BulkEditModal
           kind={bulk}

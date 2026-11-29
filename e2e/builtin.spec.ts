@@ -365,3 +365,24 @@ test('sets a profile picture that shows in the account menu and removes it', asy
   await expect(page.getByText('Profile picture removed')).toBeVisible();
   await expect(menu.locator('img')).toHaveCount(0);
 });
+
+test('downloads the selected documents as one ZIP file', async ({ page }) => {
+  await login(page);
+  await page.goto('/documents?view=list');
+  const select = page.getByRole('button', { name: 'Select', exact: true });
+  await expect(select.first()).toBeVisible();
+  await select.nth(0).click();
+  await select.nth(1).click();
+  await expect(page.getByText('2 selected')).toBeVisible();
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Download 2 documents' });
+  await dialog.getByLabel('Files').selectOption('original');
+  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download ZIP' }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^documents-\d{4}-\d{2}-\d{2}\.zip$/);
+  const chunks: Buffer[] = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk as Buffer);
+  const zip = Buffer.concat(chunks);
+  // Two entries in the central directory (end record: number of entries at offset 10).
+  const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  expect(zip.readUInt16LE(end + 10)).toBe(2);
+});

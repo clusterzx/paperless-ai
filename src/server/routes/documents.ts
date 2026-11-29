@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -17,6 +18,8 @@ import type {
 } from '../../shared/api.js';
 import { documentFilterParams, documentSort, parseDocumentFilter, toRow, type FileChecksums } from '../http/documentQuery.js';
 import { LocalBackend } from '../archive/backend.js';
+import { safeZipName, ZipWriter } from '../util/zip.js';
+import { describeError } from '../util/http.js';
 import { applySearchSyntax } from '../http/searchSyntax.js';
 import { canEdit, hasScope, roleIn, userIdOf, type AccessScope } from '../access/scope.js';
 import { badRequest, HttpProblem } from '../http/helpers.js';
@@ -45,6 +48,9 @@ function summary(d: ArchiveDocument): DocumentSummary {
     tags: d.tags ?? [],
   };
 }
+
+/** Most documents in one ZIP download. */
+export const MAX_ZIP_DOCUMENTS = 1000;
 
 /** If-None-Match: one of the listed ETags (weak or strong) or `*`. */
 export function etagMatches(header: string | string[] | undefined, sha256: string): boolean {
@@ -151,6 +157,64 @@ export const documentRoutes =
       async (req): Promise<{ ids: number[] }> => {
         const { filter } = await applySearchSyntax(ctx, req.access!, parseDocumentFilter(req.query));
         return { ids: await ctx.backend(req.access!).documentIds(filter) };
+      },
+    );
+
+    app.get(
+      '/api/documents/download',
+      {
+        schema: {
+          description:
+            `Several documents as one ZIP file, streamed: \`ids\` (comma-separated) or the filters of the list (all matching documents), at most ${MAX_ZIP_DOCUMENTS}. ` +
+            'Default: the archived PDF where there is one (as `/file`), `original=true` for the uploaded files. Documents that cannot be read are listed in `_errors.txt`.',
+          querystring: documentFilterParams.extend({
+            ids: z.string().regex(/^\d+(,\d+)*$/).max(20_000).optional(),
+            original: z.stringbool().default(false),
+          }),
+        },
+      },
+      async (req, reply) => {
+        const { ids: idList, original, ...rest } = req.query;
+        const filter = (await applySearchSyntax(ctx, req.access!, parseDocumentFilter(rest))).filter;
+        const hasFilter = Object.keys(filter).length > 0;
+        if (!idList && !hasFilter) throw badRequest('Choose the documents: ids, or the filters of the list');
+        const backend = ctx.backend(req.access!);
+        const ids = idList ? [...new Set(idList.split(',').map(Number))] : await backend.documentIds(filter);
+        if (!ids.length) throw badRequest('No documents match');
+        if (ids.length > MAX_ZIP_DOCUMENTS) throw badRequest(`At most ${MAX_ZIP_DOCUMENTS} documents can be downloaded at once – ${ids.length} were chosen`);
+
+        const zip = new ZipWriter();
+        const used = new Set<string>();
+        const errors: string[] = [];
+        async function* files() {
+          for (const id of ids) {
+            if (req.raw.destroyed) return;
+            try {
+              const doc = await backend.getDocument(id);
+              const file = await backend.download(doc.id, { original });
+              let name = safeZipName(file.filename ?? doc.original_file_name ?? '', `document-${doc.id}`);
+              if (/^application\/pdf/i.test(file.contentType) && !/\.pdf$/i.test(name)) name += '.pdf';
+              if (used.has(name.toLowerCase())) name = `${doc.id}-${name}`;
+              if (!zip.fits(name, file.data.byteLength)) {
+                errors.push(`${id}: left out – the ZIP file would exceed 4 GB`);
+                continue;
+              }
+              used.add(name.toLowerCase());
+              const modified = new Date(doc.created_date ?? doc.created ?? doc.added ?? Date.now());
+              for (const part of zip.entry({ name, data: file.data, modified })) yield part;
+            } catch (err) {
+              errors.push(`${id}: ${describeError(err)}`);
+            }
+          }
+          if (errors.length) for (const part of zip.entry({ name: '_errors.txt', data: Buffer.from(`${errors.join('\n')}\n`) })) yield part;
+          yield zip.finish();
+        }
+        const day = new Date().toISOString().slice(0, 10);
+        return reply
+          .header('Content-Type', 'application/zip')
+          .header('Content-Disposition', `attachment; filename="documents-${day}.zip"`)
+          .header('Cache-Control', 'no-store')
+          .send(Readable.from(files()));
       },
     );
 

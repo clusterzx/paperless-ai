@@ -33,6 +33,8 @@ For clients that mirror the archive (one-way sync, backups) or check before an u
 - **Changes:** `GET /api/documents?modifiedFrom=2026-11-27T10:00:00Z` – documents whose metadata, text or file changed since then (also a date: `2026-11-27`). `modified` changes with every edit; compare `sha256` to see whether the file changed.
 - **Deletions:** `GET /api/documents/ids` returns the ids of all documents the key can read (`{ "ids": [1, 2, …] }`, ascending, with the same filters as the list). A document the client has that is missing there was deleted, or the key can no longer read it.
 
+- **Several files at once:** `GET /api/documents/download?ids=1,2,3` – or with the filters of the list instead of `ids` – streams one ZIP file (at most 1,000 documents; `original=true` for the uploaded files). Documents that cannot be read are named in `_errors.txt`.
+
 A sync run: fetch the ids, then the documents changed since the last run (`modifiedFrom`, paged with `cursor`), download those whose `sha256` differs, remove local documents that are no longer in the ids.
 
 ## Profile pictures
