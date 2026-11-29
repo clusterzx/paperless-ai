@@ -1,0 +1,215 @@
+/**
+ * Editing PDFs of the built-in archive (pdfEdit.ts):
+ *
+ *   POST /api/documents/:id/pages   { pages: [{ page, rotate? }] }  → a new version: these pages, in this order, turned
+ *   POST /api/documents/:id/split   { parts: "1-2, 3-5" | [[1,2],[3,4,5]], deleteOriginal? }  → new documents
+ *   POST /api/documents/merge       { ids, title?, deleteOriginals? }  → one new document
+ *
+ * A PDF original is edited – or the archived PDF of an Office document or e-mail. An edit is a new
+ * version (the version before stays and can be made current again); split and merge make new
+ * documents with the metadata of the source (merge: of the first, tags of all).
+ */
+import type { FastifyPluginAsync } from 'fastify';
+import type { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { z } from 'zod';
+import type { Services } from '../http/app.js';
+import { badRequest, HttpProblem } from '../http/helpers.js';
+import { LocalBackend } from '../archive/backend.js';
+import { editPages, mergePdfs, pageCount, parseParts, splitPdf, type PageEdit } from '../archive/pdfEdit.js';
+import { renderPdfPage } from '../archive/files.js';
+import { canEdit, hasScope, userIdOf, type AccessScope } from '../access/scope.js';
+import { audit } from '../access/context.js';
+import { notSupported, type ChangeOrigin, type DocumentPatch } from '../backend/types.js';
+
+const id = z.object({ id: z.coerce.number().int().positive() });
+
+export const pdfEditRoutes =
+  ({ ctx, engine }: Services): FastifyPluginAsync =>
+  async (fastify) => {
+    const app = fastify.withTypeProvider<ZodTypeProvider>();
+    const local = (): LocalBackend => {
+      const b = ctx.archive();
+      if (!(b instanceof LocalBackend)) throw notSupported('Editing PDFs');
+      return b;
+    };
+    const originOf = (scope: AccessScope, ref: string): ChangeOrigin => ({ actor: 'user', actorId: userIdOf(scope), ref });
+
+    /** The PDF of the current version to edit: the original, or the archived PDF made of it. */
+    const pdfOf = async (b: LocalBackend, scope: AccessScope, docId: number) => {
+      const row = b.editableRow(scope, docId);
+      const original = b.fileRow(docId, row.current_version, 'original');
+      const file = original?.mime_type === 'application/pdf' ? original : b.fileRow(docId, row.current_version, 'archive');
+      if (!file) throw badRequest('Only PDFs can be edited (and Office documents or e-mails with an archived PDF)');
+      const name = (row.original_filename ?? `document-${docId}`).replace(/\.[^./\\]{1,10}$/, '');
+      return { row, bytes: new Uint8Array(await b.blobs.read(file.blob_sha256)), filename: `${name}.pdf` };
+    };
+
+    /** Store a PDF as a new document with the metadata of `from` (title given). */
+    const addLike = async (b: LocalBackend, scope: AccessScope, from: number, data: Uint8Array, filename: string, title: string, tags: number[] | null, ref: string) => {
+      const src = await b.getDocument(scope, from);
+      const res = await b.ingest(scope, { data, filename }, 'api', { libraryId: src.library_id ?? undefined, title, created: src.created_date ?? src.created ?? undefined, skipAnalysis: true, context: { comment: ref } });
+      if (res.status !== 'stored' || !res.documentId) throw new HttpProblem(res.status === 'rejected' ? 400 : 500, res.reason ?? 'The new document could not be stored');
+      const patch: DocumentPatch = {
+        correspondent: src.correspondent ?? null,
+        document_type: src.document_type ?? null,
+        storage_path: src.storage_path ?? null,
+        tags: tags ?? src.tags ?? [],
+        custom_fields: (src.custom_fields ?? []).map((f) => ({ field: f.field, value: f.value })),
+      };
+      const o = originOf(scope, ref);
+      await b.updateDocument(scope, res.documentId, patch, o);
+      ctx.events.emit({ type: 'document.updated', id: res.documentId, fields: Object.keys(patch), origin: o, libraryId: src.library_id ?? null });
+      return res.documentId;
+    };
+
+    const trash = async (b: LocalBackend, scope: AccessScope, ids: number[], ref: string) => {
+      if (!hasScope(scope, 'delete')) throw new HttpProblem(403, 'The API key does not have the "delete" scope');
+      for (const docId of ids) {
+        const o = originOf(scope, ref);
+        const lib = b.row(docId)?.library_id ?? null;
+        await b.deleteDocument(scope, docId, o);
+        ctx.events.emit({ type: 'document.deleted', id: docId, origin: o, libraryId: lib });
+      }
+    };
+
+    // ---------------------------------------------------------------- page images for the editor
+
+    /** Page images recently made (sha256 of the PDF + page) – the editor asks for every page. */
+    const pageImages = new Map<string, Buffer>();
+    app.get(
+      '/api/documents/:id/pages/:page/image',
+      { schema: { hide: true, params: z.object({ id: z.coerce.number().int().positive(), page: z.coerce.number().int().min(1).max(5000) }) } },
+      async (req, reply) => {
+        const b = local();
+        const row = b.readableRow(req.access!, req.params.id);
+        const original = b.fileRow(row.id, row.current_version, 'original');
+        const file = original?.mime_type === 'application/pdf' ? original : b.fileRow(row.id, row.current_version, 'archive');
+        if (!file) throw badRequest('Not a PDF');
+        const key = `${file.blob_sha256}:${req.params.page}`;
+        let image = pageImages.get(key);
+        if (!image) {
+          image = (await renderPdfPage(new Uint8Array(await b.blobs.read(file.blob_sha256)), req.params.page - 1, 240)) ?? undefined;
+          if (!image) throw new HttpProblem(404, 'No such page');
+          pageImages.set(key, image);
+          if (pageImages.size > 300) pageImages.delete(pageImages.keys().next().value!);
+        }
+        return reply
+          .header('Cache-Control', 'private, max-age=3600')
+          .header('ETag', `"${key.slice(0, 16)}-${req.params.page}"`)
+          .header('Content-Security-Policy', "default-src 'none'; sandbox")
+          .type('image/webp')
+          .send(image);
+      },
+    );
+
+    app.post(
+      '/api/documents/:id/pages',
+      {
+        schema: {
+          tags: ['Documents'],
+          summary: 'Turn, remove or reorder pages (a new version)',
+          description: '`pages`: the pages of the result in their order – the page number in the current PDF (1 = first) and how far to turn it (90, 180, 270). Pages left out are removed. The version before stays.',
+          params: id,
+          body: z.object({ pages: z.array(z.object({ page: z.number().int().min(1), rotate: z.number().int().optional() })).min(1).max(5000) }),
+        },
+      },
+      async (req) => {
+        const b = local();
+        const scope = req.access!;
+        const { row, bytes, filename } = await pdfOf(b, scope, req.params.id);
+        const before = await pageCount(bytes);
+        const pages = req.body.pages as PageEdit[];
+        const turned = pages.filter((p) => ((p.rotate ?? 0) % 360) !== 0).length;
+        const sameOrder = pages.length === before && pages.every((p, i) => p.page === i + 1);
+        if (sameOrder && !turned) throw badRequest('Nothing to change');
+        const comment = [turned ? `${turned} page(s) turned` : '', pages.length < before ? `${before - pages.length} page(s) removed` : '', !sameOrder && pages.length >= before ? 'pages reordered' : '']
+          .filter(Boolean)
+          .join(', ')
+          .replace(/^./, (c) => c.toUpperCase());
+        const edited = await editPages(bytes, pages);
+        const prevVersion = row.current_version;
+        const prevText = ctx.db.prepare('SELECT text, source, quality FROM lib_document_text WHERE document_id = ? AND version = ?').get(row.id, prevVersion) as
+          | { text: string; source: 'text_layer' | 'ocr' | 'manual' | 'import'; quality: number | null }
+          | undefined;
+        const res = await b.ingest(scope, { data: edited, filename }, 'api', { replaces: row.id, skipAnalysis: true, context: { comment } });
+        if (res.status !== 'stored') throw new HttpProblem(res.status === 'rejected' ? 400 : 500, res.reason ?? 'The edited PDF could not be stored');
+        const version = b.row(row.id)!.current_version;
+        const newText = (ctx.db.prepare('SELECT text FROM lib_document_text WHERE document_id = ? AND version = ?').get(row.id, version) as { text: string } | undefined)?.text ?? '';
+        if (prevText?.text && newText.replace(/\s/g, '').length < prevText.text.replace(/\s/g, '').length * 0.5) {
+          // The text was read by the OCR (it is not in the PDF): turned pages keep it; other changes are read again.
+          if (sameOrder) {
+            b.setText(row.id, version, prevText.text, prevText.source, prevText.quality);
+            b.refreshFts(row.id);
+          } else if (prevText.source === 'ocr') engine.enqueue(row.id, { source: 'ocr', force: true, ocr: true });
+        }
+        audit(ctx, scope, 'document.pages_edited', `document:${row.id}`, { comment, version }, row.library_id);
+        return { ok: true, version, pages: pages.length, comment };
+      },
+    );
+
+    app.post(
+      '/api/documents/:id/split',
+      {
+        schema: {
+          tags: ['Documents'],
+          summary: 'Split a PDF into new documents',
+          description: '`parts`: "1-2, 3-5" (each comma starts a document) or [[1,2],[3,4,5]]. The new documents get the metadata of this one; `deleteOriginal` moves it to the trash.',
+          params: id,
+          body: z.object({ parts: z.union([z.string().max(2000), z.array(z.array(z.number().int().min(1)).min(1)).min(2).max(500)]), deleteOriginal: z.boolean().default(false) }),
+        },
+      },
+      async (req) => {
+        const b = local();
+        const scope = req.access!;
+        const { row, bytes, filename } = await pdfOf(b, scope, req.params.id);
+        if (req.body.deleteOriginal && !hasScope(scope, 'delete')) throw new HttpProblem(403, 'The API key does not have the "delete" scope');
+        const total = await pageCount(bytes);
+        const parts = typeof req.body.parts === 'string' ? parseParts(req.body.parts, total) : req.body.parts;
+        if (typeof req.body.parts !== 'string') parseParts(parts.map((p) => p.join(',')).join(','), total); // the same checks
+        const files = await splitPdf(bytes, parts);
+        const doc = await b.getDocument(scope, row.id);
+        const ref = `split:${row.id}`;
+        const ids: number[] = [];
+        for (const [i, data] of files.entries()) {
+          const title = `${doc.title} (${i + 1}/${files.length})`;
+          ids.push(await addLike(b, scope, row.id, data, filename.replace(/\.pdf$/, ` (${i + 1}).pdf`), title, null, ref));
+        }
+        if (req.body.deleteOriginal) await trash(b, scope, [row.id], ref);
+        audit(ctx, scope, 'document.split', `document:${row.id}`, { into: ids }, row.library_id);
+        return { documents: ids };
+      },
+    );
+
+    app.post(
+      '/api/documents/merge',
+      {
+        schema: {
+          tags: ['Documents'],
+          summary: 'Merge documents into a new one',
+          description: 'The PDFs in the given order, as one new document with the metadata of the first (tags of all). All documents must be in the same library. `deleteOriginals` moves them to the trash.',
+          body: z.object({ ids: z.array(z.number().int().positive()).min(2).max(200), title: z.string().trim().max(512).optional(), deleteOriginals: z.boolean().default(false) }),
+        },
+      },
+      async (req) => {
+        const b = local();
+        const scope = req.access!;
+        const ids = [...new Set(req.body.ids)];
+        if (ids.length < 2) throw badRequest('Merge at least two documents');
+        if (req.body.deleteOriginals && !hasScope(scope, 'delete')) throw new HttpProblem(403, 'The API key does not have the "delete" scope');
+        const sources = [];
+        for (const docId of ids) sources.push(await pdfOf(b, scope, docId));
+        const lib = sources[0].row.library_id;
+        if (sources.some((s) => s.row.library_id !== lib)) throw badRequest('All documents must be in the same library');
+        if (!canEdit(scope, lib)) throw new HttpProblem(403, 'Not allowed to change documents of this library');
+        const merged = await mergePdfs(sources.map((s) => s.bytes));
+        const first = await b.getDocument(scope, ids[0]);
+        const tags = new Set<number>();
+        for (const docId of ids) for (const t of (await b.getDocument(scope, docId)).tags ?? []) tags.add(t);
+        const ref = `merge:${ids.join(',')}`;
+        const newId = await addLike(b, scope, ids[0], merged, sources[0].filename, req.body.title || first.title, [...tags], ref);
+        if (req.body.deleteOriginals) await trash(b, scope, ids, ref);
+        audit(ctx, scope, 'document.merged', `document:${newId}`, { from: ids }, lib);
+        return { documentId: newId };
+      },
+    );
+  };

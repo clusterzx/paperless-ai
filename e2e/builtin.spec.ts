@@ -401,3 +401,21 @@ test('keeps a folder view of the archive with a template', async ({ page }) => {
   expect((await (await page.request.get('/api/archive/folder-view')).json()).problem).toBeNull();
   await expect(page.getByText(/[1-9]\d* file\(s\)/)).toBeVisible({ timeout: 15_000 });
 });
+
+test('turns a page of a PDF as a new version', async ({ page }) => {
+  await login(page);
+  const res = await appRequest(page).post('/api/documents/upload', {
+    multipart: { file: { name: 'zwei-seiten.pdf', mimeType: 'application/pdf', buffer: makePdf([['Erste Seite des Antrags'], ['Zweite Seite des Antrags']]) }, skipAnalysis: 'true' },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+  const id = (await res.json()).results[0].documentId as number;
+  await page.goto(`/documents/${id}`);
+  await page.getByRole('button', { name: 'Edit pages' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit pages' });
+  await expect(dialog.getByRole('img', { name: 'Page 2' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Turn page 2 right' }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Saved as a new version: 1 page(s) turned')).toBeVisible();
+  const versions = await (await page.request.get(`/api/documents/${id}/versions`)).json();
+  expect(versions[0]).toMatchObject({ version: 2, comment: '1 page(s) turned' });
+});

@@ -3,6 +3,7 @@ import { Link, useLocation, useSearch } from 'wouter';
 import {
   Bookmark,
   CheckSquare,
+  Combine,
   Download,
   FileUp,
   Filter,
@@ -23,6 +24,7 @@ import { DocumentSearchBox } from '../components/searchBox';
 import { parseSearch } from '@shared/searchSyntax';
 import { Page } from '../components/Layout';
 import { RunWorkflowModal } from '../components/workflowEditor';
+import { MergeModal } from '../components/pdfEditor';
 import { Alert, Badge, Button, EmptyState, Field, IconButton, Input, LinkButton, Modal, PageHeader, Select, SlideOver, Skeleton, TagInput, useConfirm, useToast } from '../components/ui';
 import { apiParams, DocumentThumb, idSet, searchFromState, SORT_OPTIONS, stateFromSearch, StatusIcon, TagChips, toggleId, useArchive, type ListState } from '../components/documents';
 import { errorMessage, get, post, qs } from '../lib/api';
@@ -263,6 +265,7 @@ export default function DocumentsPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [runWorkflow, setRunWorkflow] = useState(false);
   const [download, setDownload] = useState(false);
+  const [merge, setMerge] = useState(false);
   const [allMatching, setAllMatching] = useState(false);
   const [bulk, setBulk] = useState<BulkKind | null>(null);
   const [busy, setBusy] = useState(false);
@@ -601,6 +604,11 @@ export default function DocumentsPage() {
           <Button size="sm" variant="ghost" icon={<Download className="size-3.5" />} disabled={busy} onClick={() => setDownload(true)}>
             Download
           </Button>
+          {archive?.capabilities.libraries && !allMatching && selected.size >= 2 && (
+            <Button size="sm" variant="ghost" icon={<Combine className="size-3.5" />} disabled={busy} onClick={() => setMerge(true)}>
+              Merge
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -634,6 +642,17 @@ export default function DocumentsPage() {
       </div>
 
       {runWorkflow && <RunWorkflowModal documentIds={[...selected]} onClose={() => setRunWorkflow(false)} />}
+      {merge && (
+        <MergeModal
+          ids={rows.filter((r) => selected.has(r.id)).map((r) => r.id)}
+          onClose={() => setMerge(false)}
+          onDone={(newId) => {
+            setMerge(false);
+            setSelected(new Set());
+            navigate(`/documents/${newId}`);
+          }}
+        />
+      )}
       {download && <DownloadModal count={targetCount} query={allMatching ? params : { ids: [...selected].join(',') }} onClose={() => setDownload(false)} />}
       {bulk && (
         <BulkEditModal

@@ -10,6 +10,16 @@ What it brings: upload, watch folders, e-mail (IMAP), a WebDAV inbox and sharing
 
 Files are stored content-addressed in `data/library` – or on another disk with `PAPERLESS_AI_STORAGE_DIR`; the database stays in `data/` (keep it on a local disk). *Settings → Archive* shows the storage, runs the maintenance (integrity check, cleanup) and sets the defaults (largest file, days in the trash).
 
+## Editing PDFs
+
+On the document page (editors of the library):
+
+- **Edit pages:** turn pages, remove them, put them in another order. The result is a **new version** – the one before stays under *Versions* and can be made current again. The text stays: turned pages keep the text the OCR read; after removing or reordering, a scan without a text layer is read again.
+- **Split:** e.g. `1-2, 3, 4-6` – each comma starts a new document with the title (numbered), correspondent, type, tags and fields of this one; optionally the original goes to the trash.
+- **Merge:** tick documents in the list → *Merge*: one new document with the pages in the order of the list, the metadata of the first and the tags of all (same library).
+
+PDFs are edited as they are (text layer, fonts and images untouched); Office documents and e-mails by their archived PDF. Encrypted PDFs cannot be edited. API: `POST /api/documents/:id/pages`, `/split`, `POST /api/documents/merge`.
+
 ## Folder view
 
 The archive keeps each file once, named by its checksum – safe and free of duplicates, but not readable without Paperless-AI. The **folder view** (*Settings → Archive → Folder view*) adds readable folders next to it, like the storage paths of Paperless-ngx:

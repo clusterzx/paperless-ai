@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'wouter';
-import { ArrowLeft, Download, ExternalLink, FileText, History, MessageSquareText, Play, Save, ScanText, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, Download, ExternalLink, FileText, History, MessageSquareText, Files, Play, Save, ScanText, Scissors, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import type { ActivityItem, DocumentDetail, StoragePathInfo } from '@shared/api';
 import { Page } from '../components/Layout';
 import { Alert, Badge, Button, Card, EmptyState, Field, Input, LinkButton, Select, Skeleton, Tabs, TagInput, tabPanelProps, Textarea, useConfirm, useToast } from '../components/ui';
@@ -8,6 +8,7 @@ import { ChatScroll, Composer, MessageView, useChatStream } from '../components/
 import { StatusIcon, useArchive } from '../components/documents';
 import { VersionsPanel } from '../components/versions';
 import { RunWorkflowModal } from '../components/workflowEditor';
+import { editablePdf, PageEditorModal, SplitModal } from '../components/pdfEditor';
 import { ApiError, del, errorMessage, get, patch, post } from '../lib/api';
 import { useAsync, useUnsavedChanges } from '../lib/hooks';
 import { cn, formatDate, timeAgo } from '../lib/format';
@@ -337,6 +338,7 @@ export default function DocumentPage() {
     return t === 'text' || t === 'versions' || t === 'activity' || t === 'chat' ? t : 'details';
   });
   const [runWorkflow, setRunWorkflow] = useState(false);
+  const [pdfEdit, setPdfEdit] = useState<'pages' | 'split' | null>(null);
   const doc = useAsync((signal) => get<DocumentDetail>(`/api/documents/${id}`, signal), [id]);
   useLiveEvents((e) => {
     if ('id' in e && e.id === id && e.type !== 'document.deleted') void doc.reload();
@@ -421,6 +423,16 @@ export default function DocumentPage() {
                 OCR
               </Button>
             )}
+            {canEdit && editablePdf(d) && (
+              <Button variant="ghost" icon={<Files className="size-4" />} onClick={() => setPdfEdit('pages')}>
+                Edit pages
+              </Button>
+            )}
+            {canEdit && editablePdf(d) && (d.page_count ?? 1) > 1 && (
+              <Button variant="ghost" icon={<Scissors className="size-4" />} onClick={() => setPdfEdit('split')}>
+                Split
+              </Button>
+            )}
             {canEdit && (
               <Button variant="ghost" icon={<Play className="size-4" />} onClick={() => setRunWorkflow(true)}>
                 Workflow
@@ -476,6 +488,17 @@ export default function DocumentPage() {
         </Card>
       </div>
       {runWorkflow && <RunWorkflowModal documentIds={[id]} onClose={() => setRunWorkflow(false)} />}
+      {pdfEdit === 'pages' && d && <PageEditorModal doc={d} onClose={() => setPdfEdit(null)} onSaved={() => void doc.reload()} />}
+      {pdfEdit === 'split' && d && (
+        <SplitModal
+          doc={d}
+          onClose={() => setPdfEdit(null)}
+          onDone={(ids) => {
+            setPdfEdit(null);
+            navigate(`/documents/${ids[0]}`);
+          }}
+        />
+      )}
     </Page>
   );
 }
