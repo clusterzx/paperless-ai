@@ -97,6 +97,8 @@ export interface DocumentFilter {
   documentType?: number | null;
   documentTypes?: number[];
   storagePath?: number | null;
+  /** One of these storage paths. */
+  storagePaths?: number[];
   owner?: number | null;
   createdFrom?: string;
   createdTo?: string;

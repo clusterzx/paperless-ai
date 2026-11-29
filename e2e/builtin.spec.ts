@@ -386,3 +386,18 @@ test('downloads the selected documents as one ZIP file', async ({ page }) => {
   const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   expect(zip.readUInt16LE(end + 10)).toBe(2);
 });
+
+test('keeps a folder view of the archive with a template', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings?tab=archive');
+  await page.getByRole('switch', { name: 'Keep a folder view' }).click();
+  await page.getByLabel('Template').fill('{{ library }}/{{ created_year }}/{{ title }}');
+  // The preview shows where the newest documents go.
+  await expect(page.getByText('Example – the newest documents')).toBeVisible();
+  await expect(page.locator('li', { hasText: /^Familie\/\d{4}\/.+\.pdf$/ }).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  // Built in the background right after saving.
+  await expect.poll(async () => (await (await page.request.get('/api/archive/folder-view')).json()).files, { timeout: 15_000 }).toBeGreaterThan(0);
+  expect((await (await page.request.get('/api/archive/folder-view')).json()).problem).toBeNull();
+  await expect(page.getByText(/[1-9]\d* file\(s\)/)).toBeVisible({ timeout: 15_000 });
+});

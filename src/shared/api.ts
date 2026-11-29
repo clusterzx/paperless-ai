@@ -894,3 +894,31 @@ export interface OfficeStatus {
   lastMs: number | null;
   dir: string;
 }
+
+/** Folder view of the built-in archive: the documents as files in readable folders. */
+export interface FolderViewStatus {
+  enabled: boolean;
+  dir: string;
+  files: number;
+  /** Copied instead of linked (the folder is on another file system). */
+  copies: number;
+  lastRun: number | null;
+  lastError: string | null;
+  problem: string | null;
+}
+
+export interface FolderViewPreview {
+  /** Why the folder cannot be used, or null. */
+  problem: string | null;
+  examples: { id: number; title: string; path: string }[];
+}
+
+/** A storage path: a folder template of its own for the documents it is set on. */
+export interface StoragePathInfo {
+  id: number;
+  libraryId: number;
+  name: string;
+  /** Empty: the template of the folder view. */
+  template: string;
+  documentCount: number;
+}

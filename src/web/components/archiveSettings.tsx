@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Archive, Download, FileSpreadsheet, HardDrive, Mail, RotateCcw, ShieldCheck, Wrench } from 'lucide-react';
 import { Alert, Badge, Button, Card, Field, Input, NumberInput, Select, Skeleton, Switch, useToast } from './ui';
 import type { Config, Locked } from './settingsForms';
+import { FolderViewCard } from './folderViewCard';
 import type { ExportResult } from '@shared/migration';
 import type { LibraryInfo, OfficeStatus } from '@shared/api';
 import { errorMessage, get, post } from '../lib/api';
@@ -36,7 +37,7 @@ function bytes(n: number): string {
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
 }
 
-export function ArchiveSection({ draft, set, locked }: { draft: Config; set: (path: string, value: unknown) => void; locked: Locked }) {
+export function ArchiveSection({ draft, set, locked, dirty = false }: { draft: Config; set: (path: string, value: unknown) => void; locked: Locked; dirty?: boolean }) {
   const toast = useToast();
   const b = draft.archive.builtin;
   const status = useAsync((signal) => get<ArchiveStatus>('/api/archive/status', signal), []);
@@ -127,6 +128,8 @@ export function ArchiveSection({ draft, set, locked }: { draft: Config; set: (pa
       </Card>
 
       <OfficeCard draft={draft} set={set} locked={locked} />
+
+      <FolderViewCard draft={draft} set={set} locked={locked} dirty={dirty} />
 
       <ExportCard />
 

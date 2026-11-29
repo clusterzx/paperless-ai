@@ -265,6 +265,7 @@ export class PaperlessBackend implements DocumentBackend {
     if (f.documentTypes?.length) q.document_type__id__in = list(f.documentTypes);
     if (f.storagePath === null) q.storage_path__isnull = true;
     else if (f.storagePath !== undefined) q.storage_path__id = f.storagePath;
+    else if (f.storagePaths?.length) q.storage_path__id__in = f.storagePaths.join(',');
     if (f.owner === null) q.owner__isnull = true;
     else if (f.owner !== undefined) q.owner__id = f.owner;
     const v = this.client.negotiatedVersion ?? 9;

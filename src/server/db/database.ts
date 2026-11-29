@@ -555,6 +555,23 @@ const MIGRATIONS: Migration[] = [
         ALTER TABLE intake_mail_accounts_new RENAME TO intake_mail_accounts;
       `),
   },
+  {
+    version: 23,
+    name: 'folder view',
+    up: (db) =>
+      db.exec(`
+        -- Where the folder view put each document's file (no foreign key: a purged document's file
+        -- is removed from the folder view after its row is gone)
+        CREATE TABLE lib_folder_view (
+          document_id INTEGER PRIMARY KEY,
+          rel_path TEXT NOT NULL,
+          -- the path in lower case: file systems that ignore case (SMB, Windows, macOS) see no two alike
+          rel_key TEXT NOT NULL UNIQUE,
+          blob_sha256 TEXT NOT NULL,
+          linked INTEGER NOT NULL DEFAULT 1
+        );
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

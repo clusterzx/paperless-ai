@@ -19,7 +19,7 @@ import { ArchiveError, notSupported, type ChangeOrigin } from '../backend/types.
 import { toRow } from '../http/documentQuery.js';
 import { diffLines } from '../archive/diff.js';
 
-import type { DocumentVersionInfo, LibraryCandidates, LibraryInfo, LibraryMember, MailAccountInfo, OfficeStatus, TextDiffLine, WatchFolder } from '../../shared/api.js';
+import type { DocumentVersionInfo, FolderViewPreview, FolderViewStatus, LibraryCandidates, LibraryInfo, LibraryMember, MailAccountInfo, OfficeStatus, StoragePathInfo, TextDiffLine, WatchFolder } from '../../shared/api.js';
 import type { MailAccountRow } from '../archive/mail.js';
 
 const id = z.object({ id: z.coerce.number().int().positive() });
@@ -37,6 +37,48 @@ export const archiveRoutes =
       return b;
     };
     const origin = (scope: AccessScope, ref?: string): ChangeOrigin => ({ actor: 'user', actorId: userIdOf(scope), ref: ref ?? null });
+
+    // ---------------------------------------------------------------- folder view and storage paths
+
+    app.get('/api/archive/folder-view', { schema: { description: 'State of the folder view (the documents as files in readable folders).' } }, async (): Promise<FolderViewStatus> => local('The folder view').folderView.status());
+
+    app.post('/api/archive/folder-view/rebuild', { schema: { description: 'Bring the folder view up to date now (also after files were changed by hand).' } }, async (): Promise<FolderViewStatus> => local('The folder view').folderView.rebuild());
+
+    app.post(
+      '/api/archive/folder-view/preview',
+      {
+        schema: {
+          description: 'The paths a template gives the newest documents (before saving it).',
+          body: z.object({ template: z.string().max(1000), files: z.enum(['shown', 'original']).default('shown'), dir: z.string().max(1000).optional() }),
+        },
+      },
+      async (req): Promise<FolderViewPreview> => {
+        const fv = local('The folder view').folderView;
+        const dir = req.body.dir?.trim() ? req.body.dir.trim() : path.join(ctx.dataDir, 'folders');
+        return { problem: path.isAbsolute(dir) ? fv.problemFor(dir) : 'Give the folder as an absolute path, e.g. /archive', examples: fv.preview(req.body.template, req.body.files) };
+      },
+    );
+
+    app.get('/api/storage-paths', async (req): Promise<StoragePathInfo[]> => local('Storage paths').storagePaths(req.access!));
+
+    const storagePathBody = { name: z.string().trim().min(1).max(128), template: z.string().max(1000).default('') };
+    app.post('/api/storage-paths', { schema: { body: z.object({ libraryId: z.number().int().positive(), ...storagePathBody }) } }, async (req): Promise<StoragePathInfo> => {
+      const b = local('Storage paths');
+      const newId = b.createStoragePath(req.access!, req.body.libraryId, req.body.name, req.body.template);
+      audit(ctx, req.access, 'storage_path.created', `storage_path:${newId}`, { name: req.body.name, template: req.body.template }, req.body.libraryId);
+      return b.storagePaths(req.access!).find((sp) => sp.id === newId)!;
+    });
+    app.patch('/api/storage-paths/:id', { schema: { params: id, body: z.object({ name: storagePathBody.name.optional(), template: z.string().max(1000).optional() }) } }, async (req) => {
+      const b = local('Storage paths');
+      b.updateStoragePath(req.access!, req.params.id, req.body);
+      audit(ctx, req.access, 'storage_path.changed', `storage_path:${req.params.id}`, req.body);
+      return b.storagePaths(req.access!).find((sp) => sp.id === req.params.id)!;
+    });
+    app.delete('/api/storage-paths/:id', { schema: { params: id } }, async (req) => {
+      local('Storage paths').deleteStoragePath(req.access!, req.params.id);
+      audit(ctx, req.access, 'storage_path.deleted', `storage_path:${req.params.id}`);
+      return { ok: true };
+    });
 
     // ---------------------------------------------------------------- libraries
 
@@ -103,6 +145,8 @@ export const archiveRoutes =
         if (req.body.name && ctx.repos.libraries.byName(req.body.name, req.params.id)) throw new HttpProblem(409, `A library named “${req.body.name}” exists already`);
         ctx.repos.libraries.update(req.params.id, req.body);
         audit(ctx, req.access, 'library.changed', `library:${req.params.id}`, { name: req.body.name, settings: req.body.settings }, req.params.id);
+        // The name of the library is a folder of the folder view.
+        if (req.body.name) local().folderView.scheduleRebuild();
         return { ok: true };
       },
     );

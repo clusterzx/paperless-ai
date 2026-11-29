@@ -62,7 +62,9 @@ export function watchFolderProblem(dir: string, protectedDirs: string[], program
 /** Why an entered directory cannot be a watch folder with this configuration (settings, setup, libraries), or null. */
 export function watchFolderProblemFor(dir: string, dataDir: string, cfg: AppConfig): string | null {
   const b = cfg.archive.builtin;
-  return watchFolderProblem(dir, [dataDir, b.storageDir || path.join(dataDir, 'library'), path.join(dataDir, 'tmp'), path.join(dataDir, 'exports'), b.exportDir], [process.cwd()], false);
+  // The folder view: its files would be imported (again) and removed.
+  const folderView = b.folderView.enabled ? b.folderView.dir.trim() || path.join(dataDir, 'folders') : '';
+  return watchFolderProblem(dir, [dataDir, b.storageDir || path.join(dataDir, 'library'), path.join(dataDir, 'tmp'), path.join(dataDir, 'exports'), b.exportDir, folderView], [process.cwd()], false);
 }
 
 export interface FolderConfig {

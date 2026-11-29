@@ -122,6 +122,11 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'PAPERLESS_AI_SMTP_PASSWORD', path: 'notifications.smtp.password', parse: s },
   { env: 'PAPERLESS_AI_SMTP_FROM', path: 'notifications.smtp.from', parse: s },
   { env: 'PAPERLESS_AI_CONSUME_DIR', path: 'archive.builtin.consumeDir', parse: s },
+  { env: 'PAPERLESS_AI_FOLDER_VIEW', path: 'archive.builtin.folderView.enabled', parse: b },
+  { env: 'PAPERLESS_AI_FOLDER_VIEW_DIR', path: 'archive.builtin.folderView.dir', parse: s },
+  { env: 'PAPERLESS_AI_FOLDER_VIEW_TEMPLATE', path: 'archive.builtin.folderView.template', parse: s },
+  // As in Paperless-ngx.
+  { env: 'PAPERLESS_FILENAME_FORMAT', path: 'archive.builtin.folderView.template', parse: s },
   { env: 'PAPERLESS_AI_EXPORT_DIR', path: 'archive.builtin.exportDir', parse: s },
   { env: 'PAPERLESS_AI_CONSUME_POLL', path: 'archive.builtin.consumePollSeconds', parse: i },
   { env: 'PAPERLESS_AI_MAIL_POLL', path: 'archive.builtin.mailPollMinutes', parse: i },

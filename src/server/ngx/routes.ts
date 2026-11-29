@@ -304,7 +304,7 @@ export const ngxRoutes =
         tag_count: labels.tag.length,
         correspondent_count: labels.correspondent.length,
         document_type_count: labels.documentType.length,
-        storage_path_count: 0,
+        storage_path_count: b.storagePaths(scopeOf(req)).length,
         // Always a number, as in Paperless-ngx (Paperparrot cannot read null here).
         current_asn: libs?.length ? Math.max(0, (await b.nextAsn(libs[0])) - 1) : 0,
       };
@@ -497,8 +497,50 @@ export const ngxRoutes =
       });
     }
 
-    // Storage paths, saved views, mail, workflows, share links: none here – empty lists, so apps show nothing.
-    for (const path of ['storage_paths', 'saved_views', 'mail_accounts', 'mail_rules', 'workflows', 'share_links', 'workflow_triggers', 'workflow_actions', 'processed_mail']) {
+    // Storage paths (folder view): name and template, as in Paperless-ngx.
+    const storagePathJson = (req: FastifyRequest, sp: { id: number; libraryId: number; name: string; template: string; documentCount: number }) => ({
+      id: sp.id,
+      slug: sp.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      name: sp.name,
+      path: sp.template,
+      match: '',
+      matching_algorithm: 0,
+      is_insensitive: true,
+      document_count: sp.documentCount,
+      owner: null,
+      user_can_change: canEdit(scopeOf(req), sp.libraryId),
+    });
+    app.get('/ngx/api/storage_paths/', auth, async (req) => paginateList(req, local().storagePaths(scopeOf(req)).map((sp) => storagePathJson(req, sp)), req.query as Query));
+    app.get('/ngx/api/storage_paths/:id/', auth, async (req) => {
+      const sp = local().storagePaths(scopeOf(req)).find((x) => x.id === Number((req.params as { id: string }).id));
+      if (!sp) throw notFoundError();
+      return storagePathJson(req, sp);
+    });
+    app.post('/ngx/api/storage_paths/', auth, async (req, reply) => {
+      const b = local();
+      const body = (req.body ?? {}) as Body;
+      const scope = scopeOf(req);
+      const lib = (scope.libraries ? [...scope.libraries.keys()] : ctx.repos.libraries.list().map((l) => l.id)).sort((x, y) => x - y)[0];
+      if (!lib || typeof body.name !== 'string') throw new NgxError(400, 'This field is required.', { name: ['This field is required.'] });
+      const newId = b.createStoragePath(scope, lib, body.name, typeof body.path === 'string' ? body.path : '');
+      return reply.code(201).send(storagePathJson(req, b.storagePaths(scope).find((x) => x.id === newId)!));
+    });
+    const changeStoragePath = async (req: FastifyRequest) => {
+      const b = local();
+      const body = (req.body ?? {}) as Body;
+      const spId = Number((req.params as { id: string }).id);
+      b.updateStoragePath(scopeOf(req), spId, { ...(typeof body.name === 'string' ? { name: body.name } : {}), ...(typeof body.path === 'string' ? { template: body.path } : {}) });
+      return storagePathJson(req, b.storagePaths(scopeOf(req)).find((x) => x.id === spId)!);
+    };
+    app.patch('/ngx/api/storage_paths/:id/', auth, changeStoragePath);
+    app.put('/ngx/api/storage_paths/:id/', auth, changeStoragePath);
+    app.delete('/ngx/api/storage_paths/:id/', auth, async (req, reply) => {
+      local().deleteStoragePath(scopeOf(req), Number((req.params as { id: string }).id));
+      return reply.code(204).send();
+    });
+
+    // Saved views, mail, workflows, share links: none here – empty lists, so apps show nothing.
+    for (const path of ['saved_views', 'mail_accounts', 'mail_rules', 'workflows', 'share_links', 'workflow_triggers', 'workflow_actions', 'processed_mail']) {
       app.get(`/ngx/api/${path}/`, auth, async (req) => {
         local();
         return paginate(req, [], 0, 1, 25, []);
@@ -592,6 +634,7 @@ export const ngxRoutes =
       const dates = [body.created, body.created_date].map(documentDateOf).filter((d): d is string => d !== null);
       const created = dates.find((d) => d !== shown) ?? dates[0];
       if (created && (Boolean(doc.created ?? doc.created_date) || created !== shown)) patch.created = created;
+      if (body.storage_path !== undefined) patch.storage_path = body.storage_path === null ? null : Number(body.storage_path);
       if (body.archive_serial_number !== undefined) patch.archive_serial_number = body.archive_serial_number === null || body.archive_serial_number === '' ? null : Number(body.archive_serial_number);
       if (Array.isArray(body.custom_fields)) {
         patch.custom_fields = (body.custom_fields as { field: number; value?: unknown }[]).map((f) => ({ field: Number(f.field), value: f.value ?? null }));
@@ -599,7 +642,7 @@ export const ngxRoutes =
       // The text – unless it is the shortened text of a list (truncate_content) sent back unchanged.
       const text = doc.content ?? '';
       if (typeof body.content === 'string' && !(body.content.length < text.length && text.startsWith(body.content))) patch.content = body.content;
-      // Changes the archive does not have here (owner, permissions, storage path) are left out.
+      // Changes the archive does not have here (owner, permissions) are left out.
       const changed = Object.entries(patch).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((doc as unknown as Record<string, unknown>)[k]));
       if (!changed.length) return documentJson(req, doc);
       const real = Object.fromEntries(changed) as DocumentPatch;
@@ -763,9 +806,11 @@ export const ngxRoutes =
             if (!canEdit(scope, doc.library_id)) throw new NgxError(403, 'You do not have permission to perform this action.');
             engine.enqueue(id, { source: 'manual', force: true });
             continue;
-          case 'set_permissions':
           case 'set_storage_path':
-            continue; // no owners, permissions per document or storage paths here
+            patch = { storage_path: num(p.storage_path) };
+            break;
+          case 'set_permissions':
+            continue; // no owners or permissions per document here
           default:
             throw new NgxError(400, `The method ${method || '(none)'} is not supported by Paperless-AI`);
         }

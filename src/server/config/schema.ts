@@ -176,6 +176,21 @@ export const configSchema = z.object({
           /** Minutes between two checks of the e-mail accounts of the libraries. */
           mailPollMinutes: z.coerce.number().int().min(1).max(1440).default(5),
           /**
+           * Folder view: the documents also as files in readable folders (hardlinks to the stored
+           * files, copies on another file system), named by a template like Paperless-ngx's
+           * PAPERLESS_FILENAME_FORMAT. Storage paths with a template of their own override it.
+           */
+          folderView: z
+            .object({
+              enabled: bool(false),
+              /** Empty = <data directory>/folders. */
+              dir: str(),
+              template: z.string().max(1000).default('{{ library }}/{{ correspondent }}/{{ created_year }}/{{ title }}'),
+              /** shown: the archived PDF where there is one (as in the web interface); original: the file as it was added. */
+              files: z.enum(['shown', 'original']).default('shown'),
+            })
+            .prefault({}),
+          /**
            * Office documents (Word, Excel, PowerPoint, OpenDocument, RTF): converted to PDF by LibreOffice
            * (WebAssembly build, downloaded on first use, ~1.3 GB of memory while loaded).
            */

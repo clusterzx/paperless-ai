@@ -249,6 +249,8 @@ export const documentRoutes =
             customFields: z.array(z.object({ field_name: z.string().max(128), value: z.string().max(10_000) })).max(100).optional(),
             archiveSerialNumber: z.number().int().min(0).nullable().optional(),
             libraryId: z.number().int().positive().optional(),
+            /** Built-in archive: id of a storage path of the document's library (folder view), null = none. */
+            storagePath: z.number().int().positive().nullable().optional(),
           }),
         },
       },
@@ -262,6 +264,10 @@ export const documentRoutes =
         if (req.body.libraryId !== undefined && req.body.libraryId !== doc.library_id) {
           if (!backend.capabilities.libraries) throw badRequest('This archive has no libraries');
           plan.patch.library_id = req.body.libraryId;
+        }
+        if (req.body.storagePath !== undefined && req.body.storagePath !== (doc.storage_path ?? null)) {
+          if (!backend.capabilities.libraries) throw badRequest('Storage paths are set in Paperless-ngx');
+          plan.patch.storage_path = req.body.storagePath;
         }
         const userId = userIdOf(req.access!);
         const updated = await applyPlannedUpdate(ctx, doc, plan, { source: 'edit', origin: { actor: 'user', actorId: userId }, scope: req.access! });

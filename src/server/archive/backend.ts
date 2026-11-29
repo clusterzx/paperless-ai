@@ -42,6 +42,7 @@ import { BlobStore } from './blobs.js';
 import { displayValue, fromColumns, parseOptions, toColumns, type FieldColumns } from './fields.js';
 import { LibraryMetadataSource, METADATA_TABLE } from './metadataSource.js';
 import { PLACEHOLDER_THUMB, renderThumbnail, textThumbnail } from './files.js';
+import { FolderView } from './folderView.js';
 import { kindOf } from './formats.js';
 import { OfficeService } from '../office/service.js';
 import { IngestService } from './ingest.js';
@@ -115,6 +116,8 @@ export class LocalBackend implements DocumentBackend {
   readonly maintenance: ArchiveMaintenance;
   readonly folders: FolderWatcher;
   readonly mail: MailWatcher;
+  /** The documents as files in readable folders (optional). */
+  readonly folderView: FolderView;
   /** The optional Office converter (LibreOffice, WebAssembly). */
   readonly office: OfficeService;
   /** Heavy reads (lists, full text, counts, facets) in worker threads. */
@@ -138,8 +141,10 @@ export class LocalBackend implements DocumentBackend {
     this.maintenance = new ArchiveMaintenance(this, !opts.passive);
     this.folders = new FolderWatcher(this);
     this.mail = new MailWatcher(this);
+    this.folderView = new FolderView(this);
     this.office = new OfficeService(ctx, { watchConfig: !opts.passive });
     if (opts.passive) return;
+    this.folderView.start();
     this.ingestService.recoverInterrupted();
     this.ensureDefaultLibrary();
     if (ctx.cfg.archive.builtin.consumeDir || ctx.db.prepare('SELECT 1 FROM intake_folders WHERE enabled = 1 LIMIT 1').get()) this.startIntake();
@@ -194,6 +199,7 @@ export class LocalBackend implements DocumentBackend {
   async close(): Promise<void> {
     this.closed = true;
     this.ctx.config.off('change', this.onConfig);
+    this.folderView.stop();
     this.folders.stop();
     this.mail.stop();
     await this.ingestService.stop();
@@ -404,7 +410,7 @@ export class LocalBackend implements DocumentBackend {
     };
     ref('correspondent_id', f.correspondent, f.correspondents);
     ref('document_type_id', f.documentType, f.documentTypes);
-    ref('storage_path_id', f.storagePath, undefined);
+    ref('storage_path_id', f.storagePath, f.storagePaths);
     ref('owner_id', f.owner, undefined);
     const range = (col: string, from?: string, to?: string) => {
       if (from) {
@@ -831,10 +837,16 @@ export class LocalBackend implements DocumentBackend {
         set('correspondent_id', p.correspondent, 'correspondent', this.names('correspondent', [row.correspondent_id])[0] ?? null, this.names('correspondent', [p.correspondent])[0] ?? null);
       if (p.document_type !== undefined && p.document_type !== row.document_type_id)
         set('document_type_id', p.document_type, 'document_type', this.names('documentType', [row.document_type_id])[0] ?? null, this.names('documentType', [p.document_type])[0] ?? null);
-      if (p.storage_path !== undefined && p.storage_path !== row.storage_path_id) set('storage_path_id', p.storage_path, 'storage_path', row.storage_path_id);
+      if (p.storage_path !== undefined && p.storage_path !== row.storage_path_id) {
+        if (p.storage_path !== null && !this.db.prepare('SELECT 1 FROM lib_storage_paths WHERE id = ? AND library_id = ?').get(p.storage_path, lib))
+          throw new ArchiveError('The storage path belongs to another library', 400, 'invalid_storage_path');
+        set('storage_path_id', p.storage_path, 'storage_path', row.storage_path_id);
+      }
       if (p.archive_serial_number !== undefined && p.archive_serial_number !== row.archive_serial_number) set('archive_serial_number', p.archive_serial_number, 'archive_serial_number', row.archive_serial_number);
       if (p.owner !== undefined && p.owner !== row.owner_id) set('owner_id', p.owner, 'owner', row.owner_id);
       if (lib !== row.library_id) set('library_id', lib, 'library_id', row.library_id, lib);
+      // A storage path belongs to its library: moved without a new one, the document has none.
+      if (lib !== row.library_id && p.storage_path === undefined && row.storage_path_id !== null) set('storage_path_id', null, 'storage_path', row.storage_path_id);
       const tagsChanged = p.tags !== undefined && !sameSet(p.tags, before.tags);
       if (tagsChanged) changes.tags = [this.names('tag', before.tags), this.names('tag', p.tags!)];
       const fieldsChanged = p.custom_fields !== undefined && json(normFields(p.custom_fields)) !== json(normFields(before.custom_fields ?? []));
@@ -1325,6 +1337,67 @@ export class LocalBackend implements DocumentBackend {
       }
       if (update.name !== undefined) for (const doc of this.documentsUsing(kind, id)) this.refreshFts(doc);
     })();
+    // Names are part of the paths in the folder view.
+    if (update.name !== undefined) this.folderView.scheduleRebuild();
+  }
+
+  // ---------------------------------------------------------------- storage paths (folder view)
+
+  storagePaths(scope: AccessScope): { id: number; libraryId: number; name: string; template: string; documentCount: number }[] {
+    const libs = readableLibraries(scope);
+    return (
+      this.db
+        .prepare(
+          `SELECT sp.id, sp.library_id AS libraryId, sp.name, sp.template,
+                  (SELECT COUNT(*) FROM lib_documents d WHERE d.storage_path_id = sp.id AND d.deleted_at IS NULL) AS documentCount
+           FROM lib_storage_paths sp ORDER BY sp.name COLLATE NOCASE`,
+        )
+        .all() as { id: number; libraryId: number; name: string; template: string; documentCount: number }[]
+    ).filter((sp) => libs === null || libs.includes(sp.libraryId));
+  }
+
+  private storagePathRow(scope: AccessScope, id: number) {
+    const row = this.db.prepare('SELECT * FROM lib_storage_paths WHERE id = ?').get(id) as { id: number; library_id: number; name: string; template: string } | undefined;
+    if (!row || !canRead(scope, row.library_id)) throw notFound('Storage path');
+    if (!canEdit(scope, row.library_id) || (scope.libraries && roleIn(scope, row.library_id) !== 'owner')) throw forbidden('Only owners of the library can change its storage paths');
+    return row;
+  }
+
+  createStoragePath(scope: AccessScope, libraryId: number, name: string, template: string): number {
+    if (!canRead(scope, libraryId)) throw notFound('Library');
+    if (scope.libraries && roleIn(scope, libraryId) !== 'owner') throw forbidden('Only owners of the library can add storage paths');
+    const clean = cleanName(name);
+    if (!clean) throw new ArchiveError('The name is empty', 400, 'invalid_name');
+    try {
+      const id = Number(this.db.prepare('INSERT INTO lib_storage_paths (library_id, name, name_norm, template) VALUES (?, ?, ?, ?)').run(libraryId, clean, normalizeName(clean), template.trim()).lastInsertRowid);
+      this.folderView.scheduleRebuild();
+      return id;
+    } catch (err) {
+      if (err instanceof Error && /UNIQUE/.test(err.message)) throw new ArchiveError(`"${clean}" exists already`, 409, 'exists');
+      throw err;
+    }
+  }
+
+  updateStoragePath(scope: AccessScope, id: number, update: { name?: string; template?: string }): void {
+    this.storagePathRow(scope, id);
+    if (update.name !== undefined) {
+      const clean = cleanName(update.name);
+      if (!clean) throw new ArchiveError('The name is empty', 400, 'invalid_name');
+      try {
+        this.db.prepare('UPDATE lib_storage_paths SET name = ?, name_norm = ? WHERE id = ?').run(clean, normalizeName(clean), id);
+      } catch (err) {
+        if (err instanceof Error && /UNIQUE/.test(err.message)) throw new ArchiveError(`"${clean}" exists already`, 409, 'exists');
+        throw err;
+      }
+    }
+    if (update.template !== undefined) this.db.prepare('UPDATE lib_storage_paths SET template = ? WHERE id = ?').run(update.template.trim(), id);
+    this.folderView.scheduleRebuild();
+  }
+
+  deleteStoragePath(scope: AccessScope, id: number): void {
+    this.storagePathRow(scope, id);
+    this.db.prepare('DELETE FROM lib_storage_paths WHERE id = ?').run(id);
+    this.folderView.scheduleRebuild();
   }
 
   async deleteMetadata(scope: AccessScope, kind: MetadataKind, id: number): Promise<void> {
@@ -1334,6 +1407,7 @@ export class LocalBackend implements DocumentBackend {
       this.db.prepare(`DELETE FROM ${METADATA_TABLE[kind]} WHERE id = ?`).run(id);
       for (const doc of docs) this.refreshFts(doc);
     })();
+    this.folderView.scheduleRebuild();
   }
 }
 

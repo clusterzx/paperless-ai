@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'wouter';
 import { ArrowLeft, Download, ExternalLink, FileText, History, MessageSquareText, Play, Save, ScanText, Sparkles, Trash2, Undo2 } from 'lucide-react';
-import type { ActivityItem, DocumentDetail } from '@shared/api';
+import type { ActivityItem, DocumentDetail, StoragePathInfo } from '@shared/api';
 import { Page } from '../components/Layout';
-import { Alert, Badge, Button, Card, EmptyState, Field, Input, LinkButton, Skeleton, Tabs, TagInput, tabPanelProps, Textarea, useConfirm, useToast } from '../components/ui';
+import { Alert, Badge, Button, Card, EmptyState, Field, Input, LinkButton, Select, Skeleton, Tabs, TagInput, tabPanelProps, Textarea, useConfirm, useToast } from '../components/ui';
 import { ChatScroll, Composer, MessageView, useChatStream } from '../components/chat';
 import { StatusIcon, useArchive } from '../components/documents';
 import { VersionsPanel } from '../components/versions';
@@ -26,6 +26,8 @@ interface Draft {
   documentType: string;
   tags: string[];
   asn: string;
+  /** Built-in archive: id of the storage path ('' = none). */
+  storagePath: string;
   fields: Record<string, string>;
 }
 
@@ -42,6 +44,7 @@ function draftOf(d: DocumentDetail, meta: MetadataLookup): Draft {
     documentType: meta.documentTypeName(d.document_type) ?? '',
     tags: d.tags.map((t) => meta.tagName(t)),
     asn: d.archive_serial_number != null ? String(d.archive_serial_number) : '',
+    storagePath: d.storage_path != null ? String(d.storage_path) : '',
     fields,
   };
 }
@@ -105,6 +108,10 @@ function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: Metada
   useUnsavedChanges(dirty);
   const readOnly = doc.role === 'viewer';
   const set = (p: Partial<Draft>) => setDraft((d) => ({ ...d, ...p }));
+  // Storage paths of the document's library (folder view, built-in archive).
+  const builtin = doc.library_id != null;
+  const storagePaths = useAsync((signal) => (builtin ? get<StoragePathInfo[]>('/api/storage-paths', signal) : Promise.resolve([] as StoragePathInfo[])), [builtin]);
+  const pathsOfLibrary = (storagePaths.data ?? []).filter((sp) => sp.libraryId === doc.library_id);
   const save = async () => {
     setBusy(true);
     try {
@@ -115,6 +122,7 @@ function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: Metada
       if (draft.documentType !== original.documentType) body.documentType = draft.documentType.trim() || null;
       if (JSON.stringify(draft.tags) !== JSON.stringify(original.tags)) body.tags = draft.tags;
       if (draft.asn !== original.asn) body.archiveSerialNumber = draft.asn ? Number(draft.asn) : null;
+      if (draft.storagePath !== original.storagePath) body.storagePath = draft.storagePath ? Number(draft.storagePath) : null;
       const changedFields = Object.entries(draft.fields).filter(([k, v]) => original.fields[k] !== v);
       if (changedFields.length) body.customFields = changedFields.map(([field_name, value]) => ({ field_name, value }));
       const res = await patch<{ document: DocumentDetail; notes: string[] }>(`/api/documents/${doc.id}`, body);
@@ -158,6 +166,18 @@ function DetailsForm({ doc, meta, onSaved }: { doc: DocumentDetail; meta: Metada
             ))}
           </datalist>
         </Field>
+        {(pathsOfLibrary.length > 0 || draft.storagePath) && (
+          <Field label="Storage path" hint="Where the file goes in the folder view.">
+            <Select value={draft.storagePath} onChange={(e) => set({ storagePath: e.target.value })} disabled={readOnly}>
+              <option value="">None – the template of the folder view</option>
+              {pathsOfLibrary.map((sp) => (
+                <option key={sp.id} value={sp.id}>
+                  {sp.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
       </div>
       <Field label="Tags">
         <TagInput value={draft.tags} onChange={(tags) => set({ tags })} suggestions={meta.tags.map((t) => t.name)} disabled={readOnly} />

@@ -502,7 +502,7 @@ function AdminSettings() {
               Some settings are defined by environment variables (marked with a lock) and cannot be changed here.
             </Alert>
           )}
-          {tab === 'archive' && <ArchiveSection draft={draft} set={set} locked={locked} />}
+          {tab === 'archive' && <ArchiveSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'notifications' && <NotificationsSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'connection' && (
             <Card

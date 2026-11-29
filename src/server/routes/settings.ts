@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -11,6 +12,7 @@ import { newApiKey } from '../auth.js';
 import { audit } from '../access/context.js';
 import { validateCron } from '../processing/engine.js';
 import { watchFolderProblemFor } from '../archive/folder.js';
+import { LocalBackend } from '../archive/backend.js';
 import { clearExternalApiCache, fetchExternalData } from '../processing/externalApi.js';
 import { localEmbeddingsAvailable } from '../rag/localEmbedder.js';
 import { cudaProviderInstalled } from '../ocr/pipeline.js';
@@ -56,6 +58,14 @@ export const settingsRoutes =
         if (consumeDir && consumeDir !== ctx.cfg.archive.builtin.consumeDir.trim()) {
           const problem = watchFolderProblemFor(consumeDir, ctx.dataDir, next);
           if (problem) throw badRequest(`Watch folder: ${problem}`);
+        }
+        const fv = next.archive.builtin.folderView;
+        const archive = ctx.archive();
+        if (fv.enabled && archive instanceof LocalBackend && (fv.dir.trim() !== ctx.cfg.archive.builtin.folderView.dir.trim() || !ctx.cfg.archive.builtin.folderView.enabled)) {
+          const dir = fv.dir.trim() || path.join(ctx.dataDir, 'folders');
+          if (!path.isAbsolute(dir)) throw badRequest('Folder view: give the folder as an absolute path, e.g. /archive');
+          const problem = archive.folderView.problemFor(dir);
+          if (problem) throw badRequest(`Folder view: ${problem}`);
         }
         if (next.externalApi.enabled) {
           for (const [label, value] of [
