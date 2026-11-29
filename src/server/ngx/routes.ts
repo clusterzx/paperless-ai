@@ -215,8 +215,7 @@ export const ngxRoutes =
           trash_delay: ctx.cfg.archive.builtin.trashDays,
           auditlog_enabled: true,
           email_enabled: false,
-          // No notes here: apps that read it hide them.
-          notes_enabled: false,
+          notes_enabled: true,
           version: NGX_VERSION,
         },
         permissions: permissions(req),
@@ -703,13 +702,25 @@ export const ngxRoutes =
       };
     });
 
-    // Notes do not exist in the built-in archive (its change log is shown in Paperless-AI).
-    app.get('/ngx/api/documents/:id/notes/', auth, async (req) => {
-      await documentOf(req);
-      return [];
+    // Notes, as Paperless-ngx: the list after each change.
+    const notesJson = (req: FastifyRequest, docId: number) =>
+      local()
+        .notes(scopeOf(req), docId)
+        .map((n) => ({ id: n.id, note: n.text, created: new Date(n.createdAt).toISOString(), document: docId, user: n.user ? { id: n.user.id, username: n.user.username, first_name: n.user.displayName ?? '', last_name: '' } : null }));
+    app.get('/ngx/api/documents/:id/notes/', auth, async (req) => notesJson(req, (await documentOf(req)).id));
+    app.post('/ngx/api/documents/:id/notes/', auth, async (req) => {
+      const doc = await documentOf(req);
+      const note = ((req.body ?? {}) as Body).note;
+      if (typeof note !== 'string' || !note.trim()) throw new NgxError(400, 'This field is required.', { note: ['This field is required.'] });
+      local().addNote(scopeOf(req), doc.id, note);
+      ctx.events.emit({ type: 'document.updated', id: doc.id, fields: ['notes'], origin: origin(req), libraryId: doc.library_id ?? null });
+      return notesJson(req, doc.id);
     });
-    app.post('/ngx/api/documents/:id/notes/', auth, async () => {
-      throw new NgxError(400, 'Notes are not supported by Paperless-AI');
+    app.delete('/ngx/api/documents/:id/notes/', auth, async (req) => {
+      const doc = await documentOf(req);
+      local().deleteNote(scopeOf(req), doc.id, Number((req.query as Query).id));
+      ctx.events.emit({ type: 'document.updated', id: doc.id, fields: ['notes'], origin: origin(req), libraryId: doc.library_id ?? null });
+      return notesJson(req, doc.id);
     });
     app.get('/ngx/api/documents/:id/suggestions/', auth, async (req) => {
       await documentOf(req);

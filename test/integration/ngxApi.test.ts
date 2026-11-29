@@ -126,7 +126,7 @@ describe('signing in like the apps', () => {
     expect((await get('/ngx/api/logs/paperless/', pp())).json()).toEqual([]);
     expect((await get('/ngx/api/logs/other/', pp())).statusCode).toBe(404);
     expect((await get('/ngx/api/profile/social_account_providers/', pp())).json()).toEqual([]);
-    expect((await get('/ngx/api/ui_settings/', pp())).json().settings.notes_enabled).toBe(false);
+    expect((await get('/ngx/api/ui_settings/', pp())).json().settings.notes_enabled).toBe(true);
 
     // New tags with their parent, new select fields with their options.
     const parent = (await h.inject({ method: 'POST', url: '/ngx/api/tags/', headers: pp(), payload: { name: 'Finanzen', color: '#00ff00' } })).json();

@@ -79,6 +79,7 @@ export const documentRoutes =
       url: ctx.documentLink(d.id),
       current_version: d.current_version,
       has_archive: Boolean(d.archived_file_name),
+      ...(d.library_id != null ? { note_count: Array.isArray(d.notes) ? d.notes.length : 0 } : {}),
       role: scope.libraries && d.library_id != null ? roleIn(scope, d.library_id) : null,
     });
 

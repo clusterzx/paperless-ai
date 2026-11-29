@@ -93,7 +93,7 @@ describe('migration from Paperless-ngx', () => {
 
     const report = (await post('/api/migration/analyse')).json() as MigrationReport;
     expect(report.counts).toMatchObject({ documents: 3, tags: 2, correspondents: 1, documentTypes: 1, customFields: 3, storagePaths: 1, users: 3, notes: 1 });
-    expect(report.notTransferred).toMatchObject({ workflows: 2, mailAccounts: 1, savedViews: 1, notes: 1 });
+    expect(report.notTransferred).toMatchObject({ workflows: 2, mailAccounts: 1, savedViews: 1, notes: 0 });
     expect(report.fieldProblems).toEqual([{ documentId: 101, field: 'Anzahl', value: 'zwölf' }]);
     expect(report.owners.map((o) => o.name).sort()).toEqual(['(no owner)', 'anna', 'bob']);
     expect(report.storage.estimatedBytes).toBeGreaterThan(0);
@@ -138,7 +138,8 @@ describe('migration from Paperless-ngx', () => {
     const files = db.prepare('SELECT kind, blob_sha256 FROM lib_document_files WHERE document_id = 101 ORDER BY kind').all() as { kind: string; blob_sha256: string }[];
     expect(files.map((f) => f.kind)).toEqual(['archive', 'original']);
     const local = () => h.ctx.archive() as unknown as LocalBackend;
-    expect(fs.existsSync(path.join(h.dataDir, 'migration', 'notes.json'))).toBe(true);
+    // The note is on the document, by its author where the account was taken over.
+    expect(db.prepare('SELECT text, created_at FROM lib_document_notes WHERE document_id = 101').all()).toEqual([{ text: 'Bezahlt am 2.4.', created_at: Date.parse('2024-04-02T10:00:00Z') }]);
     expect(db.prepare("SELECT actor_type, ref FROM lib_document_events WHERE document_id = 101 AND kind = 'created'").get()).toEqual({ actor_type: 'import', ref: 'ngx:101' });
 
     // Changes in Paperless-ngx: a title, a new file, a deleted and a new document.

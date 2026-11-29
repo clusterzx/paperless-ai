@@ -10,6 +10,10 @@ What it brings: upload, watch folders, e-mail (IMAP), a WebDAV inbox and sharing
 
 Files are stored content-addressed in `data/library` – or on another disk with `PAPERLESS_AI_STORAGE_DIR`; the database stays in `data/` (keep it on a local disk). *Settings → Archive* shows the storage, runs the maintenance (integrity check, cleanup) and sets the defaults (largest file, days in the trash).
 
+## Notes
+
+*Notes* on the document page: short remarks with author and time (“paid on 2 April”, “cancellation period 3 months”). Editors of the library add them; the author, owners of the library and administrators delete them. Notes are found by the search, shown in the apps for Paperless-ngx (`/ngx/api/documents/:id/notes/`) and taken over when moving from Paperless-ngx.
+
 ## Editing PDFs
 
 On the document page (editors of the library):

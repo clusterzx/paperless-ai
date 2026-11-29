@@ -572,6 +572,24 @@ const MIGRATIONS: Migration[] = [
         );
       `),
   },
+  {
+    version: 24,
+    name: 'notes on documents',
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE lib_document_notes (
+          id INTEGER PRIMARY KEY,
+          document_id INTEGER NOT NULL REFERENCES lib_documents(id) ON DELETE CASCADE,
+          library_id INTEGER NOT NULL,
+          user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          -- the author's name when the note was imported from Paperless-ngx without a matching account
+          author TEXT,
+          text TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX lib_notes_document ON lib_document_notes(document_id, id);
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

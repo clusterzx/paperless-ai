@@ -153,6 +153,8 @@ export interface DocumentDetail extends DocumentSummary {
   status?: DocumentStatus | null;
   /** Role of the caller in the document's library (built-in archive); null = full access (companion mode). */
   role?: LibraryRole | null;
+  /** Notes on the document (built-in archive). */
+  note_count?: number;
   /** SHA-256 of the current files, as in DocumentRow (built-in archive; null with Paperless-ngx). */
   original_sha256?: string | null;
   archive_sha256?: string | null;
@@ -921,4 +923,16 @@ export interface StoragePathInfo {
   /** Empty: the template of the folder view. */
   template: string;
   documentCount: number;
+}
+
+/** A note on a document (built-in archive). */
+export interface DocumentNote {
+  id: number;
+  text: string;
+  createdAt: number;
+  user: { id: number; username: string; displayName: string | null } | null;
+  /** Name of the author (also when the account is gone). */
+  author: string;
+  /** The caller may delete it (own note, owners of the library, administrators). */
+  canDelete: boolean;
 }

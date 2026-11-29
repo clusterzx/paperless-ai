@@ -19,7 +19,7 @@ import { ArchiveError, notSupported, type ChangeOrigin } from '../backend/types.
 import { toRow } from '../http/documentQuery.js';
 import { diffLines } from '../archive/diff.js';
 
-import type { DocumentVersionInfo, FolderViewPreview, FolderViewStatus, LibraryCandidates, LibraryInfo, LibraryMember, MailAccountInfo, OfficeStatus, StoragePathInfo, TextDiffLine, WatchFolder } from '../../shared/api.js';
+import type { DocumentNote, DocumentVersionInfo, FolderViewPreview, FolderViewStatus, LibraryCandidates, LibraryInfo, LibraryMember, MailAccountInfo, OfficeStatus, StoragePathInfo, TextDiffLine, WatchFolder } from '../../shared/api.js';
 import type { MailAccountRow } from '../archive/mail.js';
 
 const id = z.object({ id: z.coerce.number().int().positive() });
@@ -37,6 +37,28 @@ export const archiveRoutes =
       return b;
     };
     const origin = (scope: AccessScope, ref?: string): ChangeOrigin => ({ actor: 'user', actorId: userIdOf(scope), ref: ref ?? null });
+
+    // ---------------------------------------------------------------- notes
+
+    app.get('/api/documents/:id/notes', { schema: { params: id } }, async (req): Promise<DocumentNote[]> => local('Notes').notes(req.access!, req.params.id));
+
+    app.post('/api/documents/:id/notes', { schema: { params: id, body: z.object({ text: z.string().trim().min(1).max(20_000) }) } }, async (req): Promise<DocumentNote[]> => {
+      const b = local('Notes');
+      const noteId = b.addNote(req.access!, req.params.id, req.body.text);
+      const row = b.row(req.params.id)!;
+      audit(ctx, req.access, 'note.added', `document:${row.id}`, { note: noteId }, row.library_id);
+      ctx.events.emit({ type: 'document.updated', id: row.id, fields: ['notes'], origin: origin(req.access!), libraryId: row.library_id });
+      return b.notes(req.access!, req.params.id);
+    });
+
+    app.delete('/api/documents/:id/notes/:noteId', { schema: { params: z.object({ id: z.coerce.number().int().positive(), noteId: z.coerce.number().int().positive() }) } }, async (req) => {
+      const b = local('Notes');
+      b.deleteNote(req.access!, req.params.id, req.params.noteId);
+      const row = b.row(req.params.id)!;
+      audit(ctx, req.access, 'note.deleted', `document:${row.id}`, { note: req.params.noteId }, row.library_id);
+      ctx.events.emit({ type: 'document.updated', id: row.id, fields: ['notes'], origin: origin(req.access!), libraryId: row.library_id });
+      return { ok: true };
+    });
 
     // ---------------------------------------------------------------- folder view and storage paths
 

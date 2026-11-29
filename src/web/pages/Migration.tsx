@@ -156,7 +156,6 @@ export default function MigrationPage() {
                     <li>{report.notTransferred.workflows ?? '?'} Paperless-ngx workflows and {report.notTransferred.matchingRules} matching rules – rebuild them as workflows here</li>
                     <li>{report.notTransferred.mailAccounts ?? '?'} mail accounts, {report.notTransferred.mailRules ?? '?'} mail rules – set them up under Libraries → E-mail</li>
                     <li>{report.notTransferred.savedViews ?? '?'} saved views, {report.notTransferred.shareLinks ?? '?'} share links</li>
-                    <li>{report.notTransferred.notes} notes – kept in data/migration/notes.json</li>
                   </ul>
                 </div>
                 {report.fieldProblems.length > 0 && (

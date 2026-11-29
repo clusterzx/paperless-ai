@@ -298,7 +298,7 @@ export function ngxDocument(d: ArchiveDocument, version: number, opts: { content
     owner: d.owner ?? null,
     user_can_change: d.user_can_change ?? true,
     is_shared_by_requester: false,
-    notes: [],
+    notes: Array.isArray(d.notes) ? d.notes : [],
     custom_fields: d.custom_fields ?? [],
     page_count: d.page_count ?? null,
     mime_type: d.mime_type ?? null,

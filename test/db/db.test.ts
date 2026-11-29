@@ -93,16 +93,16 @@ describe('migrations', () => {
   it('creates the schema and records applied migrations', () => {
     const db = memoryDb();
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[]).map((r) => r.version);
-    expect(versions).toEqual(Array.from({ length: 23 }, (_, i) => i + 1));
+    expect(versions).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
     const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type IN ('table')`).all() as { name: string }[]).map((t) => t.name);
-    for (const t of ['users', 'documents', 'history', 'usage', 'kv', 'rag_documents', 'rag_chunks', 'rag_fts', 'ocr_documents', 'ocr_results', 'prompts', 'prompt_ratings', 'recovery_codes', 'calendar_events', 'calendar_scans', 'user_avatars', 'lib_folder_view']) expect(tables).toContain(t);
+    for (const t of ['users', 'documents', 'history', 'usage', 'kv', 'rag_documents', 'rag_chunks', 'rag_fts', 'ocr_documents', 'ocr_results', 'prompts', 'prompt_ratings', 'recovery_codes', 'calendar_events', 'calendar_scans', 'user_avatars', 'lib_folder_view', 'lib_document_notes']) expect(tables).toContain(t);
   });
 
   it('is idempotent', () => {
     const db = memoryDb();
     migrate(db);
     migrate(db);
-    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(23);
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(24);
   });
 
   it('accepts "leave" as what happens to processed e-mails (and nothing unknown)', () => {

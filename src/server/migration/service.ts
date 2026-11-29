@@ -11,6 +11,7 @@
  * Paperless-ngx and are not analysed unless chosen. There is no AI history of them to keep anyway.
  */
 import fs from 'node:fs';
+import { ngxNotes } from './notes.js';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { AppContext } from '../context.js';
@@ -312,7 +313,8 @@ export class MigrationService {
         notes: snap.docs.reduce((n, d) => n + (Array.isArray(d.notes) ? d.notes.length : 0), 0),
       },
       storage: { estimatedBytes: sampled ? Math.round((sampleBytes / sampled) * snap.docs.length) : 0, sampled, freeBytes },
-      notTransferred: { workflows, mailAccounts, mailRules, savedViews, shareLinks, matchingRules, notes: snap.docs.reduce((n, d) => n + (Array.isArray(d.notes) ? d.notes.length : 0), 0) },
+      // Notes are taken over (on the documents) – none left here.
+      notTransferred: { workflows, mailAccounts, mailRules, savedViews, shareLinks, matchingRules, notes: 0 },
       fieldProblems,
       owners: [...owners].map(([name, documents]) => ({ name, documents })).sort((a, b) => b.documents - a.documents),
     };
@@ -544,20 +546,18 @@ export class MigrationService {
         if (done % 200 < concurrency) log.info(`Migration: ${done} document(s) handled`);
       }
     }
-    if (notes.length) this.writeNotes(notes);
+    if (notes.length) this.importNotes(notes);
     this.save({ state: this.stored().state === 'cutover' ? 'cutover' : 'imported', finishedAt: Date.now(), lastSyncAt: Date.now() });
     log.info('Migration: all documents handled');
     this.onFinished?.();
   }
 
-  /** Notes are not in the model yet: kept in data/migration/notes.json. */
-  private writeNotes(add: { documentId: number; notes: unknown[] }[]): void {
-    const file = path.join(this.ctx.dataDir, 'migration', 'notes.json');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const prev = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as { documentId: number; notes: unknown[] }[]) : [];
-    const byDoc = new Map(prev.map((p) => [p.documentId, p]));
-    for (const n of add) byDoc.set(n.documentId, n);
-    fs.writeFileSync(file, JSON.stringify([...byDoc.values()], null, 2));
+  /** Notes of Paperless-ngx: on the documents, with the author by user name where an account matches. */
+  private importNotes(add: { documentId: number; notes: unknown[] }[]): void {
+    const local = this.archive();
+    let count = 0;
+    for (const { documentId, notes } of add) count += local.importNotes(documentId, ngxNotes(notes, (id) => this.snapshot?.users?.get(id)?.username ?? null));
+    if (count) log.info(`Migration: ${count} note(s) taken over`);
   }
 
   /** Name → id in a library (created when missing). */
@@ -843,3 +843,4 @@ function selectOptions(def: NgxCustomField): { id: string; label: string }[] {
   const raw = (def.extra_data?.select_options ?? []) as (string | { id: string; label: string })[];
   return raw.map((o, i) => (typeof o === 'string' ? { id: String(i), label: o } : { id: String(o.id), label: o.label }));
 }
+

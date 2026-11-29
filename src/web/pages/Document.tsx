@@ -9,6 +9,7 @@ import { StatusIcon, useArchive } from '../components/documents';
 import { VersionsPanel } from '../components/versions';
 import { RunWorkflowModal } from '../components/workflowEditor';
 import { editablePdf, PageEditorModal, SplitModal } from '../components/pdfEditor';
+import { NotesPanel } from '../components/notes';
 import { ApiError, del, errorMessage, get, patch, post } from '../lib/api';
 import { useAsync, useUnsavedChanges } from '../lib/hooks';
 import { cn, formatDate, timeAgo } from '../lib/format';
@@ -18,7 +19,7 @@ import { useSession } from '../lib/session';
 import { CustomFieldInput, fieldDraftValue } from '../components/customFieldInput';
 import { kindOf } from '@shared/fileTypes';
 
-type TabId = 'details' | 'text' | 'versions' | 'activity' | 'chat';
+type TabId = 'details' | 'text' | 'versions' | 'notes' | 'activity' | 'chat';
 
 interface Draft {
   title: string;
@@ -335,7 +336,7 @@ export default function DocumentPage() {
   // ?tab=chat (links from the history, the review and the command menu) opens that tab.
   const [tab, setTab] = useState<TabId>(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    return t === 'text' || t === 'versions' || t === 'activity' || t === 'chat' ? t : 'details';
+    return t === 'text' || t === 'versions' || t === 'notes' || t === 'activity' || t === 'chat' ? t : 'details';
   });
   const [runWorkflow, setRunWorkflow] = useState(false);
   const [pdfEdit, setPdfEdit] = useState<'pages' | 'split' | null>(null);
@@ -460,6 +461,7 @@ export default function DocumentPage() {
               { id: 'details', label: 'Details' },
               { id: 'text', label: 'Text' },
               ...(archive?.capabilities.fileVersions ? [{ id: 'versions' as const, label: d?.current_version && d.current_version > 1 ? `Versions (${d.current_version})` : 'Versions' }] : []),
+              ...(d?.library_id != null ? [{ id: 'notes' as const, label: d.note_count ? `Notes (${d.note_count})` : 'Notes' }] : []),
               { id: 'activity', label: 'Activity' },
               { id: 'chat', label: 'Chat', icon: <MessageSquareText className="size-4" /> },
             ]}
@@ -479,6 +481,8 @@ export default function DocumentPage() {
               )
             ) : tab === 'versions' ? (
               <VersionsPanel docId={id} canEdit={canEdit} isOwner={d.role === 'owner' || (!d.role && session?.user?.role === 'admin')} revision={d.modified} onChanged={() => void doc.reload()} />
+            ) : tab === 'notes' ? (
+              <NotesPanel docId={id} canEdit={canEdit} revision={d.modified} onChanged={() => void doc.reload()} />
             ) : tab === 'activity' ? (
               <ActivityList docId={id} version={d.modified} onChanged={() => void doc.reload()} />
             ) : (

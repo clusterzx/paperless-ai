@@ -5,7 +5,7 @@
  */
 import path from 'node:path';
 import fs from 'node:fs';
-import type { ActivityItem } from '../../shared/api.js';
+import type { ActivityItem, DocumentNote } from '../../shared/api.js';
 import type { AppContext } from '../context.js';
 import type { AppConfig } from '../config/schema.js';
 import { canEdit, canRead, hasScope, readableLibraries, roleIn, userIdOf, type AccessScope } from '../access/scope.js';
@@ -43,6 +43,7 @@ import { displayValue, fromColumns, parseOptions, toColumns, type FieldColumns }
 import { LibraryMetadataSource, METADATA_TABLE } from './metadataSource.js';
 import { PLACEHOLDER_THUMB, renderThumbnail, textThumbnail } from './files.js';
 import { FolderView } from './folderView.js';
+import { ngxNotes } from '../migration/notes.js';
 import { kindOf } from './formats.js';
 import { OfficeService } from '../office/service.js';
 import { IngestService } from './ingest.js';
@@ -107,6 +108,18 @@ const json = (v: unknown) => JSON.stringify(v);
 /** Documents whose id is in a JSON array parameter. */
 const IN_IDS = 'IN (SELECT value FROM json_each(?))';
 
+interface NoteRow {
+  id: number;
+  document_id: number;
+  library_id: number;
+  user_id: number | null;
+  author: string | null;
+  text: string;
+  created_at: number;
+  username: string | null;
+  display_name: string | null;
+}
+
 export class LocalBackend implements DocumentBackend {
   readonly kind = 'builtin' as const;
   readonly label = 'Archive';
@@ -152,6 +165,22 @@ export class LocalBackend implements DocumentBackend {
     // A watch folder set later in the settings starts right away.
     ctx.config.on('change', this.onConfig);
     if (ctx.repos.kv.get('archive.fts_rebuild')) void this.rebuildFts();
+    this.importKeptNotes();
+  }
+
+  /** Notes of an earlier migration from Paperless-ngx, kept in data/migration/notes.json before notes existed here. */
+  private importKeptNotes(): void {
+    const file = path.join(this.ctx.dataDir, 'migration', 'notes.json');
+    if (this.ctx.repos.kv.get('archive.notes_json_imported') || !fs.existsSync(file)) return;
+    try {
+      const kept = JSON.parse(fs.readFileSync(file, 'utf8')) as { documentId: number; notes: unknown[] }[];
+      let count = 0;
+      for (const k of kept) count += this.importNotes(k.documentId, ngxNotes(k.notes, () => null));
+      log.info(`Notes from the migration taken over: ${count}`);
+    } catch (err) {
+      log.warn(`The notes of the migration (${file}) could not be read: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.ctx.repos.kv.set('archive.notes_json_imported', Date.now());
   }
 
   /**
@@ -325,6 +354,7 @@ export class LocalBackend implements DocumentBackend {
     const archives = this.archivesOf(ids);
     const tags = this.tagsOf(ids);
     const fields = this.fieldsOf(ids);
+    const notes = this.notesOf(ids);
     const content = withContent ? this.contentOf(ids) : null;
     return rows.map((r) => ({
       id: r.id,
@@ -345,7 +375,7 @@ export class LocalBackend implements DocumentBackend {
       user_can_change: scope ? canEdit(scope, r.library_id) : true,
       custom_fields: fields.get(r.id) ?? [],
       mime_type: r.mime_type,
-      notes: [],
+      notes: (notes.get(r.id) ?? []).map((n) => ({ id: n.id, note: n.text, created: new Date(n.created_at).toISOString(), user: n.user_id !== null ? { id: n.user_id, username: n.username ?? '', first_name: n.display_name ?? '', last_name: '' } : null })),
       page_count: r.page_count,
       library_id: r.library_id,
       current_version: r.current_version,
@@ -725,6 +755,7 @@ export class LocalBackend implements DocumentBackend {
       r.original_filename ?? '',
       r.archive_serial_number != null ? `ASN ${r.archive_serial_number}` : '',
       ...fields,
+      ...(this.notesOf([id]).get(id) ?? []).map((n) => n.text),
     ]
       .filter(Boolean)
       .join(' · ');
@@ -1339,6 +1370,76 @@ export class LocalBackend implements DocumentBackend {
     })();
     // Names are part of the paths in the folder view.
     if (update.name !== undefined) this.folderView.scheduleRebuild();
+  }
+
+  // ---------------------------------------------------------------- notes
+
+  /** Notes of documents (oldest first). */
+  notesOf(ids: number[]): Map<number, NoteRow[]> {
+    const out = new Map<number, NoteRow[]>();
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      if (!chunk.length) continue;
+      const rows = this.db
+        .prepare(
+          `SELECT n.id, n.document_id, n.library_id, n.user_id, n.author, n.text, n.created_at, u.username, u.display_name
+           FROM lib_document_notes n LEFT JOIN users u ON u.id = n.user_id WHERE n.document_id IN (${chunk.map(() => '?').join(',')}) ORDER BY n.id`,
+        )
+        .all(...chunk) as NoteRow[];
+      for (const r of rows) out.set(r.document_id, [...(out.get(r.document_id) ?? []), r]);
+    }
+    return out;
+  }
+
+  notes(scope: AccessScope, id: number): DocumentNote[] {
+    const row = this.readableRow(scope, id);
+    const me = userIdOf(scope);
+    const mayDeleteAll = !scope.libraries || roleIn(scope, row.library_id) === 'owner';
+    return (this.notesOf([id]).get(id) ?? []).map((n) => ({
+      id: n.id,
+      text: n.text,
+      createdAt: n.created_at,
+      user: n.user_id !== null && n.username ? { id: n.user_id, username: n.username, displayName: n.display_name } : null,
+      author: n.display_name || n.username || n.author || 'unknown',
+      canDelete: canEdit(scope, row.library_id) && (mayDeleteAll || (me !== null && n.user_id === me)),
+    }));
+  }
+
+  /** A note by the caller (editors of the library). */
+  addNote(scope: AccessScope, id: number, text: string): number {
+    const row = this.editableRow(scope, id);
+    const clean = text.trim();
+    if (!clean) throw new ArchiveError('The note is empty', 400, 'empty_note');
+    const noteId = Number(
+      this.db.prepare('INSERT INTO lib_document_notes (document_id, library_id, user_id, text, created_at) VALUES (?, ?, ?, ?, ?)').run(id, row.library_id, userIdOf(scope), clean.slice(0, 20_000), Date.now()).lastInsertRowid,
+    );
+    this.refreshFts(id);
+    return noteId;
+  }
+
+  deleteNote(scope: AccessScope, id: number, noteId: number): void {
+    const note = this.notes(scope, id).find((n) => n.id === noteId);
+    if (!note) throw notFound('Note');
+    if (!note.canDelete) throw forbidden('Only the author, owners of the library and administrators can delete a note');
+    this.db.prepare('DELETE FROM lib_document_notes WHERE id = ?').run(noteId);
+    this.refreshFts(id);
+  }
+
+  /** Notes imported from Paperless-ngx: the author by user name where an account matches. */
+  importNotes(id: number, notes: { text: string; created: number; username: string | null }[]): number {
+    const row = this.row(id, true);
+    if (!row) return 0;
+    const exists = this.db.prepare('SELECT 1 FROM lib_document_notes WHERE document_id = ? AND text = ? AND created_at = ?');
+    const insert = this.db.prepare('INSERT INTO lib_document_notes (document_id, library_id, user_id, author, text, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+    let added = 0;
+    for (const n of notes) {
+      if (!n.text.trim() || exists.get(id, n.text, n.created)) continue;
+      const user = n.username ? this.ctx.repos.users.byUsername(n.username) : undefined;
+      insert.run(id, row.library_id, user?.id ?? null, user ? null : n.username, n.text, n.created);
+      added++;
+    }
+    if (added) this.refreshFts(id);
+    return added;
   }
 
   // ---------------------------------------------------------------- storage paths (folder view)

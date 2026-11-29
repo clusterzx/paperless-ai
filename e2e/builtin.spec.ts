@@ -419,3 +419,17 @@ test('turns a page of a PDF as a new version', async ({ page }) => {
   const versions = await (await page.request.get(`/api/documents/${id}/versions`)).json();
   expect(versions[0]).toMatchObject({ version: 2, comment: '1 page(s) turned' });
 });
+
+test('adds a note to a document', async ({ page }) => {
+  await login(page);
+  const res = await appRequest(page).post('/api/documents/upload', {
+    multipart: { file: { name: 'notiz.pdf', mimeType: 'application/pdf', buffer: makePdf([['Rechnung mit Notiz']]) }, skipAnalysis: 'true' },
+  });
+  const id = (await res.json()).results[0].documentId as number;
+  await page.goto(`/documents/${id}`);
+  await page.getByRole('tab', { name: 'Notes' }).click();
+  await page.getByLabel('New note').fill('Bezahlt am 2. April');
+  await page.getByRole('button', { name: 'Add note' }).click();
+  await expect(page.getByText('Bezahlt am 2. April')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Notes (1)' })).toBeVisible();
+});
