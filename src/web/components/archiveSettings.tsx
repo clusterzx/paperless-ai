@@ -2,14 +2,17 @@
  * Settings → Archive (built-in archive): storage, intake limits, trash, and the health of the store.
  */
 import { useEffect, useState } from 'react';
-import { Archive, Download, FileSpreadsheet, HardDrive, Mail, RotateCcw, ShieldCheck, Wrench } from 'lucide-react';
+import { Archive, Download, FileSpreadsheet, HardDrive, Mail, RotateCcw, ScanBarcode, ShieldCheck, Wrench } from 'lucide-react';
 import { Alert, Badge, Button, Card, Field, Input, NumberInput, Select, Skeleton, Switch, useToast } from './ui';
 import type { Config, Locked } from './settingsForms';
+import { FolderViewCard } from './folderViewCard';
+import { MailOAuthCard } from './mailOAuthCard';
 import type { ExportResult } from '@shared/migration';
 import type { LibraryInfo, OfficeStatus } from '@shared/api';
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { formatDate, formatNumber } from '../lib/format';
+import { t, tr } from '../lib/i18n';
 
 interface ArchiveStatus {
   storageDir: string;
@@ -36,7 +39,17 @@ function bytes(n: number): string {
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
 }
 
-export function ArchiveSection({ draft, set, locked }: { draft: Config; set: (path: string, value: unknown) => void; locked: Locked }) {
+export function ArchiveSection({
+  draft,
+  set,
+  locked,
+  dirty = false,
+}: {
+  draft: Config;
+  set: (path: string, value: unknown) => void;
+  locked: Locked;
+  dirty?: boolean;
+}) {
   const toast = useToast();
   const b = draft.archive.builtin;
   const status = useAsync((signal) => get<ArchiveStatus>('/api/archive/status', signal), []);
@@ -46,9 +59,17 @@ export function ArchiveSection({ draft, set, locked }: { draft: Config; set: (pa
   const runMaintenance = async () => {
     setRunning(true);
     try {
-      const r = await post<{ purged: number; blobsRemoved: number; orphanFiles: number; verified: number; corrupt: string[] }>('/api/archive/maintenance');
-      toast.success(`Maintenance done: ${r.purged} purged, ${r.blobsRemoved + r.orphanFiles} file(s) cleaned up, ${r.verified} verified`);
-      if (r.corrupt.length) toast.error(`${r.corrupt.length} file(s) are missing or damaged`);
+      const r = await post<{ purged: number; blobsRemoved: number; orphanFiles: number; verified: number; corrupt: string[] }>(
+        '/api/archive/maintenance',
+      );
+      toast.success(
+        t('Maintenance done: {purged} purged, {cleaned} file(s) cleaned up, {verified} verified', {
+          purged: r.purged,
+          cleaned: r.blobsRemoved + r.orphanFiles,
+          verified: r.verified,
+        }),
+      );
+      if (r.corrupt.length) toast.error(t('{n} file(s) are missing or damaged', { n: r.corrupt.length }));
       await status.reload();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -59,35 +80,83 @@ export function ArchiveSection({ draft, set, locked }: { draft: Config; set: (pa
   const s = status.data;
   return (
     <div className="space-y-6">
-      <Card title="Storage" icon={<HardDrive className="size-4" />} description="The database stays in data/; the files can live on a separate (large) disk.">
+      <Card
+        title={t('Storage')}
+        icon={<HardDrive className="size-4" />}
+        description={t('The database stays in data/; the files can live on a separate (large) disk.')}
+      >
         <div className="space-y-4">
-          <Field label="File storage" hint="Empty: data/library. Changing it does not move existing files – copy them over first." locked={locked['archive.builtin.storageDir']}>
-            <Input value={b.storageDir} onChange={(e) => set('archive.builtin.storageDir', e.target.value)} placeholder="data/library" disabled={Boolean(locked['archive.builtin.storageDir'])} />
+          <Field
+            label={t('File storage')}
+            hint={t('Empty: data/library. Changing it does not move existing files – copy them over first.')}
+            locked={locked['archive.builtin.storageDir']}
+          >
+            <Input
+              value={b.storageDir}
+              onChange={(e) => set('archive.builtin.storageDir', e.target.value)}
+              placeholder="data/library"
+              disabled={Boolean(locked['archive.builtin.storageDir'])}
+            />
           </Field>
-          <Field label="Largest file (MB)" locked={locked['archive.builtin.maxUploadMb']}>
-            <NumberInput value={b.maxUploadMb} min={1} max={4096} onChange={(v) => set('archive.builtin.maxUploadMb', v)} disabled={Boolean(locked['archive.builtin.maxUploadMb'])} />
+          <Field label={t('Largest file (MB)')} locked={locked['archive.builtin.maxUploadMb']}>
+            <NumberInput
+              value={b.maxUploadMb}
+              min={1}
+              max={4096}
+              onChange={(v) => set('archive.builtin.maxUploadMb', v)}
+              disabled={Boolean(locked['archive.builtin.maxUploadMb'])}
+            />
           </Field>
-          <Field label="Days in the trash" hint="Default for new libraries; each library can have its own.">
+          <Field label={t('Days in the trash')} hint={t('Default for new libraries; each library can have its own.')}>
             <NumberInput value={b.trashDays} min={1} max={3650} onChange={(v) => set('archive.builtin.trashDays', v)} />
           </Field>
-          <Switch checked={b.membersCreateLibraries} onChange={(v) => set('archive.builtin.membersCreateLibraries', v)} label="Members may create libraries" description="Otherwise only administrators can." />
+          <Switch
+            checked={b.membersCreateLibraries}
+            onChange={(v) => set('archive.builtin.membersCreateLibraries', v)}
+            label={t('Members may create libraries')}
+            description={t('Otherwise only administrators can.')}
+          />
+          <Switch
+            checked={b.shareLinks}
+            onChange={(v) => set('archive.builtin.shareLinks', v)}
+            label={t('Share links')}
+            description={t(
+              'Editors can give a document to people without an account: a secret, public link, ending after a time or valid until revoked. Off: no new links, and existing ones stop working.',
+            )}
+            locked={locked['archive.builtin.shareLinks']}
+          />
         </div>
       </Card>
 
-      <Card title="Watch folder" icon={<Archive className="size-4" />} description="Files dropped into this folder – by a scanner, an SMB/FTP share or by hand – are imported. Libraries can have folders of their own.">
+      <Card
+        title={t('Watch folder')}
+        icon={<Archive className="size-4" />}
+        description={t(
+          'Files dropped into this folder – by a scanner, an SMB/FTP share or by hand – are imported. Libraries can have folders of their own.',
+        )}
+      >
         <div className="space-y-4">
           <Field
-            label="Folder"
-            hint="Empty: off. A folder of its own (e.g. a mounted /consume) – not the data directory or the file storage: everything in the folder is imported and removed."
+            label={t('Folder')}
+            hint={t(
+              'Empty: off. A folder of its own (e.g. a mounted /consume) – not the data directory or the file storage: everything in the folder is imported and removed.',
+            )}
             locked={locked['archive.builtin.consumeDir']}
           >
-            <Input value={b.consumeDir} onChange={(e) => set('archive.builtin.consumeDir', e.target.value)} placeholder="/consume" disabled={Boolean(locked['archive.builtin.consumeDir'])} />
+            <Input
+              value={b.consumeDir}
+              onChange={(e) => set('archive.builtin.consumeDir', e.target.value)}
+              placeholder="/consume"
+              disabled={Boolean(locked['archive.builtin.consumeDir'])}
+            />
           </Field>
           {s?.watchFolderProblem && <Alert tone="danger">{s.watchFolderProblem}</Alert>}
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Library" hint="Where the files go (unless a subfolder names another library).">
+            <Field label={t('Library')} hint={t('Where the files go (unless a subfolder names another library).')}>
               <Select value={b.consumeLibrary} onChange={(e) => set('archive.builtin.consumeLibrary', Number(e.target.value))}>
-                <option value={0}>{libraryList[0] ? `The oldest library (${libraryList[0].name})` : 'The oldest library'}</option>
+                <option value={0}>
+                  {libraryList[0] ? t('The oldest library ({name})', { name: libraryList[0].name }) : t('The oldest library')}
+                </option>
                 {libraryList.map((l) => (
                   <option key={l.id} value={l.id}>
                     {l.name}
@@ -95,47 +164,80 @@ export function ArchiveSection({ draft, set, locked }: { draft: Config; set: (pa
                 ))}
               </Select>
             </Field>
-            <Field label="Subfolders" hint={b.consumeSubfolders === 'library' ? 'Family/Taxes/scan.pdf → library “Family”, tag “Taxes”' : b.consumeSubfolders === 'tags' ? 'Taxes/scan.pdf → tag “Taxes”' : 'Files in subfolders are taken, the folder names are not used'}>
+            <Field
+              label={t('Subfolders')}
+              hint={
+                b.consumeSubfolders === 'library'
+                  ? t('Family/Taxes/scan.pdf → library “Family”, tag “Taxes”')
+                  : b.consumeSubfolders === 'tags'
+                    ? t('Taxes/scan.pdf → tag “Taxes”')
+                    : t('Files in subfolders are taken, the folder names are not used')
+              }
+            >
               <Select value={b.consumeSubfolders} onChange={(e) => set('archive.builtin.consumeSubfolders', e.target.value)}>
-                <option value="tags">Become tags</option>
-                <option value="library">First one is the library, the rest tags</option>
-                <option value="ignore">Ignored</option>
+                <option value="tags">{t('Become tags')}</option>
+                <option value="library">{t('First one is the library, the rest tags')}</option>
+                <option value="ignore">{t('Ignored')}</option>
               </Select>
             </Field>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Check every (seconds)">
-              <NumberInput value={b.consumePollSeconds} min={2} max={3600} onChange={(v) => set('archive.builtin.consumePollSeconds', v)} />
+            <Field label={t('Check every (seconds)')}>
+              <NumberInput
+                value={b.consumePollSeconds}
+                min={2}
+                max={3600}
+                onChange={(v) => set('archive.builtin.consumePollSeconds', v)}
+              />
             </Field>
-            <Field label="Afterwards">
+            <Field label={t('Afterwards')}>
               <Select value={b.consumeAfter} onChange={(e) => set('archive.builtin.consumeAfter', e.target.value)}>
-                <option value="delete">Delete the file</option>
-                <option value="move">Move it to .done/</option>
+                <option value="delete">{t('Delete the file')}</option>
+                <option value="move">{t('Move it to .done/')}</option>
               </Select>
             </Field>
           </div>
-          <Switch checked={b.webdav} onChange={(v) => set('archive.builtin.webdav', v)} label="WebDAV inbox" description="Scanners and apps can save to /dav/inbox/ (user name + an API key with the upload permission)." />
+          <Switch
+            checked={b.webdav}
+            onChange={(v) => set('archive.builtin.webdav', v)}
+            label={t('WebDAV inbox')}
+            description={t('Scanners and apps can save to /dav/inbox/ (user name + an API key with the upload permission).')}
+          />
           <Field
-            label="Check e-mail accounts every (minutes)"
-            hint="The accounts are set up per library (Libraries → E-mail). New documents are analysed as soon as they arrive."
+            label={t('Check e-mail accounts every (minutes)')}
+            hint={t(
+              'The accounts are set up per library (Libraries → E-mail). New documents are analysed as soon as they arrive.',
+            )}
             locked={locked['archive.builtin.mailPollMinutes']}
             className="sm:max-w-xs"
           >
-            <NumberInput value={b.mailPollMinutes} min={1} max={1440} disabled={Boolean(locked['archive.builtin.mailPollMinutes'])} onChange={(v) => set('archive.builtin.mailPollMinutes', v)} />
+            <NumberInput
+              value={b.mailPollMinutes}
+              min={1}
+              max={1440}
+              disabled={Boolean(locked['archive.builtin.mailPollMinutes'])}
+              onChange={(v) => set('archive.builtin.mailPollMinutes', v)}
+            />
           </Field>
         </div>
       </Card>
 
+      <BarcodeCard draft={draft} set={set} locked={locked} />
+
+      <MailOAuthCard draft={draft} set={set} locked={locked} />
+
       <OfficeCard draft={draft} set={set} locked={locked} />
+
+      <FolderViewCard draft={draft} set={set} locked={locked} dirty={dirty} />
 
       <ExportCard />
 
       <Card
-        title="Health"
+        title={t('Health')}
         icon={<ShieldCheck className="size-4" />}
         actions={
           <Button size="sm" icon={<Wrench className="size-4" />} loading={running} onClick={runMaintenance}>
-            Run maintenance now
+            {t('Run maintenance now')}
           </Button>
         }
       >
@@ -146,33 +248,43 @@ export function ArchiveSection({ draft, set, locked }: { draft: Config; set: (pa
           <div className="space-y-3 text-sm">
             <div className="grid gap-3 sm:grid-cols-4">
               <div>
-                <div className="text-xs text-muted">Documents</div>
+                <div className="text-xs text-muted">{t('Documents')}</div>
                 <div className="font-semibold">{formatNumber(s.documents)}</div>
               </div>
               <div>
-                <div className="text-xs text-muted">In the trash</div>
+                <div className="text-xs text-muted">{t('In the trash')}</div>
                 <div className="font-semibold">{formatNumber(s.trash)}</div>
               </div>
               <div>
-                <div className="text-xs text-muted">Files</div>
+                <div className="text-xs text-muted">{t('Files')}</div>
                 <div className="font-semibold">
                   {formatNumber(s.files.c)} · {bytes(s.files.bytes)}
                 </div>
               </div>
               <div>
-                <div className="text-xs text-muted">Libraries</div>
+                <div className="text-xs text-muted">{t('Libraries')}</div>
                 <div className="font-semibold">{formatNumber(s.libraries)}</div>
               </div>
             </div>
             <div className="text-xs text-muted">
-              Store: <code>{s.storageDir}</code> · id {s.storeId.slice(0, 8)}
+              {tr('Store: {dir} · id {id}', { dir: <code>{s.storageDir}</code>, id: s.storeId.slice(0, 8) })}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              Database check:{' '}
-              {s.quickCheck === null ? <Badge>not run yet</Badge> : s.quickCheck === 'ok' ? <Badge tone="success">ok</Badge> : <Badge tone="danger">{s.quickCheck}</Badge>}
+              {t('Database check:')}{' '}
+              {s.quickCheck === null ? (
+                <Badge>{t('not run yet')}</Badge>
+              ) : s.quickCheck === 'ok' ? (
+                <Badge tone="success">{t('ok')}</Badge>
+              ) : (
+                <Badge tone="danger">{s.quickCheck}</Badge>
+              )}
               {s.quickCheckAt && <span className="text-xs text-muted">{formatDate(s.quickCheckAt, true)}</span>}
             </div>
-            {s.corruptFiles.length > 0 && <Alert tone="danger">{s.corruptFiles.length} file(s) are missing or damaged – restore them from your backup.</Alert>}
+            {s.corruptFiles.length > 0 && (
+              <Alert tone="danger">
+                {t('{n} file(s) are missing or damaged – restore them from your backup.', { n: s.corruptFiles.length })}
+              </Alert>
+            )}
           </div>
         )}
       </Card>
@@ -190,11 +302,16 @@ function OfficeCard({ draft, set, locked }: { draft: Config; set: (path: string,
   // Unsaved: the saved state differs from the switch (until the settings are saved).
   const unsaved = Boolean(s) && s!.enabled !== o.enabled;
   // Follow the download while it runs and the switch once it is saved; the memory while it is loaded.
-  const every = s?.state === 'downloading' || s?.state === 'installing' || s?.starting || unsaved ? 1500 : s?.loaded || s?.keepLoaded ? 5000 : null;
+  const every =
+    s?.state === 'downloading' || s?.state === 'installing' || s?.starting || unsaved
+      ? 1500
+      : s?.loaded || s?.keepLoaded
+        ? 5000
+        : null;
   useEffect(() => {
     if (!every) return;
-    const t = setInterval(() => void reload(), every);
-    return () => clearInterval(t);
+    const timer = setInterval(() => void reload(), every);
+    return () => clearInterval(timer);
   }, [every, reload]);
   const install = async () => {
     try {
@@ -207,9 +324,11 @@ function OfficeCard({ draft, set, locked }: { draft: Config; set: (path: string,
   const lockedSwitch = locked['archive.builtin.office.enabled'];
   return (
     <Card
-      title="Office documents"
+      title={t('Office documents')}
       icon={<FileSpreadsheet className="size-4" />}
-      description="Word, Excel, PowerPoint, OpenDocument and RTF files become PDFs – with LibreOffice inside Paperless-AI, no extra service. The original file is kept."
+      description={t(
+        'Word, Excel, PowerPoint, OpenDocument and RTF files become PDFs – with LibreOffice inside Paperless-AI, no extra service. The original file is kept.',
+      )}
     >
       <div className="space-y-4">
         <Switch
@@ -217,37 +336,45 @@ function OfficeCard({ draft, set, locked }: { draft: Config; set: (path: string,
           onChange={(v) => set('archive.builtin.office.enabled', v)}
           locked={lockedSwitch}
           disabled={Boolean(lockedSwitch)}
-          label="Accept Office documents"
-          description="Switching it on downloads LibreOffice once (~80 MB, ~250 MB on disk in data/office). While it converts it needs about 1.3 GB of memory; it is unloaded again when idle. HTML pages and e-mails are then kept as PDF as well."
+          label={t('Accept Office documents')}
+          description={t(
+            'Switching it on downloads LibreOffice once (~80 MB, ~250 MB on disk in data/office). While it converts it needs about 1.3 GB of memory; it is unloaded again when idle. HTML pages and e-mails are then kept as PDF as well.',
+          )}
         />
-        {unsaved && <Alert tone="info">Save the settings to {o.enabled ? 'download and use' : 'switch off'} the converter.</Alert>}
+        {unsaved && (
+          <Alert tone="info">
+            {o.enabled
+              ? t('Save the settings to download and use the converter.')
+              : t('Save the settings to switch off the converter.')}
+          </Alert>
+        )}
         {s && s.enabled && (
           <div className="space-y-2 text-sm">
             <div className="flex flex-wrap items-center gap-2">
-              Converter:{' '}
+              {t('Converter:')}{' '}
               {s.state === 'ready' ? (
-                <Badge tone="success">ready</Badge>
+                <Badge tone="success">{t('ready')}</Badge>
               ) : s.state === 'downloading' ? (
-                <Badge tone="info">downloading</Badge>
+                <Badge tone="info">{t('downloading')}</Badge>
               ) : s.state === 'installing' ? (
-                <Badge tone="info">installing</Badge>
+                <Badge tone="info">{t('installing')}</Badge>
               ) : s.state === 'failed' ? (
-                <Badge tone="danger">not installed</Badge>
+                <Badge tone="danger">{t('not installed')}</Badge>
               ) : (
-                <Badge>not installed yet</Badge>
+                <Badge>{t('not installed yet')}</Badge>
               )}
               <span className="text-xs text-muted">
-                LibreOffice (converter {s.version})
+                {t('LibreOffice (converter {version})', { version: s.version })}
                 {s.state === 'ready' &&
                   (s.starting
-                    ? ` · starting${s.memoryMb ? ` (${formatNumber(s.memoryMb)} MB so far)` : ''}`
+                    ? ` · ${s.memoryMb ? t('starting ({mb} MB so far)', { mb: formatNumber(s.memoryMb) }) : t('starting')}`
                     : s.loaded
-                    ? ` · loaded, uses ${s.memoryMb ? `${formatNumber(s.memoryMb)} MB` : 'some'} of memory`
-                    : ` · not loaded, uses no memory${s.lastMemoryMb ? ` (${formatNumber(s.lastMemoryMb)} MB while loaded)` : ''}`)}
-                {s.lastStartMs !== null && ` · start took ${(s.lastStartMs / 1000).toFixed(1)} s`}
+                      ? ` · ${s.memoryMb ? t('loaded, uses {mb} MB of memory', { mb: formatNumber(s.memoryMb) }) : t('loaded, uses some of memory')}`
+                      : ` · ${s.lastMemoryMb ? t('not loaded, uses no memory ({mb} MB while loaded)', { mb: formatNumber(s.lastMemoryMb) }) : t('not loaded, uses no memory')}`)}
+                {s.lastStartMs !== null && ` · ${t('start took {seconds} s', { seconds: (s.lastStartMs / 1000).toFixed(1) })}`}
                 {s.conversions > 0 &&
-                  ` · ${formatNumber(s.conversions)} conversion(s)${s.lastMs !== null ? `, last ${(s.lastMs / 1000).toFixed(1)} s` : ''}`}
-                {s.failures > 0 && ` · ${formatNumber(s.failures)} failed`}
+                  ` · ${s.lastMs !== null ? t('{n} conversion(s), last {seconds} s', { n: formatNumber(s.conversions), seconds: (s.lastMs / 1000).toFixed(1) }) : t('{n} conversion(s)', { n: formatNumber(s.conversions) })}`}
+                {s.failures > 0 && ` · ${t('{n} failed', { n: formatNumber(s.failures) })}`}
               </span>
             </div>
             {s.state === 'downloading' && s.total ? (
@@ -267,7 +394,7 @@ function OfficeCard({ draft, set, locked }: { draft: Config; set: (path: string,
             {s.error && s.state !== 'downloading' && s.state !== 'installing' && <Alert tone="danger">{s.error}</Alert>}
             {(s.state === 'failed' || s.state === 'not_installed') && (
               <Button size="sm" icon={<RotateCcw className="size-4" />} onClick={install}>
-                {s.state === 'failed' ? 'Try again' : 'Download now'}
+                {s.state === 'failed' ? t('Try again') : t('Download now')}
               </Button>
             )}
           </div>
@@ -278,20 +405,45 @@ function OfficeCard({ draft, set, locked }: { draft: Config; set: (path: string,
             onChange={(v) => set('archive.builtin.office.idleMinutes', v ? 0 : 5)}
             locked={locked['archive.builtin.office.idleMinutes']}
             disabled={Boolean(locked['archive.builtin.office.idleMinutes'])}
-            label="Keep LibreOffice loaded"
-            description={`Loaded when Paperless-AI starts, so no Office document waits for it${s?.lastStartMs ? ` (its start took ${(s.lastStartMs / 1000).toFixed(0)} s last time)` : ''} – in exchange it keeps using about ${formatNumber(s?.memoryMb ?? s?.lastMemoryMb ?? 1300)} MB of memory all the time.`}
+            label={t('Keep LibreOffice loaded')}
+            description={
+              s?.lastStartMs
+                ? t(
+                    'Loaded when Paperless-AI starts, so no Office document waits for it (its start took {seconds} s last time) – in exchange it keeps using about {mb} MB of memory all the time.',
+                    {
+                      seconds: (s.lastStartMs / 1000).toFixed(0),
+                      mb: formatNumber(s?.memoryMb ?? s?.lastMemoryMb ?? 1300),
+                    },
+                  )
+                : t(
+                    'Loaded when Paperless-AI starts, so no Office document waits for it – in exchange it keeps using about {mb} MB of memory all the time.',
+                    {
+                      mb: formatNumber(s?.memoryMb ?? s?.lastMemoryMb ?? 1300),
+                    },
+                  )
+            }
           />
         )}
         {o.enabled && (
           <div className="grid gap-4 sm:grid-cols-2">
             {o.idleMinutes > 0 && (
-              <Field label="Unload after (minutes idle)" hint="Gives the memory back between conversions." locked={locked['archive.builtin.office.idleMinutes']}>
-                <NumberInput value={o.idleMinutes} min={1} max={1440} onChange={(v) => set('archive.builtin.office.idleMinutes', v)} disabled={Boolean(locked['archive.builtin.office.idleMinutes'])} />
+              <Field
+                label={t('Unload after (minutes idle)')}
+                hint={t('Gives the memory back between conversions.')}
+                locked={locked['archive.builtin.office.idleMinutes']}
+              >
+                <NumberInput
+                  value={o.idleMinutes}
+                  min={1}
+                  max={1440}
+                  onChange={(v) => set('archive.builtin.office.idleMinutes', v)}
+                  disabled={Boolean(locked['archive.builtin.office.idleMinutes'])}
+                />
               </Field>
             )}
             <Field
-              label="Longest conversion (seconds)"
-              hint="A conversion that takes longer is tried once more."
+              label={t('Longest conversion (seconds)')}
+              hint={t('A conversion that takes longer is tried once more.')}
               locked={locked['archive.builtin.office.timeoutSeconds']}
             >
               <NumberInput
@@ -310,7 +462,17 @@ function OfficeCard({ draft, set, locked }: { draft: Config; set: (path: string,
 }
 
 /** Settings → Notifications: the mail server for workflow e-mails. */
-export function NotificationsSection({ draft, set, locked, dirty }: { draft: Config; set: (path: string, value: unknown) => void; locked: Locked; dirty: boolean }) {
+export function NotificationsSection({
+  draft,
+  set,
+  locked,
+  dirty,
+}: {
+  draft: Config;
+  set: (path: string, value: unknown) => void;
+  locked: Locked;
+  dirty: boolean;
+}) {
   const toast = useToast();
   const s = draft.notifications.smtp;
   const [testing, setTesting] = useState(false);
@@ -319,7 +481,7 @@ export function NotificationsSection({ draft, set, locked, dirty }: { draft: Con
     setTesting(true);
     try {
       await post('/api/settings/test-smtp');
-      toast.success('The mail server accepted the connection');
+      toast.success(t('The mail server accepted the connection'));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -328,38 +490,75 @@ export function NotificationsSection({ draft, set, locked, dirty }: { draft: Con
   };
   return (
     <Card
-      title="E-mail"
+      title={t('E-mail')}
       icon={<Mail className="size-4" />}
-      description="Workflows can send e-mails (action “Send an e-mail”). Recipients only hear about documents they may read."
+      description={t('Workflows can send e-mails (action “Send an e-mail”). Recipients only hear about documents they may read.')}
       actions={
-        <Button size="sm" loading={testing} disabled={dirty || !s.host} onClick={() => void test()} title={dirty ? 'Save first' : undefined}>
-          Test connection
+        <Button
+          size="sm"
+          loading={testing}
+          disabled={dirty || !s.host}
+          onClick={() => void test()}
+          title={dirty ? t('Save first') : undefined}
+        >
+          {t('Test connection')}
         </Button>
       }
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Mail server (SMTP)" locked={locked[field('host')]}>
-          <Input value={s.host} placeholder="smtp.example.com" disabled={Boolean(locked[field('host')])} onChange={(e) => set(field('host'), e.target.value)} />
+        <Field label={t('Mail server (SMTP)')} locked={locked[field('host')]}>
+          <Input
+            value={s.host}
+            placeholder="smtp.example.com"
+            disabled={Boolean(locked[field('host')])}
+            onChange={(e) => set(field('host'), e.target.value)}
+          />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Port" locked={locked[field('port')]}>
-            <NumberInput value={s.port} min={1} max={65535} disabled={Boolean(locked[field('port')])} onChange={(v) => set(field('port'), v)} />
+          <Field label={t('Port')} locked={locked[field('port')]}>
+            <NumberInput
+              value={s.port}
+              min={1}
+              max={65535}
+              disabled={Boolean(locked[field('port')])}
+              onChange={(v) => set(field('port'), v)}
+            />
           </Field>
-          <Field label="Security" locked={locked[field('security')]}>
-            <Select value={s.security} disabled={Boolean(locked[field('security')])} onChange={(e) => set(field('security'), e.target.value)}>
+          <Field label={t('Security')} locked={locked[field('security')]}>
+            <Select
+              value={s.security}
+              disabled={Boolean(locked[field('security')])}
+              onChange={(e) => set(field('security'), e.target.value)}
+            >
               <option value="starttls">STARTTLS</option>
               <option value="tls">TLS</option>
-              <option value="none">none (local relay)</option>
+              <option value="none">{t('none (local relay)')}</option>
             </Select>
           </Field>
         </div>
-        <Field label="User name" locked={locked[field('username')]}>
-          <Input value={s.username} autoComplete="off" disabled={Boolean(locked[field('username')])} onChange={(e) => set(field('username'), e.target.value)} />
+        <Field label={t('User name')} locked={locked[field('username')]}>
+          <Input
+            value={s.username}
+            autoComplete="off"
+            disabled={Boolean(locked[field('username')])}
+            onChange={(e) => set(field('username'), e.target.value)}
+          />
         </Field>
-        <Field label="Password" locked={locked[field('password')]}>
-          <Input type="password" autoComplete="new-password" value={s.password} disabled={Boolean(locked[field('password')])} onChange={(e) => set(field('password'), e.target.value)} />
+        <Field label={t('Password')} locked={locked[field('password')]}>
+          <Input
+            type="password"
+            autoComplete="new-password"
+            value={s.password}
+            disabled={Boolean(locked[field('password')])}
+            onChange={(e) => set(field('password'), e.target.value)}
+          />
         </Field>
-        <Field label="Sender" hint="e.g. Paperless-AI <archive@example.com>" className="sm:col-span-2" locked={locked[field('from')]}>
+        <Field
+          label={t('Sender')}
+          hint={t('e.g. {example}', { example: 'Paperless-AI <archive@example.com>' })}
+          className="sm:col-span-2"
+          locked={locked[field('from')]}
+        >
           <Input value={s.from} disabled={Boolean(locked[field('from')])} onChange={(e) => set(field('from'), e.target.value)} />
         </Field>
       </div>
@@ -379,7 +578,7 @@ function ExportCard() {
     try {
       const r = await post<ExportResult>('/api/archive/export', { format, directory: directory.trim() || undefined, checksums });
       setResult(r);
-      toast.success(`${r.documents} document(s) exported`);
+      toast.success(t('{n} document(s) exported', { n: r.documents }));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -387,39 +586,170 @@ function ExportCard() {
     }
   };
   return (
-    <Card title="Export" icon={<Download className="size-4" />} description="Your documents are never locked in: export them as plain folders or for Paperless-ngx (document_importer).">
+    <Card
+      title={t('Export')}
+      icon={<Download className="size-4" />}
+      description={t(
+        'Your documents are never locked in: export them as plain folders or for Paperless-ngx (document_importer).',
+      )}
+    >
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Format">
+          <Field label={t('Format')}>
             <Select value={format} onChange={(e) => setFormat(e.target.value as 'ngx' | 'plain')}>
-              <option value="plain">Folders library/correspondent/year + metadata.json/.csv</option>
+              <option value="plain">{t('Folders library/correspondent/year + metadata.json/.csv')}</option>
               <option value="ngx">Paperless-ngx (document_importer)</option>
             </Select>
           </Field>
-          <Field label="Directory on the server" hint="Below data/exports (a name is enough) or below PAPERLESS_AI_EXPORT_DIR. Empty: data/exports/<format>-<time>. Must be empty.">
+          <Field
+            label={t('Directory on the server')}
+            hint={t(
+              'Below data/exports (a name is enough) or below PAPERLESS_AI_EXPORT_DIR. Empty: data/exports/<format>-<time>. Must be empty.',
+            )}
+          >
             <Input value={directory} placeholder="/exports/archive" onChange={(e) => setDirectory(e.target.value)} />
           </Field>
           {format === 'ngx' && (
-            <Field label="Checksums" hint="As the target Paperless-ngx computes them – its sanity check compares them with the files.">
+            <Field
+              label={t('Checksums')}
+              hint={t('As the target Paperless-ngx computes them – its sanity check compares them with the files.')}
+            >
               <Select value={checksums} onChange={(e) => setChecksums(e.target.value as 'sha256' | 'md5')}>
-                <option value="sha256">SHA-256 (current Paperless-ngx)</option>
-                <option value="md5">MD5 (older Paperless-ngx)</option>
+                <option value="sha256">{t('SHA-256 (current Paperless-ngx)')}</option>
+                <option value="md5">{t('MD5 (older Paperless-ngx)')}</option>
               </Select>
             </Field>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <Button loading={busy} onClick={() => void run()}>
-            Export now
+            {t('Export now')}
           </Button>
           <a className="text-sm text-accent hover:underline" href="/migration">
-            Migration from Paperless-ngx
+            {t('Migration from Paperless-ngx')}
           </a>
         </div>
         {result && (
           <Alert tone="success">
-            {result.documents} document(s), {result.files} file(s), {bytes(result.bytes)} in <code>{result.directory}</code>
+            {tr('{documents} document(s), {files} file(s), {size} in {directory}', {
+              documents: result.documents,
+              files: result.files,
+              size: bytes(result.bytes),
+              directory: <code>{result.directory}</code>,
+            })}
           </Alert>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/** Barcodes on scans, as in Paperless-ngx: separator pages, ASN and TAG barcodes. */
+function BarcodeCard({ draft, set, locked }: { draft: Config; set: (path: string, value: unknown) => void; locked: Locked }) {
+  const bc = draft.archive.builtin.barcodes;
+  const p = (k: string) => `archive.builtin.barcodes.${k}`;
+  const lock = (k: string) => Boolean(locked[p(k)]);
+  return (
+    <Card
+      title={t('Barcodes')}
+      icon={<ScanBarcode className="size-4" />}
+      description={t(
+        'Read barcodes on scanned PDFs and photos – from every intake (upload, watch folders, e-mail, WebDAV, apps). Codes 128, 39, 93, EAN, ITF, QR codes, Data Matrix, PDF417 and Aztec.',
+      )}
+    >
+      <div className="space-y-4">
+        <Switch
+          checked={bc.split}
+          onChange={(v) => set(p('split'), v)}
+          locked={locked[p('split')]}
+          label={t('Split at separator pages')}
+          description={t('Scan a whole stack at once: a sheet with this barcode between two documents starts the next one.')}
+        />
+        {bc.split && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
+              label={t('Text of the separator barcode')}
+              hint={t('PATCHT is the patch code sheet of Paperless-ngx.')}
+              locked={locked[p('separator')]}
+            >
+              <Input
+                value={bc.separator}
+                onChange={(e) => set(p('separator'), e.target.value)}
+                disabled={lock('separator')}
+                className="font-mono"
+              />
+            </Field>
+            <Field label={t('Separator pages')} locked={locked[p('keepSeparatorPages')]}>
+              <Select
+                value={bc.keepSeparatorPages ? 'keep' : 'remove'}
+                onChange={(e) => set(p('keepSeparatorPages'), e.target.value === 'keep')}
+                disabled={lock('keepSeparatorPages')}
+              >
+                <option value="remove">{t('Removed')}</option>
+                <option value="keep">{t('Kept as the first page of the next document')}</option>
+              </Select>
+            </Field>
+          </div>
+        )}
+        <Switch
+          checked={bc.asn}
+          onChange={(v) => set(p('asn'), v)}
+          locked={locked[p('asn')]}
+          label={t('Archive serial numbers (ASN)')}
+          description={
+            bc.split
+              ? t(
+                  'A label like “{prefix}00042” sets the archive serial number 42 – and starts a new document. An ASN that another document has is not used (a note says so).',
+                  { prefix: bc.asnPrefix },
+                )
+              : t(
+                  'A label like “{prefix}00042” sets the archive serial number 42. An ASN that another document has is not used (a note says so).',
+                  { prefix: bc.asnPrefix },
+                )
+          }
+        />
+        {bc.asn && (
+          <Field label={t('ASN prefix')} className="sm:max-w-xs" locked={locked[p('asnPrefix')]}>
+            <Input
+              value={bc.asnPrefix}
+              onChange={(e) => set(p('asnPrefix'), e.target.value)}
+              disabled={lock('asnPrefix')}
+              className="font-mono"
+            />
+          </Field>
+        )}
+        <Switch
+          checked={bc.tags}
+          onChange={(v) => set(p('tags'), v)}
+          locked={locked[p('tags')]}
+          label={t('Tags')}
+          description={t('A barcode like “{prefix}Invoice” adds the tag “Invoice”.', { prefix: bc.tagPrefix })}
+        />
+        {bc.tags && (
+          <Field label={t('Tag prefix')} className="sm:max-w-xs" locked={locked[p('tagPrefix')]}>
+            <Input
+              value={bc.tagPrefix}
+              onChange={(e) => set(p('tagPrefix'), e.target.value)}
+              disabled={lock('tagPrefix')}
+              className="font-mono"
+            />
+          </Field>
+        )}
+        {(bc.split || bc.asn || bc.tags) && (
+          <Field
+            label={t('Pages to read')}
+            hint={t('0: all. Fewer pages are faster when the codes are always at the start.')}
+            className="sm:max-w-xs"
+            locked={locked[p('maxPages')]}
+          >
+            <NumberInput
+              value={bc.maxPages}
+              min={0}
+              max={5000}
+              onChange={(v) => set(p('maxPages'), v)}
+              disabled={lock('maxPages')}
+            />
+          </Field>
         )}
       </div>
     </Card>

@@ -7,6 +7,7 @@ import type { DocumentFilterParams, DocumentRow, DocumentSortKey, DocumentStatus
 import { Badge } from './ui';
 import { cn } from '../lib/format';
 import { useSession } from '../lib/session';
+import { t } from '../lib/i18n';
 
 /** The archive mode and capabilities (null while not configured). */
 export function useArchive() {
@@ -21,19 +22,35 @@ export function DocumentThumb({ id, className, alt = '' }: { id: number; classNa
       {failed ? (
         <FileText className="size-6 text-faint" />
       ) : (
-        <img src={`/api/documents/${id}/thumb`} alt={alt} loading="lazy" className="h-full w-full object-cover object-top" onError={() => setFailed(true)} />
+        <img
+          src={`/api/documents/${id}/thumb`}
+          alt={alt}
+          loading="lazy"
+          className="h-full w-full object-cover object-top"
+          onError={() => setFailed(true)}
+        />
       )}
     </div>
   );
 }
 
-export function TagChips({ ids, name, max = 4, className }: { ids: number[]; name: (id: number) => string; max?: number; className?: string }) {
+export function TagChips({
+  ids,
+  name,
+  max = 4,
+  className,
+}: {
+  ids: number[];
+  name: (id: number) => string;
+  max?: number;
+  className?: string;
+}) {
   if (!ids.length) return null;
   const shown = ids.slice(0, max);
   return (
     <div className={cn('flex flex-wrap gap-1', className)}>
-      {shown.map((t) => (
-        <Badge key={t}>{name(t)}</Badge>
+      {shown.map((tag) => (
+        <Badge key={tag}>{name(tag)}</Badge>
       ))}
       {ids.length > max && <Badge title={ids.slice(max).map(name).join(', ')}>+{ids.length - max}</Badge>}
     </div>
@@ -41,13 +58,15 @@ export function TagChips({ ids, name, max = 4, className }: { ids: number[]; nam
 }
 
 const STATUS: Record<DocumentStatus, { label: string; icon: ReactNode; className: string }> = {
-  processed: { label: 'Analysed by the AI', icon: <CheckCircle2 className="size-4" />, className: 'text-success' },
-  failed: { label: 'Analysis failed', icon: <CircleAlert className="size-4" />, className: 'text-danger' },
-  skipped: { label: 'Skipped', icon: <MinusCircle className="size-4" />, className: 'text-muted' },
+  processed: { label: t('Analysed by the AI'), icon: <CheckCircle2 className="size-4" />, className: 'text-success' },
+  failed: { label: t('Analysis failed'), icon: <CircleAlert className="size-4" />, className: 'text-danger' },
+  skipped: { label: t('Skipped'), icon: <MinusCircle className="size-4" />, className: 'text-muted' },
 };
 
 export function StatusIcon({ status }: { status: DocumentRow['status'] }) {
-  const s = status ? STATUS[status] : { label: 'Not analysed yet', icon: <CircleDashed className="size-4" />, className: 'text-faint' };
+  const s = status
+    ? STATUS[status]
+    : { label: t('Not analysed yet'), icon: <CircleDashed className="size-4" />, className: 'text-faint' };
   return (
     <span title={s.label} aria-label={s.label} className={s.className}>
       {s.icon}
@@ -60,7 +79,23 @@ export interface ListState extends DocumentFilterParams {
   view?: 'table' | 'grid';
 }
 
-const KEYS: (keyof ListState)[] = ['q', 'tags', 'tagsAll', 'tagsNone', 'correspondent', 'documentType', 'storagePath', 'library', 'createdFrom', 'createdTo', 'addedFrom', 'addedTo', 'cf', 'sort', 'view'];
+const KEYS: (keyof ListState)[] = [
+  'q',
+  'tags',
+  'tagsAll',
+  'tagsNone',
+  'correspondent',
+  'documentType',
+  'storagePath',
+  'library',
+  'createdFrom',
+  'createdTo',
+  'addedFrom',
+  'addedTo',
+  'cf',
+  'sort',
+  'view',
+];
 
 export function stateFromSearch(search: string): ListState {
   const p = new URLSearchParams(search);
@@ -105,12 +140,12 @@ export function toggleId(v: string | undefined, id: number): string | undefined 
 }
 
 export const SORT_OPTIONS: { value: DocumentSortKey; label: string }[] = [
-  { value: '-created', label: 'Date (newest)' },
-  { value: 'created', label: 'Date (oldest)' },
-  { value: '-added', label: 'Added (newest)' },
-  { value: 'added', label: 'Added (oldest)' },
-  { value: 'title', label: 'Title (A–Z)' },
-  { value: '-title', label: 'Title (Z–A)' },
-  { value: '-modified', label: 'Last changed' },
-  { value: 'relevance', label: 'Relevance (search)' },
+  { value: '-created', label: t('Date (newest)') },
+  { value: 'created', label: t('Date (oldest)') },
+  { value: '-added', label: t('Added (newest)') },
+  { value: 'added', label: t('Added (oldest)') },
+  { value: 'title', label: t('Title (A–Z)') },
+  { value: '-title', label: t('Title (Z–A)') },
+  { value: '-modified', label: t('Last changed') },
+  { value: 'relevance', label: t('Relevance (search)') },
 ];

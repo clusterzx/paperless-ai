@@ -421,7 +421,8 @@ const MIGRATIONS: Migration[] = [
       const fts = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'lib_fts'").get() as { sql: string } | undefined;
       if (fts && !fts.sql.includes("prefix = '3 4'")) {
         db.exec(`DROP TABLE lib_fts; ${LIB_FTS};`);
-        if (db.prepare('SELECT 1 FROM lib_documents LIMIT 1').get()) db.prepare("INSERT OR REPLACE INTO kv (key, value) VALUES ('archive.fts_rebuild', 'true')").run();
+        if (db.prepare('SELECT 1 FROM lib_documents LIMIT 1').get())
+          db.prepare("INSERT OR REPLACE INTO kv (key, value) VALUES ('archive.fts_rebuild', 'true')").run();
       }
     },
   },
@@ -440,7 +441,10 @@ const MIGRATIONS: Migration[] = [
     name: 'import from Paperless-ngx with new ids',
     // The id of the imported document in the built-in archive when it differs from the ngx id
     // (an import into an archive with documents of its own); NULL = the same id.
-    up: (db) => db.exec('ALTER TABLE migration_items ADD COLUMN local_id INTEGER; CREATE UNIQUE INDEX migration_items_local ON migration_items(local_id) WHERE local_id IS NOT NULL;'),
+    up: (db) =>
+      db.exec(
+        'ALTER TABLE migration_items ADD COLUMN local_id INTEGER; CREATE UNIQUE INDEX migration_items_local ON migration_items(local_id) WHERE local_id IS NOT NULL;',
+      ),
   },
   {
     version: 17,
@@ -521,6 +525,105 @@ const MIGRATIONS: Migration[] = [
           sha256 TEXT NOT NULL,
           updated_at INTEGER NOT NULL
         );
+      `),
+  },
+  {
+    version: 22,
+    name: 'e-mail intake: leave messages untouched',
+    // SQLite cannot change a CHECK constraint: the table is built again (nothing refers to it).
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE intake_mail_accounts_new (
+          id INTEGER PRIMARY KEY,
+          library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          host TEXT NOT NULL,
+          port INTEGER NOT NULL DEFAULT 993,
+          security TEXT NOT NULL DEFAULT 'tls' CHECK (security IN ('tls', 'starttls', 'none')),
+          username TEXT NOT NULL,
+          password_enc TEXT NOT NULL,
+          folders TEXT NOT NULL DEFAULT '["INBOX"]',
+          rules TEXT NOT NULL DEFAULT '[]',
+          -- leave: nothing is changed in the mailbox (opened read-only); the last read UID is remembered
+          after TEXT NOT NULL DEFAULT 'seen' CHECK (after IN ('seen', 'move', 'delete', 'leave')),
+          after_folder TEXT,
+          state TEXT NOT NULL DEFAULT '{}',
+          last_error TEXT,
+          last_checked_at INTEGER,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          skip_existing INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO intake_mail_accounts_new (id, library_id, name, host, port, security, username, password_enc, folders, rules, after, after_folder, state, last_error, last_checked_at, enabled, skip_existing)
+          SELECT id, library_id, name, host, port, security, username, password_enc, folders, rules, after, after_folder, state, last_error, last_checked_at, enabled, skip_existing FROM intake_mail_accounts;
+        DROP TABLE intake_mail_accounts;
+        ALTER TABLE intake_mail_accounts_new RENAME TO intake_mail_accounts;
+      `),
+  },
+  {
+    version: 23,
+    name: 'folder view',
+    up: (db) =>
+      db.exec(`
+        -- Where the folder view put each document's file (no foreign key: a purged document's file
+        -- is removed from the folder view after its row is gone)
+        CREATE TABLE lib_folder_view (
+          document_id INTEGER PRIMARY KEY,
+          rel_path TEXT NOT NULL,
+          -- the path in lower case: file systems that ignore case (SMB, Windows, macOS) see no two alike
+          rel_key TEXT NOT NULL UNIQUE,
+          blob_sha256 TEXT NOT NULL,
+          linked INTEGER NOT NULL DEFAULT 1
+        );
+      `),
+  },
+  {
+    version: 24,
+    name: 'notes on documents',
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE lib_document_notes (
+          id INTEGER PRIMARY KEY,
+          document_id INTEGER NOT NULL REFERENCES lib_documents(id) ON DELETE CASCADE,
+          library_id INTEGER NOT NULL,
+          user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          -- the author's name when the note was imported from Paperless-ngx without a matching account
+          author TEXT,
+          text TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX lib_notes_document ON lib_document_notes(document_id, id);
+      `),
+  },
+  {
+    version: 25,
+    name: 'e-mail accounts with OAuth',
+    up: (db) =>
+      db.exec(`
+        -- password, or microsoft / google (OAuth, XOAUTH2)
+        ALTER TABLE intake_mail_accounts ADD COLUMN auth TEXT NOT NULL DEFAULT 'password';
+        -- refresh and access token (encrypted like the password)
+        ALTER TABLE intake_mail_accounts ADD COLUMN oauth_enc TEXT;
+      `),
+  },
+  {
+    version: 26,
+    name: 'share links',
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE lib_share_links (
+          id INTEGER PRIMARY KEY,
+          -- the secret part of the public address /share/<slug> (random, 32 bytes)
+          slug TEXT NOT NULL UNIQUE,
+          document_id INTEGER NOT NULL REFERENCES lib_documents(id) ON DELETE CASCADE,
+          created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER,
+          -- the archived PDF (if there is one) or the uploaded file
+          file_version TEXT NOT NULL DEFAULT 'archive' CHECK (file_version IN ('archive', 'original')),
+          downloads INTEGER NOT NULL DEFAULT 0,
+          last_access_at INTEGER
+        );
+        CREATE INDEX lib_share_links_document ON lib_share_links(document_id);
       `),
   },
 ];
@@ -645,9 +748,13 @@ export function importLegacyDatabase(db: Db, legacyFile: string): boolean {
           `INSERT INTO usage (created_at, feature, document_id, prompt_tokens, completion_tokens, total_tokens)
            VALUES (?, 'process', ?, ?, ?, ?)`,
         );
-        for (const m of all<{ document_id: number; promptTokens: number; completionTokens: number; totalTokens: number; created_at: string }>(
-          'SELECT * FROM openai_metrics',
-        )) {
+        for (const m of all<{
+          document_id: number;
+          promptTokens: number;
+          completionTokens: number;
+          totalTokens: number;
+          created_at: string;
+        }>('SELECT * FROM openai_metrics')) {
           insert.run(sqliteDate(m.created_at), m.document_id, m.promptTokens ?? 0, m.completionTokens ?? 0, m.totalTokens ?? 0);
           counts.usage++;
         }

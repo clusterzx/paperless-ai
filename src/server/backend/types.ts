@@ -56,7 +56,8 @@ export interface BackendCapabilities {
   manageMetadata: boolean;
 }
 
-export type DocumentOrdering = 'added' | '-added' | 'id' | '-id' | 'created' | '-created' | 'modified' | '-modified' | 'title' | '-title';
+export type DocumentOrdering =
+  'added' | '-added' | 'id' | '-id' | 'created' | '-created' | 'modified' | '-modified' | 'title' | '-title';
 
 export interface DocumentListQuery {
   ids?: number[];
@@ -97,6 +98,8 @@ export interface DocumentFilter {
   documentType?: number | null;
   documentTypes?: number[];
   storagePath?: number | null;
+  /** One of these storage paths. */
+  storagePaths?: number[];
   owner?: number | null;
   createdFrom?: string;
   createdTo?: string;
@@ -122,7 +125,8 @@ export interface DocumentFilter {
   tagged?: boolean;
 }
 
-export type DocumentSort = 'created' | '-created' | 'added' | '-added' | 'title' | '-title' | 'modified' | '-modified' | 'relevance';
+export type DocumentSort =
+  'created' | '-created' | 'added' | '-added' | 'title' | '-title' | 'modified' | '-modified' | 'relevance';
 
 export interface DocumentQuery {
   filter: DocumentFilter;
@@ -231,12 +235,16 @@ export interface IngestHints {
   channelRef?: string;
   /** Extra context for the AI (mail sender, subject …). */
   context?: Record<string, string>;
+  /** Do not read barcodes (the parts of a file split at separator pages, edited PDFs). */
+  noBarcodes?: boolean;
 }
 
 export interface IngestResult {
   /** rejected: refused for good (type, size, rights); failed: a passing error – sending it again can work; queued: taken, stored in the background. */
   status: 'stored' | 'duplicate' | 'rejected' | 'failed' | 'forwarded' | 'queued';
   documentId?: number;
+  /** A file split at separator pages (barcodes): all its documents (documentId is the first). */
+  documentIds?: number[];
   intakeId?: number;
   /** Paperless-ngx consumption task (forwarded uploads). */
   taskId?: string;
@@ -285,7 +293,11 @@ export interface DocumentBackend {
   updateDocument(scope: AccessScope, id: number, patch: DocumentPatch, origin: ChangeOrigin): Promise<ArchiveDocument>;
   /** Move to the trash (built-in) / delete (Paperless-ngx moves it to its trash). */
   deleteDocument(scope: AccessScope, id: number, origin: ChangeOrigin): Promise<void>;
-  download(scope: AccessScope, id: number, opts: { original: boolean; version?: number; signal?: AbortSignal }): Promise<FileData>;
+  download(
+    scope: AccessScope,
+    id: number,
+    opts: { original: boolean; version?: number; signal?: AbortSignal },
+  ): Promise<FileData>;
   thumbnail(scope: AccessScope, id: number): Promise<FileData>;
   /** Link that opens the document in the browser. */
   documentLink(id: number): string;

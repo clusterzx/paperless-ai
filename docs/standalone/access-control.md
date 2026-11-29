@@ -109,6 +109,7 @@ They are never applied to results afterwards in a route.
 | Command palette, document picker, playground | backend search with the scope |
 | SSE (live log, processing status) | document titles only for readable documents; the full log needs admin |
 | Exports, migration assistant | admin, or owner of the exported library |
+| Share links (`/share/<slug>`, public) | created and revoked by editors of the document's library; the slug (32 random bytes) is the only credential and gives one document only, read-only. Resolved with `SYSTEM_SCOPE` only after checking: link exists and has not ended, document not in the trash, library not deleted, `archive.builtin.shareLinks` on. Rate-limited, `no-store`, `Referrer-Policy: no-referrer`, non-PDF files sandboxed like `/api/documents/:id/file` |
 
 **Implemented (M5):** the table above holds, with these notes: history, problems, statistics,
 OCR list and processing status filter through `db/scoped.ts` (`document_id IN (documents of the

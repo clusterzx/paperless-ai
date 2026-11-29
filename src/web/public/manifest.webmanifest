@@ -19,7 +19,9 @@
     "params": {
       "title": "title",
       "text": "text",
-      "files": [{ "name": "file", "accept": ["application/pdf", "image/*", ".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"] }]
+      "files": [
+        { "name": "file", "accept": ["application/pdf", "image/*", ".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"] }
+      ]
     }
   }
 }

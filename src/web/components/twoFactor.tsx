@@ -5,6 +5,7 @@ import { Alert, Badge, Button, Card, Field, Input, Modal, Skeleton, useToast } f
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { formatDate } from '../lib/format';
+import { t } from '../lib/i18n';
 import { localDay } from '@shared/dates';
 
 /** Two-factor authentication of the signed-in user (Settings → Account). */
@@ -30,9 +31,11 @@ export function TwoFactorCard() {
   const s = status.data;
   return (
     <Card
-      title="Two-factor authentication"
+      title={t('Two-factor authentication')}
       icon={<ShieldCheck className="size-4" />}
-      description="A code from an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden …) in addition to your password."
+      description={t(
+        'A code from an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden …) in addition to your password.',
+      )}
       className="max-w-xl"
     >
       {status.error && <Alert tone="danger">{status.error}</Alert>}
@@ -42,29 +45,35 @@ export function TwoFactorCard() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="success">
-              <ShieldCheck className="size-3" /> Enabled
+              <ShieldCheck className="size-3" /> {t('Enabled')}
             </Badge>
-            {s.enabledAt && <span className="text-xs text-muted">since {formatDate(s.enabledAt)}</span>}
+            {s.enabledAt && <span className="text-xs text-muted">{t('since {date}', { date: formatDate(s.enabledAt) })}</span>}
             <Badge tone={s.recoveryCodesLeft <= 3 ? 'warn' : 'neutral'}>
-              {s.recoveryCodesLeft} recovery code{s.recoveryCodesLeft === 1 ? '' : 's'} left
+              {s.recoveryCodesLeft === 1
+                ? t('{n} recovery code left', { n: s.recoveryCodesLeft })
+                : t('{n} recovery codes left', { n: s.recoveryCodesLeft })}
             </Badge>
           </div>
-          {s.recoveryCodesLeft <= 3 && <Alert tone="warn">Only a few recovery codes are left – create new ones and store them in a safe place.</Alert>}
-          <p className="text-xs text-muted">API keys (webhooks, scripts, browser extension) keep working without a code.</p>
+          {s.recoveryCodesLeft <= 3 && (
+            <Alert tone="warn">{t('Only a few recovery codes are left – create new ones and store them in a safe place.')}</Alert>
+          )}
+          <p className="text-xs text-muted">
+            {t('API keys (webhooks, scripts, browser extension) keep working without a code.')}
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button icon={<KeyRound className="size-4" />} onClick={() => setAction('codes')}>
-              New recovery codes
+              {t('New recovery codes')}
             </Button>
             <Button variant="ghost" icon={<ShieldOff className="size-4" />} onClick={() => setAction('disable')}>
-              Switch off
+              {t('Switch off')}
             </Button>
           </div>
         </div>
       ) : (
         <div className="space-y-4">
-          <p className="text-sm text-muted">Not enabled. Signing in needs only your password.</p>
+          <p className="text-sm text-muted">{t('Not enabled. Signing in needs only your password.')}</p>
           <Button variant="primary" icon={<ShieldCheck className="size-4" />} loading={starting} onClick={start}>
-            Set up
+            {t('Set up')}
           </Button>
         </div>
       )}
@@ -84,7 +93,7 @@ export function TwoFactorCard() {
         onDone={(c) => {
           setAction(null);
           if (c) setCodes(c);
-          else toast.success('Two-factor authentication switched off');
+          else toast.success(t('Two-factor authentication switched off'));
           void status.reload();
         }}
       />
@@ -93,7 +102,15 @@ export function TwoFactorCard() {
   );
 }
 
-function SetupModal({ setup, onClose, onEnabled }: { setup: TwoFactorSetup | null; onClose: () => void; onEnabled: (codes: string[]) => void }) {
+function SetupModal({
+  setup,
+  onClose,
+  onEnabled,
+}: {
+  setup: TwoFactorSetup | null;
+  onClose: () => void;
+  onEnabled: (codes: string[]) => void;
+}) {
   const toast = useToast();
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -113,7 +130,7 @@ function SetupModal({ setup, onClose, onEnabled }: { setup: TwoFactorSetup | nul
       const res = await post<{ recoveryCodes: string[] }>('/api/account/2fa/enable', { code, password });
       setCode('');
       setPassword('');
-      toast.success('Two-factor authentication enabled – other sessions were signed out');
+      toast.success(t('Two-factor authentication enabled – other sessions were signed out'));
       onEnabled(res.recoveryCodes);
     } catch (err) {
       setError(errorMessage(err));
@@ -126,21 +143,25 @@ function SetupModal({ setup, onClose, onEnabled }: { setup: TwoFactorSetup | nul
     <Modal
       open={Boolean(setup)}
       onClose={close}
-      title="Set up two-factor authentication"
+      title={t('Set up two-factor authentication')}
       footer={
         <Button variant="primary" loading={busy} disabled={code.trim().length < 6 || !password} onClick={enable}>
-          Enable
+          {t('Enable')}
         </Button>
       }
     >
       {setup && (
         <div className="space-y-4">
-          <p className="text-sm text-muted">1. Scan the QR code with your authenticator app – or enter the key by hand.</p>
+          <p className="text-sm text-muted">{t('1. Scan the QR code with your authenticator app – or enter the key by hand.')}</p>
           <div className="flex flex-wrap items-center gap-4">
-            <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(setup.qrSvg)}`} alt="QR code for the authenticator app" className="size-44 rounded-lg border border-border bg-white" />
+            <img
+              src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(setup.qrSvg)}`}
+              alt={t('QR code for the authenticator app')}
+              className="size-44 rounded-lg border border-border bg-white"
+            />
             <div className="min-w-0 space-y-1">
-              <div className="text-xs text-muted">Key</div>
-              <code className="block font-mono text-sm break-all" aria-label="Secret key">
+              <div className="text-xs text-muted">{t('Key')}</div>
+              <code className="block font-mono text-sm break-all" aria-label={t('Secret key')}>
                 {setup.secret.match(/.{1,4}/g)?.join(' ')}
               </code>
               <Button
@@ -149,23 +170,35 @@ function SetupModal({ setup, onClose, onEnabled }: { setup: TwoFactorSetup | nul
                 icon={<Copy className="size-3.5" />}
                 onClick={() =>
                   navigator.clipboard.writeText(setup.secret).then(
-                    () => toast.success('Key copied'),
-                    () => toast.error('Copying failed'),
+                    () => toast.success(t('Key copied')),
+                    () => toast.error(t('Copying failed')),
                   )
                 }
               >
-                Copy key
+                {t('Copy key')}
               </Button>
             </div>
           </div>
-          <p className="text-sm text-muted">2. Enter the 6-digit code the app shows and your password.</p>
+          <p className="text-sm text-muted">{t('2. Enter the 6-digit code the app shows and your password.')}</p>
           {error && <Alert tone="danger">{error}</Alert>}
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Code from the app">
-              <Input autoComplete="one-time-code" inputMode="numeric" placeholder="123456" maxLength={7} value={code} onChange={(e) => setCode(e.target.value)} />
+            <Field label={t('Code from the app')}>
+              <Input
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                placeholder="123456"
+                maxLength={7}
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
             </Field>
-            <Field label="Current password">
-              <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            <Field label={t('Current password')}>
+              <Input
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
             </Field>
           </div>
         </div>
@@ -175,7 +208,15 @@ function SetupModal({ setup, onClose, onEnabled }: { setup: TwoFactorSetup | nul
 }
 
 /** Password and a code (or recovery code) before switching off or replacing the recovery codes. */
-function ConfirmModal({ action, onClose, onDone }: { action: 'disable' | 'codes' | null; onClose: () => void; onDone: (codes: string[] | null) => void }) {
+function ConfirmModal({
+  action,
+  onClose,
+  onDone,
+}: {
+  action: 'disable' | 'codes' | null;
+  onClose: () => void;
+  onDone: (codes: string[] | null) => void;
+}) {
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -209,25 +250,41 @@ function ConfirmModal({ action, onClose, onDone }: { action: 'disable' | 'codes'
     <Modal
       open={action !== null}
       onClose={close}
-      title={action === 'codes' ? 'New recovery codes' : 'Switch off two-factor authentication?'}
+      title={action === 'codes' ? t('New recovery codes') : t('Switch off two-factor authentication?')}
       footer={
-        <Button variant={action === 'disable' ? 'danger' : 'primary'} loading={busy} disabled={code.trim().length < 6 || !password} onClick={submit}>
-          {action === 'codes' ? 'Create new codes' : 'Switch off'}
+        <Button
+          variant={action === 'disable' ? 'danger' : 'primary'}
+          loading={busy}
+          disabled={code.trim().length < 6 || !password}
+          onClick={submit}
+        >
+          {action === 'codes' ? t('Create new codes') : t('Switch off')}
         </Button>
       }
     >
       <div className="space-y-4">
         <p className="text-sm text-muted">
-          {action === 'codes' ? 'The old recovery codes stop working.' : 'Signing in will need only your password again.'} Confirm with your password and a code from the app (or a recovery
-          code).
+          {action === 'codes' ? t('The old recovery codes stop working.') : t('Signing in will need only your password again.')}{' '}
+          {t('Confirm with your password and a code from the app (or a recovery code).')}
         </p>
         {error && <Alert tone="danger">{error}</Alert>}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Code">
-            <Input autoComplete="one-time-code" placeholder="123456" maxLength={40} value={code} onChange={(e) => setCode(e.target.value)} />
+          <Field label={t('Code')}>
+            <Input
+              autoComplete="one-time-code"
+              placeholder="123456"
+              maxLength={40}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
           </Field>
-          <Field label="Current password">
-            <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <Field label={t('Current password')}>
+            <Input
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
           </Field>
         </div>
       </div>
@@ -237,7 +294,9 @@ function ConfirmModal({ action, onClose, onDone }: { action: 'disable' | 'codes'
 
 function RecoveryCodesModal({ codes, onClose }: { codes: string[] | null; onClose: () => void }) {
   const toast = useToast();
-  const text = codes ? `Paperless-AI recovery codes (${localDay()})\nEach code works once.\n\n${codes.join('\n')}\n` : '';
+  const text = codes
+    ? `${t('Paperless-AI recovery codes ({date})', { date: localDay() })}\n${t('Each code works once.')}\n\n${codes.join('\n')}\n`
+    : '';
   const download = () => {
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     const a = document.createElement('a');
@@ -250,16 +309,20 @@ function RecoveryCodesModal({ codes, onClose }: { codes: string[] | null; onClos
     <Modal
       open={Boolean(codes)}
       onClose={onClose}
-      title="Your recovery codes"
+      title={t('Your recovery codes')}
       footer={
         <Button variant="primary" onClick={onClose}>
-          I have stored them
+          {t('I have stored them')}
         </Button>
       }
     >
       <div className="space-y-4">
-        <Alert tone="warn">Store these codes in a safe place (password manager, printout). They are shown only now. Each code signs you in once if your phone is not at hand.</Alert>
-        <ul className="grid grid-cols-2 gap-2 font-mono text-sm" aria-label="Recovery codes">
+        <Alert tone="warn">
+          {t(
+            'Store these codes in a safe place (password manager, printout). They are shown only now. Each code signs you in once if your phone is not at hand.',
+          )}
+        </Alert>
+        <ul className="grid grid-cols-2 gap-2 font-mono text-sm" aria-label={t('Recovery codes')}>
           {codes?.map((c) => (
             <li key={c} className="rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-center">
               {c}
@@ -272,15 +335,15 @@ function RecoveryCodesModal({ codes, onClose }: { codes: string[] | null; onClos
             icon={<Copy className="size-3.5" />}
             onClick={() =>
               navigator.clipboard.writeText(text).then(
-                () => toast.success('Recovery codes copied'),
-                () => toast.error('Copying failed'),
+                () => toast.success(t('Recovery codes copied')),
+                () => toast.error(t('Copying failed')),
               )
             }
           >
-            Copy
+            {t('Copy')}
           </Button>
           <Button size="sm" icon={<Download className="size-3.5" />} onClick={download}>
-            Download
+            {t('Download')}
           </Button>
         </div>
       </div>

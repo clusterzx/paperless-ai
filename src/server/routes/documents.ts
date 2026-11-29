@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
@@ -17,6 +18,8 @@ import type {
 } from '../../shared/api.js';
 import { documentFilterParams, documentSort, parseDocumentFilter, toRow, type FileChecksums } from '../http/documentQuery.js';
 import { LocalBackend } from '../archive/backend.js';
+import { safeZipName, ZipWriter } from '../util/zip.js';
+import { describeError } from '../util/http.js';
 import { applySearchSyntax } from '../http/searchSyntax.js';
 import { canEdit, hasScope, roleIn, userIdOf, type AccessScope } from '../access/scope.js';
 import { badRequest, HttpProblem } from '../http/helpers.js';
@@ -46,6 +49,9 @@ function summary(d: ArchiveDocument): DocumentSummary {
   };
 }
 
+/** Most documents in one ZIP download. */
+export const MAX_ZIP_DOCUMENTS = 1000;
+
 /** If-None-Match: one of the listed ETags (weak or strong) or `*`. */
 export function etagMatches(header: string | string[] | undefined, sha256: string): boolean {
   if (!header) return false;
@@ -73,6 +79,7 @@ export const documentRoutes =
       url: ctx.documentLink(d.id),
       current_version: d.current_version,
       has_archive: Boolean(d.archived_file_name),
+      ...(d.library_id != null ? { note_count: Array.isArray(d.notes) ? d.notes.length : 0 } : {}),
       role: scope.libraries && d.library_id != null ? roleIn(scope, d.library_id) : null,
     });
 
@@ -155,6 +162,64 @@ export const documentRoutes =
     );
 
     app.get(
+      '/api/documents/download',
+      {
+        schema: {
+          description:
+            `Several documents as one ZIP file, streamed: \`ids\` (comma-separated) or the filters of the list (all matching documents), at most ${MAX_ZIP_DOCUMENTS}. ` +
+            'Default: the archived PDF where there is one (as `/file`), `original=true` for the uploaded files. Documents that cannot be read are listed in `_errors.txt`.',
+          querystring: documentFilterParams.extend({
+            ids: z.string().regex(/^\d+(,\d+)*$/).max(20_000).optional(),
+            original: z.stringbool().default(false),
+          }),
+        },
+      },
+      async (req, reply) => {
+        const { ids: idList, original, ...rest } = req.query;
+        const filter = (await applySearchSyntax(ctx, req.access!, parseDocumentFilter(rest))).filter;
+        const hasFilter = Object.keys(filter).length > 0;
+        if (!idList && !hasFilter) throw badRequest('Choose the documents: ids, or the filters of the list');
+        const backend = ctx.backend(req.access!);
+        const ids = idList ? [...new Set(idList.split(',').map(Number))] : await backend.documentIds(filter);
+        if (!ids.length) throw badRequest('No documents match');
+        if (ids.length > MAX_ZIP_DOCUMENTS) throw badRequest(`At most ${MAX_ZIP_DOCUMENTS} documents can be downloaded at once – ${ids.length} were chosen`);
+
+        const zip = new ZipWriter();
+        const used = new Set<string>();
+        const errors: string[] = [];
+        async function* files() {
+          for (const id of ids) {
+            if (req.raw.destroyed) return;
+            try {
+              const doc = await backend.getDocument(id);
+              const file = await backend.download(doc.id, { original });
+              let name = safeZipName(file.filename ?? doc.original_file_name ?? '', `document-${doc.id}`);
+              if (/^application\/pdf/i.test(file.contentType) && !/\.pdf$/i.test(name)) name += '.pdf';
+              if (used.has(name.toLowerCase())) name = `${doc.id}-${name}`;
+              if (!zip.fits(name, file.data.byteLength)) {
+                errors.push(`${id}: left out – the ZIP file would exceed 4 GB`);
+                continue;
+              }
+              used.add(name.toLowerCase());
+              const modified = new Date(doc.created_date ?? doc.created ?? doc.added ?? Date.now());
+              for (const part of zip.entry({ name, data: file.data, modified })) yield part;
+            } catch (err) {
+              errors.push(`${id}: ${describeError(err)}`);
+            }
+          }
+          if (errors.length) for (const part of zip.entry({ name: '_errors.txt', data: Buffer.from(`${errors.join('\n')}\n`) })) yield part;
+          yield zip.finish();
+        }
+        const day = new Date().toISOString().slice(0, 10);
+        return reply
+          .header('Content-Type', 'application/zip')
+          .header('Content-Disposition', `attachment; filename="documents-${day}.zip"`)
+          .header('Cache-Control', 'no-store')
+          .send(Readable.from(files()));
+      },
+    );
+
+    app.get(
       '/api/documents/facets',
       { schema: { description: 'Number of documents per tag, correspondent and type within the filter.', querystring: documentFilterParams } },
       async (req): Promise<DocumentFacetsResponse> => ctx.backend(req.access!).facets((await applySearchSyntax(ctx, req.access!, parseDocumentFilter(req.query))).filter),
@@ -185,6 +250,8 @@ export const documentRoutes =
             customFields: z.array(z.object({ field_name: z.string().max(128), value: z.string().max(10_000) })).max(100).optional(),
             archiveSerialNumber: z.number().int().min(0).nullable().optional(),
             libraryId: z.number().int().positive().optional(),
+            /** Built-in archive: id of a storage path of the document's library (folder view), null = none. */
+            storagePath: z.number().int().positive().nullable().optional(),
           }),
         },
       },
@@ -198,6 +265,10 @@ export const documentRoutes =
         if (req.body.libraryId !== undefined && req.body.libraryId !== doc.library_id) {
           if (!backend.capabilities.libraries) throw badRequest('This archive has no libraries');
           plan.patch.library_id = req.body.libraryId;
+        }
+        if (req.body.storagePath !== undefined && req.body.storagePath !== (doc.storage_path ?? null)) {
+          if (!backend.capabilities.libraries) throw badRequest('Storage paths are set in Paperless-ngx');
+          plan.patch.storage_path = req.body.storagePath;
         }
         const userId = userIdOf(req.access!);
         const updated = await applyPlannedUpdate(ctx, doc, plan, { source: 'edit', origin: { actor: 'user', actorId: userId }, scope: req.access! });

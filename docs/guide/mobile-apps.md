@@ -45,7 +45,7 @@ Other clients of the Paperless-ngx API should work as far as they use the parts 
 | Permissions | your roles in the libraries: viewers see, editors change |
 | New tags, correspondents, types, custom fields | created in your default library |
 
-Not available (empty lists or a clear message in the app): storage paths, saved views, notes, inbox tags, mail accounts and rules, workflows of Paperless-ngx, share links, owners and permissions per document, suggestions of the Paperless-ngx classifier. The AI analysis of Paperless-AI runs as usual for uploaded documents.
+Storage paths (they place files in the [folder view](built-in-archive.md#folder-view)), notes and [share links](built-in-archive.md#share-links) work. Not available (empty lists or a clear message in the app): saved views, inbox tags, mail accounts and rules, workflows of Paperless-ngx, owners and permissions per document, suggestions of the Paperless-ngx classifier. The AI analysis of Paperless-AI runs as usual for uploaded documents.
 
 ## Behind the scenes
 

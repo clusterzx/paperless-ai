@@ -1,6 +1,6 @@
 {
   "name": "paperless-ai",
-  "version": "4.8.0",
+  "version": "4.8.1",
   "description": "AI-powered document classification, tagging and RAG chat for Paperless-ngx",
   "type": "module",
   "bin": {
@@ -67,7 +67,8 @@
     "pino": "^10.3.1",
     "quickjs-emscripten-core": "^0.32.0",
     "uqr": "^0.1.3",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "zxing-wasm": "^3.1.8"
   },
   "optionalDependencies": {
     "@huggingface/transformers": "^4.3.0",

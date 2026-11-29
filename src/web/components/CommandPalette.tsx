@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CornerDownLeft, FileSearch, MessageSquareText, Monitor, Moon, ScanSearch, Search, Sparkles, Sun } from 'lucide-react';
 import { cn } from '../lib/format';
+import { t } from '../lib/i18n';
 import { useTheme } from '../lib/session';
 import { useDialog } from './ui';
 
@@ -64,25 +65,65 @@ export function CommandPalette({
     const docId = /^#?(\d{1,9})$/.exec(q)?.[1];
     if (docId) {
       out.push(
-        { id: 'doc-chat', group: `Document #${docId}`, label: `Chat with document #${docId}`, icon: <MessageSquareText />, run: () => navigate(`/documents/${docId}?tab=chat`) },
-        { id: 'doc-review', group: `Document #${docId}`, label: `Review document #${docId}`, icon: <FileSearch />, run: () => navigate(`/review?doc=${docId}`) },
+        {
+          id: 'doc-chat',
+          group: t('Document #{id}', { id: docId }),
+          label: t('Chat with document #{id}', { id: docId }),
+          icon: <MessageSquareText />,
+          run: () => navigate(`/documents/${docId}?tab=chat`),
+        },
+        {
+          id: 'doc-review',
+          group: t('Document #{id}', { id: docId }),
+          label: t('Review document #{id}', { id: docId }),
+          icon: <FileSearch />,
+          run: () => navigate(`/review?doc=${docId}`),
+        },
       );
     }
     const actions: Command[] = [
-      { id: 'scan', group: 'Actions', label: 'Scan for new documents', keywords: 'process now run', icon: <ScanSearch />, run: onScan },
-      { id: 'light', group: 'Actions', label: 'Light theme', keywords: 'appearance mode', icon: <Sun />, run: () => setTheme('light') },
-      { id: 'dark', group: 'Actions', label: 'Dark theme', keywords: 'appearance mode night', icon: <Moon />, run: () => setTheme('dark') },
-      { id: 'system', group: 'Actions', label: 'System theme', keywords: 'appearance mode auto', icon: <Monitor />, run: () => setTheme('system') },
+      {
+        id: 'scan',
+        group: t('Actions'),
+        label: t('Scan for new documents'),
+        keywords: 'process now run',
+        icon: <ScanSearch />,
+        run: onScan,
+      },
+      {
+        id: 'light',
+        group: t('Actions'),
+        label: t('Light theme'),
+        keywords: 'appearance mode',
+        icon: <Sun />,
+        run: () => setTheme('light'),
+      },
+      {
+        id: 'dark',
+        group: t('Actions'),
+        label: t('Dark theme'),
+        keywords: 'appearance mode night',
+        icon: <Moon />,
+        run: () => setTheme('dark'),
+      },
+      {
+        id: 'system',
+        group: t('Actions'),
+        label: t('System theme'),
+        keywords: 'appearance mode auto',
+        icon: <Monitor />,
+        run: () => setTheme('system'),
+      },
     ];
     out.push(...pages.filter((c) => matches(c, q)), ...actions.filter((c) => matches(c, q)));
     // A question: offered after matching pages and actions (first when nothing else matches).
     if (rag && q.length > 2 && !docId) {
       out.push({
         id: 'ask',
-        group: 'Ask your archive',
-        label: `“${q}”`,
+        group: t('Ask your archive'),
+        label: t('“{q}”', { q }),
         icon: <Sparkles />,
-        hint: 'Ask',
+        hint: t('Ask'),
         run: () => navigate(`/ask?q=${encodeURIComponent(q)}`),
       });
     }
@@ -105,12 +146,15 @@ export function CommandPalette({
   let lastGroup = '';
   return createPortal(
     <div className="fixed inset-0 z-[55] flex items-start justify-center px-4 pt-[12vh]">
-      <div className="animate-backdrop absolute inset-0 bg-[rgb(10_10_20/0.3)] backdrop-blur-[3px] dark:bg-black/60" onClick={onClose} />
+      <div
+        className="animate-backdrop absolute inset-0 bg-[rgb(10_10_20/0.3)] backdrop-blur-[3px] dark:bg-black/60"
+        onClick={onClose}
+      />
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
-        aria-label="Command menu"
+        aria-label={t('Command menu')}
         tabIndex={-1}
         className="animate-pop relative w-full max-w-xl overflow-hidden rounded-2xl border border-border bg-surface shadow-pop outline-none"
       >
@@ -132,8 +176,12 @@ export function CommandPalette({
                 run(commands[active]);
               }
             }}
-            placeholder={rag ? 'Search pages and actions, type a document number or ask a question…' : 'Search pages and actions or type a document number…'}
-            aria-label="Command"
+            placeholder={
+              rag
+                ? t('Search pages and actions, type a document number or ask a question…')
+                : t('Search pages and actions or type a document number…')
+            }
+            aria-label={t('Command')}
             role="combobox"
             aria-expanded="true"
             aria-controls="command-list"
@@ -143,13 +191,15 @@ export function CommandPalette({
           <span className="kbd">Esc</span>
         </div>
         <div ref={listRef} id="command-list" role="listbox" className="max-h-[min(60vh,420px)] overflow-y-auto p-2">
-          {!commands.length && <div className="px-3 py-8 text-center text-sm text-muted">Nothing found.</div>}
+          {!commands.length && <div className="px-3 py-8 text-center text-sm text-muted">{t('Nothing found.')}</div>}
           {commands.map((c, i) => {
             const header = c.group !== lastGroup ? c.group : null;
             lastGroup = c.group;
             return (
               <div key={c.id}>
-                {header && <div className="px-3 pt-2.5 pb-1.5 text-[11px] font-medium tracking-wide text-faint uppercase">{header}</div>}
+                {header && (
+                  <div className="px-3 pt-2.5 pb-1.5 text-[11px] font-medium tracking-wide text-faint uppercase">{header}</div>
+                )}
                 <button
                   id={`command-${c.id}`}
                   role="option"
@@ -175,10 +225,10 @@ export function CommandPalette({
         <div className="flex items-center gap-4 border-t border-border bg-surface-2/70 px-4 py-2.5 text-[11.5px] text-faint">
           <span className="flex items-center gap-1.5">
             <span className="kbd">↑</span>
-            <span className="kbd">↓</span> navigate
+            <span className="kbd">↓</span> {t('navigate')}
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="kbd">↵</span> open
+            <span className="kbd">↵</span> {t('open')}
           </span>
         </div>
       </div>

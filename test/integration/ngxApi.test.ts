@@ -126,7 +126,7 @@ describe('signing in like the apps', () => {
     expect((await get('/ngx/api/logs/paperless/', pp())).json()).toEqual([]);
     expect((await get('/ngx/api/logs/other/', pp())).statusCode).toBe(404);
     expect((await get('/ngx/api/profile/social_account_providers/', pp())).json()).toEqual([]);
-    expect((await get('/ngx/api/ui_settings/', pp())).json().settings.notes_enabled).toBe(false);
+    expect((await get('/ngx/api/ui_settings/', pp())).json().settings.notes_enabled).toBe(true);
 
     // New tags with their parent, new select fields with their options.
     const parent = (await h.inject({ method: 'POST', url: '/ngx/api/tags/', headers: pp(), payload: { name: 'Finanzen', color: '#00ff00' } })).json();
@@ -193,6 +193,24 @@ describe('signing in like the apps', () => {
     expect(asMia.results.find((u) => u.username === 'admin')?.email).toBe('');
     expect((await get('/ngx/api/config/')).json()).toHaveLength(1);
     expect((await get('/ngx/api/remote_version/')).json()).toEqual({ version: expect.stringMatching(/^v\d/), update_available: false });
+  });
+});
+
+describe('storage paths', () => {
+  it('lists, creates and sets storage paths as Paperless-ngx', async () => {
+    const id = await addDocument('Steuerbescheid', 'Finanzamt Steuerbescheid 2024');
+    const created = await h.inject({ method: 'POST', url: '/ngx/api/storage_paths/', headers: auth(), payload: { name: 'Steuer', path: 'Steuer/{{ created_year }}/{{ title }}' } });
+    expect(created.statusCode, created.body).toBe(201);
+    const sp = created.json() as { id: number; path: string };
+    expect(sp.path).toBe('Steuer/{{ created_year }}/{{ title }}');
+    expect((await get('/ngx/api/storage_paths/')).json().results).toEqual([expect.objectContaining({ id: sp.id, name: 'Steuer', document_count: 0 })]);
+    expect((await h.inject({ method: 'PATCH', url: `/ngx/api/documents/${id}/`, headers: auth(), payload: { storage_path: sp.id } })).json().storage_path).toBe(sp.id);
+    expect((await get(`/ngx/api/documents/?storage_path__id=${sp.id}`)).json().count).toBe(1);
+    expect((await get('/ngx/api/documents/?storage_path__isnull=1')).json().count).toBe(0);
+    const bulk = await h.inject({ method: 'POST', url: '/ngx/api/documents/bulk_edit/', headers: auth(), payload: { documents: [id], method: 'set_storage_path', parameters: { storage_path: null } } });
+    expect(bulk.statusCode, bulk.body).toBe(200);
+    expect((await get(`/ngx/api/documents/${id}/`)).json().storage_path).toBeNull();
+    expect((await h.inject({ method: 'DELETE', url: `/ngx/api/storage_paths/${sp.id}/`, headers: auth() })).statusCode).toBe(204);
   });
 });
 

@@ -8,7 +8,8 @@ import type { DocumentVersionInfo, TextDiffLine, UploadResult } from '@shared/ap
 import { Alert, Badge, Button, EmptyState, Field, Input, Select, Skeleton, useConfirm, useToast } from './ui';
 import { del, errorMessage, get, post, postForm } from '../lib/api';
 import { useAsync } from '../lib/hooks';
-import { cn, formatDate, timeAgo } from '../lib/format';
+import { cn, formatDate, formatNumber, timeAgo } from '../lib/format';
+import { t } from '../lib/i18n';
 
 function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -66,25 +67,29 @@ export function VersionsPanel({
       form.append('file', file, file.name);
       const res = await postForm<{ results: UploadResult[] }>(`/api/documents/${docId}/versions`, form);
       const r = res.results[0];
-      if (r?.status !== 'stored') throw new Error(r?.reason ?? `The file was not added (${r?.status ?? 'no result'})`);
+      if (r?.status !== 'stored')
+        throw new Error(r?.reason ?? t('The file was not added ({status})', { status: r?.status ?? t('no result') }));
       setFile(null);
       setComment('');
       if (fileRef.current) fileRef.current.value = '';
-    }, 'New version added');
+    }, t('New version added'));
 
   const activate = (v: DocumentVersionInfo) =>
-    run(() => post(`/api/documents/${docId}/versions/${v.version}/activate`), `Version ${v.version} is current now`);
+    run(
+      () => post(`/api/documents/${docId}/versions/${v.version}/activate`),
+      t('Version {version} is current now', { version: v.version }),
+    );
   const remove = async (v: DocumentVersionInfo) => {
     if (
       !(await confirm({
-        title: `Delete version ${v.version}?`,
-        message: 'The file of this version and its text are removed. The other versions stay.',
-        confirmLabel: 'Delete version',
+        title: t('Delete version {version}?', { version: v.version }),
+        message: t('The file of this version and its text are removed. The other versions stay.'),
+        confirmLabel: t('Delete version'),
         danger: true,
       }))
     )
       return;
-    await run(() => del(`/api/documents/${docId}/versions/${v.version}`), `Version ${v.version} deleted`);
+    await run(() => del(`/api/documents/${docId}/versions/${v.version}`), t('Version {version} deleted', { version: v.version }));
   };
 
   if (versions.error) return <Alert tone="danger">{versions.error}</Alert>;
@@ -93,7 +98,7 @@ export function VersionsPanel({
   return (
     <div className="space-y-5">
       {list.length === 0 ? (
-        <EmptyState icon={<Layers className="size-6" />} title="No versions" />
+        <EmptyState icon={<Layers className="size-6" />} title={t('No versions')} />
       ) : (
         <ol className="divide-y divide-border rounded-xl border border-border">
           {list.map((v) => (
@@ -103,18 +108,20 @@ export function VersionsPanel({
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate font-medium text-fg">{v.filename ?? `Version ${v.version}`}</span>
+                  <span className="truncate font-medium text-fg">
+                    {v.filename ?? t('Version {version}', { version: v.version })}
+                  </span>
                   {v.current && (
                     <Badge tone="success">
-                      <CheckCircle2 className="mr-1 size-3" /> current
+                      <CheckCircle2 className="mr-1 size-3" /> {t('current')}
                     </Badge>
                   )}
                 </div>
                 <div className="text-xs text-muted">
                   {formatDate(v.createdAt, true)} · {timeAgo(v.createdAt)}
                   {v.createdBy ? ` · ${v.createdBy}` : ''} · {size(v.size)}
-                  {v.pages ? ` · ${v.pages} page${v.pages === 1 ? '' : 's'}` : ''}
-                  {v.textLength != null ? ` · ${v.textLength.toLocaleString()} characters of text` : ''}
+                  {v.pages ? ` · ${v.pages === 1 ? t('{n} page', { n: v.pages }) : t('{n} pages', { n: v.pages })}` : ''}
+                  {v.textLength != null ? ` · ${t('{n} characters of text', { n: formatNumber(v.textLength) })}` : ''}
                 </div>
                 {v.comment && <div className="mt-0.5 text-sm text-fg">{v.comment}</div>}
                 <div className="-ml-2 mt-1 flex flex-wrap gap-1">
@@ -122,7 +129,7 @@ export function VersionsPanel({
                     className="inline-flex items-center rounded-lg px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-fg"
                     href={`/api/documents/${docId}/file?original=true&inline=false&version=${v.version}`}
                   >
-                    <Download className="mr-1 size-3.5" /> File
+                    <Download className="mr-1 size-3.5" /> {t('File')}
                   </a>
                   {withPdf.has(v.version) && (
                     <a
@@ -134,7 +141,7 @@ export function VersionsPanel({
                   )}
                   {canEdit && !v.current && (
                     <Button size="sm" variant="ghost" disabled={busy} onClick={() => activate(v)}>
-                      Make current
+                      {t('Make current')}
                     </Button>
                   )}
                   {isOwner && !v.current && list.length > 1 && (
@@ -144,9 +151,9 @@ export function VersionsPanel({
                       disabled={busy}
                       icon={<Trash2 className="size-3.5" />}
                       onClick={() => remove(v)}
-                      aria-label={`Delete version ${v.version}`}
+                      aria-label={t('Delete version {version}', { version: v.version })}
                     >
-                      Delete
+                      {t('Delete')}
                     </Button>
                   )}
                 </div>
@@ -158,7 +165,7 @@ export function VersionsPanel({
 
       {list.length > 1 && (
         <div className="flex flex-wrap items-end gap-2">
-          <Field label="Compare version" className="w-32">
+          <Field label={t('Compare version')} className="w-32">
             <Select
               value={compare?.from ?? list[1].version}
               onChange={(e) => setCompare({ from: Number(e.target.value), to: compare?.to ?? list[0].version })}
@@ -170,7 +177,7 @@ export function VersionsPanel({
               ))}
             </Select>
           </Field>
-          <Field label="with" className="w-32">
+          <Field label={t('with')} className="w-32">
             <Select
               value={compare?.to ?? list[0].version}
               onChange={(e) => setCompare({ from: compare?.from ?? list[1].version, to: Number(e.target.value) })}
@@ -186,7 +193,7 @@ export function VersionsPanel({
             icon={<FileDiff className="size-4" />}
             onClick={() => setCompare({ from: compare?.from ?? list[1].version, to: compare?.to ?? list[0].version })}
           >
-            Compare
+            {t('Compare')}
           </Button>
         </div>
       )}
@@ -194,22 +201,27 @@ export function VersionsPanel({
 
       {canEdit && (
         <div className="space-y-3 rounded-xl border border-dashed border-border p-4">
-          <div className="text-sm font-medium text-fg">Upload a new version</div>
+          <div className="text-sm font-medium text-fg">{t('Upload a new version')}</div>
           <p className="text-xs text-muted">
-            The new file becomes the current version. Title, tags and the other details stay; the text is read again.
+            {t('The new file becomes the current version. Title, tags and the other details stay; the text is read again.')}
           </p>
           <input
             ref={fileRef}
             type="file"
-            aria-label="File of the new version"
+            aria-label={t('File of the new version')}
             className="block w-full text-sm text-muted file:mr-3 file:rounded-lg file:border-0 file:bg-surface-2 file:px-3 file:py-1.5 file:text-sm file:text-fg"
             onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
-          <Field label="Comment (optional)">
-            <Input value={comment} maxLength={500} placeholder="e.g. signed copy" onChange={(e) => setComment(e.target.value)} />
+          <Field label={t('Comment (optional)')}>
+            <Input
+              value={comment}
+              maxLength={500}
+              placeholder={t('e.g. signed copy')}
+              onChange={(e) => setComment(e.target.value)}
+            />
           </Field>
           <Button variant="primary" icon={<Upload className="size-4" />} disabled={!file || busy} onClick={upload}>
-            Add version
+            {t('Add version')}
           </Button>
         </div>
       )}
@@ -237,17 +249,21 @@ function TextDiff({ docId, from, to }: { docId: number; from: number; to: number
     <div className="space-y-2">
       <div className="flex items-center justify-between text-xs text-muted">
         <span>
-          Version {from} → {to}: {changed ? `${changed} changed line${changed === 1 ? '' : 's'}` : 'the same text'}
+          {changed === 0
+            ? t('Version {from} → {to}: the same text', { from, to })
+            : changed === 1
+              ? t('Version {from} → {to}: {n} changed line', { from, to, n: changed })
+              : t('Version {from} → {to}: {n} changed lines', { from, to, n: changed })}
         </span>
         {changed > 0 && (
           <button type="button" className="hover:text-fg" onClick={() => setShowAll((x) => !x)}>
-            {showAll ? 'Only changes' : 'Whole text'}
+            {showAll ? t('Only changes') : t('Whole text')}
           </button>
         )}
       </div>
       <pre
         className="max-h-[45vh] overflow-auto rounded-xl border border-border bg-surface-2 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap"
-        aria-label="Text differences"
+        aria-label={t('Text differences')}
       >
         {lines.map((l, i) =>
           showAll || !changed || near.has(i) ? (

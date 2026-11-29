@@ -36,6 +36,7 @@ import type { ProcessingStatus, SavedView } from '@shared/api';
 import { searchFromState } from './documents';
 import { errorMessage, get, post } from '../lib/api';
 import { cn } from '../lib/format';
+import { lang, LANGUAGES, setLanguage, t } from '../lib/i18n';
 import { hasUnsavedChanges, useInterval } from '../lib/hooks';
 import { ACCENTS, clearUserData, useAccent, useSession, useTheme, type ThemePref } from '../lib/session';
 import { Wordmark } from './Brand';
@@ -61,16 +62,24 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 function ThemeSwitcher() {
   const [pref, setPref] = useTheme();
   const options: { value: ThemePref; icon: ReactNode; label: string }[] = [
-    { value: 'light', icon: <Sun className="size-3.5" />, label: 'Light' },
-    { value: 'system', icon: <Monitor className="size-3.5" />, label: 'System' },
-    { value: 'dark', icon: <Moon className="size-3.5" />, label: 'Dark' },
+    { value: 'light', icon: <Sun className="size-3.5" />, label: t('Light') },
+    { value: 'system', icon: <Monitor className="size-3.5" />, label: t('System') },
+    { value: 'dark', icon: <Moon className="size-3.5" />, label: t('Dark') },
   ];
   return (
     <div
       className="flex rounded-[10px] bg-surface-3/70 p-[3px]"
       role="radiogroup"
-      aria-label="Theme"
-      onKeyDown={(e) => rovingKeyDown(e, options.map((o) => o.value), pref, setPref, true)}
+      aria-label={t('Theme')}
+      onKeyDown={(e) =>
+        rovingKeyDown(
+          e,
+          options.map((o) => o.value),
+          pref,
+          setPref,
+          true,
+        )
+      }
     >
       {options.map((o) => (
         <button
@@ -96,7 +105,19 @@ function ThemeSwitcher() {
 function AccentPicker() {
   const [accent, setAccent] = useAccent();
   return (
-    <div className="flex items-center gap-2" role="radiogroup" aria-label="Accent colour" onKeyDown={(e) => rovingKeyDown(e, ACCENTS.map((a) => a.id), accent, setAccent)}>
+    <div
+      className="flex items-center gap-2"
+      role="radiogroup"
+      aria-label={t('Accent colour')}
+      onKeyDown={(e) =>
+        rovingKeyDown(
+          e,
+          ACCENTS.map((a) => a.id),
+          accent,
+          setAccent,
+        )
+      }
+    >
       {ACCENTS.map((a) => (
         <button
           key={a.id}
@@ -119,6 +140,33 @@ function AccentPicker() {
   );
 }
 
+/** The language of the interface (the page loads again in it). */
+function LanguagePicker() {
+  return (
+    <div
+      className="grid grid-cols-2 gap-1 rounded-lg bg-surface p-0.5 ring-1 ring-border"
+      role="radiogroup"
+      aria-label={t('Language')}
+    >
+      {LANGUAGES.map((l) => (
+        <button
+          key={l.id}
+          type="button"
+          role="radio"
+          aria-checked={lang === l.id}
+          onClick={() => lang !== l.id && setLanguage(l.id)}
+          className={cn(
+            'rounded-md px-2 py-1 text-xs font-medium transition',
+            lang === l.id ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-fg',
+          )}
+        >
+          {l.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Account button with a menu for appearance, links and sign-out. */
 function UserMenu({ onLogout, onSupport }: { onLogout: () => void; onSupport: () => void }) {
   const { session } = useSession();
@@ -135,7 +183,7 @@ function UserMenu({ onLogout, onSupport }: { onLogout: () => void; onSupport: ()
           <div
             ref={panel}
             role="dialog"
-            aria-label="Account and appearance"
+            aria-label={t('Account and appearance')}
             tabIndex={-1}
             className="animate-pop absolute bottom-full left-0 z-50 mb-2 w-[min(17rem,calc(100vw-2rem))] rounded-2xl border border-border bg-surface p-1.5 shadow-pop outline-none"
           >
@@ -148,12 +196,16 @@ function UserMenu({ onLogout, onSupport }: { onLogout: () => void; onSupport: ()
             </div>
             <div className="space-y-3 rounded-xl bg-surface-2 p-3">
               <div>
-                <div className="mb-2 text-[11px] font-medium tracking-wide text-faint uppercase">Theme</div>
+                <div className="mb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Theme')}</div>
                 <ThemeSwitcher />
               </div>
               <div>
-                <div className="mb-2 text-[11px] font-medium tracking-wide text-faint uppercase">Accent</div>
+                <div className="mb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Accent')}</div>
                 <AccentPicker />
+              </div>
+              <div>
+                <div className="mb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Language')}</div>
+                <LanguagePicker />
               </div>
             </div>
             <div className="mt-1.5 space-y-0.5">
@@ -164,7 +216,7 @@ function UserMenu({ onLogout, onSupport }: { onLogout: () => void; onSupport: ()
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted transition hover:bg-surface-2 hover:text-fg"
               >
-                <Heart className="size-4" /> Support the project
+                <Heart className="size-4" /> {t('Support the project')}
               </button>
               <a
                 className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted transition hover:bg-surface-2 hover:text-fg"
@@ -172,7 +224,7 @@ function UserMenu({ onLogout, onSupport }: { onLogout: () => void; onSupport: ()
                 target="_blank"
                 rel="noreferrer"
               >
-                <Star className="size-4" /> Star on GitHub
+                <Star className="size-4" /> {t('Star on GitHub')}
               </a>
               <button
                 onClick={() => {
@@ -181,7 +233,7 @@ function UserMenu({ onLogout, onSupport }: { onLogout: () => void; onSupport: ()
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted transition hover:bg-danger-soft hover:text-danger"
               >
-                <LogOut className="size-4" /> Sign out
+                <LogOut className="size-4" /> {t('Sign out')}
               </button>
             </div>
           </div>
@@ -196,7 +248,7 @@ function UserMenu({ onLogout, onSupport }: { onLogout: () => void; onSupport: ()
         <Avatar name={name} src={session?.user?.avatarUrl} className="size-7 text-[11px]" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium text-fg">{name}</span>
-          <span className="block text-[11px] text-faint">Account & appearance</span>
+          <span className="block text-[11px] text-faint">{t('Account & appearance')}</span>
         </span>
         <ChevronsUpDown className="size-4 text-faint" />
       </button>
@@ -215,10 +267,12 @@ function UploadPulse() {
       <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
         <span className="status-dot live bg-accent" />
         <span className="truncate">
-          Uploading {active} file{active > 1 ? 's' : ''}
+          {active > 1 ? t('Uploading {n} files', { n: active }) : t('Uploading {n} file', { n: active })}
         </span>
       </div>
-      <div className="mt-1 text-[11.5px] text-faint">{sending ? 'Keep this tab open until they are sent' : 'Sent – being stored'}</div>
+      <div className="mt-1 text-[11.5px] text-faint">
+        {sending ? t('Keep this tab open until they are sent') : t('Sent – being stored')}
+      </div>
     </Link>
   );
 }
@@ -236,12 +290,14 @@ function ProcessingPulse() {
   const busy = status.running || status.scanning || status.current.length > 0;
   const tone = status.paused ? 'bg-warn' : busy ? 'bg-accent' : 'bg-success';
   const label = status.paused
-    ? 'Processing paused'
+    ? t('Processing paused')
     : status.current.length
-      ? `Analysing ${status.current.length} document${status.current.length > 1 ? 's' : ''}`
+      ? status.current.length > 1
+        ? t('Analysing {n} documents', { n: status.current.length })
+        : t('Analysing {n} document', { n: status.current.length })
       : status.scanning
-        ? 'Scanning the archive…'
-        : 'All caught up';
+        ? t('Scanning the archive…')
+        : t('All caught up');
   return (
     <Link href="/" className="block rounded-xl border border-border bg-surface/70 px-3 py-2.5 transition hover:bg-surface">
       <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
@@ -249,9 +305,9 @@ function ProcessingPulse() {
         <span className="truncate">{label}</span>
       </div>
       <div className="mt-1 flex gap-3 text-[11.5px] text-faint tabular-nums">
-        <span>Queue {status.queued}</span>
-        <span>Today {status.processedToday}</span>
-        {status.counts.failed > 0 && <span className="text-danger">{status.counts.failed} failed</span>}
+        <span>{t('Queue {n}', { n: status.queued })}</span>
+        <span>{t('Today {n}', { n: status.processedToday })}</span>
+        {status.counts.failed > 0 && <span className="text-danger">{t('{n} failed', { n: status.counts.failed })}</span>}
       </div>
     </Link>
   );
@@ -282,7 +338,13 @@ export function Layout({ children }: { children: ReactNode }) {
   }, []);
 
   const confirmDiscard = useCallback(
-    () => confirm({ title: 'Discard unsaved changes?', message: 'Your changes on this page have not been saved yet.', confirmLabel: 'Discard', danger: true }),
+    () =>
+      confirm({
+        title: t('Discard unsaved changes?'),
+        message: t('Your changes on this page have not been saved yet.'),
+        confirmLabel: t('Discard'),
+        danger: true,
+      }),
     [confirm],
   );
 
@@ -291,7 +353,11 @@ export function Layout({ children }: { children: ReactNode }) {
   const [views, setViews] = useState<SavedView[]>([]);
   useEffect(() => {
     if (!session?.user || !session.archive) return;
-    const load = () => get<SavedView[]>('/api/saved-views').then((v) => setViews(v.filter((x) => x.inNavigation)), () => setViews([]));
+    const load = () =>
+      get<SavedView[]>('/api/saved-views').then(
+        (v) => setViews(v.filter((x) => x.inNavigation)),
+        () => setViews([]),
+      );
     void load();
     window.addEventListener('saved-views-changed', load);
     return () => window.removeEventListener('saved-views-changed', load);
@@ -299,31 +365,80 @@ export function Layout({ children }: { children: ReactNode }) {
   /** Members do not see the administration (settings, prompts, logs). */
   const admin = session?.user?.role === 'admin';
   const nav: NavItem[] = [
-    { href: '/', label: 'Dashboard', icon: <LayoutDashboard />, keywords: 'home overview status' },
-    { href: '/documents', label: 'Documents', icon: <Files />, hidden: !session?.archive, keywords: 'archive list search browse files' },
-    { href: '/inbox', label: 'Inbox', icon: <Inbox />, hidden: !session?.archive, keywords: 'upload scan import add' },
-    { href: '/ask', label: 'Ask your archive', icon: <Sparkles />, hidden: !rag, keywords: 'rag question search' },
-    { href: '/review', label: 'Manual review', icon: <FileSearch />, keywords: 'analyse suggest' },
-    { href: '/playground', label: 'Prompt playground', icon: <FlaskConical />, hidden: !admin, keywords: 'test prompt' },
-    { href: '/prompts', label: 'Prompt library', icon: <BookMarked />, hidden: !admin, keywords: 'saved prompts rating model use case manager' },
-    { href: '/history', label: 'History', icon: <History />, keywords: 'undo changes' },
+    { href: '/', label: t('Dashboard'), icon: <LayoutDashboard />, keywords: 'home overview status' },
+    {
+      href: '/documents',
+      label: t('Documents'),
+      icon: <Files />,
+      hidden: !session?.archive,
+      keywords: 'archive list search browse files',
+    },
+    { href: '/inbox', label: t('Inbox'), icon: <Inbox />, hidden: !session?.archive, keywords: 'upload scan import add' },
+    { href: '/ask', label: t('Ask your archive'), icon: <Sparkles />, hidden: !rag, keywords: 'rag question search' },
+    { href: '/review', label: t('Manual review'), icon: <FileSearch />, keywords: 'analyse suggest' },
+    { href: '/playground', label: t('Prompt playground'), icon: <FlaskConical />, hidden: !admin, keywords: 'test prompt' },
+    {
+      href: '/prompts',
+      label: t('Prompt library'),
+      icon: <BookMarked />,
+      hidden: !admin,
+      keywords: 'saved prompts rating model use case manager',
+    },
+    { href: '/history', label: t('History'), icon: <History />, keywords: 'undo changes' },
     { href: '/ocr', label: 'OCR', icon: <ScanText />, hidden: !admin, keywords: 'text recognition scan paddleocr quality' },
-    { href: '/calendar', label: 'Calendar', icon: <CalendarDays />, hidden: !session?.features.calendar, keywords: 'dates deadlines appointments due ical' },
-    { href: '/metadata', label: 'Tags & metadata', icon: <Tags />, hidden: !session?.archive, keywords: 'tags correspondents document types custom fields merge rename' },
+    {
+      href: '/calendar',
+      label: t('Calendar'),
+      icon: <CalendarDays />,
+      hidden: !session?.features.calendar,
+      keywords: 'dates deadlines appointments due ical',
+    },
+    {
+      href: '/metadata',
+      label: t('Tags & metadata'),
+      icon: <Tags />,
+      hidden: !session?.archive,
+      keywords: 'tags correspondents document types custom fields merge rename',
+    },
     // The built-in archive has its own trash; Paperless-ngx keeps deleted documents in its trash.
     session?.archive?.capabilities.trash === 'external'
-      ? { href: session.archive.trashUrl ?? '', label: `Trash (${session.archive.label})`, icon: <Trash2 />, hidden: !session.archive.trashUrl, external: true, keywords: 'deleted restore recycle bin' }
-      : { href: '/trash', label: 'Trash', icon: <Trash2 />, hidden: session?.archive?.capabilities.trash !== 'native', keywords: 'deleted restore recycle bin' },
-    { href: '/workflows', label: 'Workflows', icon: <WorkflowIcon />, hidden: !session?.archive, keywords: 'automation rules triggers actions prompt rules' },
-    { href: '/libraries', label: 'Libraries', icon: <Library />, hidden: !session?.archive?.capabilities.libraries, keywords: 'members roles share family collections watch folder' },
+      ? {
+          href: session.archive.trashUrl ?? '',
+          label: t('Trash ({name})', { name: session.archive.label }),
+          icon: <Trash2 />,
+          hidden: !session.archive.trashUrl,
+          external: true,
+          keywords: 'deleted restore recycle bin',
+        }
+      : {
+          href: '/trash',
+          label: t('Trash'),
+          icon: <Trash2 />,
+          hidden: session?.archive?.capabilities.trash !== 'native',
+          keywords: 'deleted restore recycle bin',
+        },
+    {
+      href: '/workflows',
+      label: t('Workflows'),
+      icon: <WorkflowIcon />,
+      hidden: !session?.archive,
+      keywords: 'automation rules triggers actions prompt rules',
+    },
+    {
+      href: '/libraries',
+      label: t('Libraries'),
+      icon: <Library />,
+      hidden: !session?.archive?.capabilities.libraries,
+      keywords: 'members roles share family collections watch folder',
+    },
   ];
   const secondary: NavItem[] = [
-    { href: '/settings', label: 'Settings', icon: <Settings />, keywords: 'configuration preferences' },
-    { href: '/logs', label: 'Logs & diagnostics', icon: <ScrollText />, hidden: !admin, keywords: 'debug' },
+    { href: '/settings', label: t('Settings'), icon: <Settings />, keywords: 'configuration preferences' },
+    { href: '/logs', label: t('Logs & diagnostics'), icon: <ScrollText />, hidden: !admin, keywords: 'debug' },
     {
       href: '/migration',
       // Companion mode: move to the built-in archive; built-in archive: import from Paperless-ngx (new ids).
-      label: session?.archive?.mode === 'builtin' ? 'Import from Paperless-ngx' : 'Move to built-in archive',
+      label: session?.archive?.mode === 'builtin' ? t('Import from Paperless-ngx') : t('Move to built-in archive'),
       icon: <ArrowRightLeft />,
       hidden: !admin || !session?.archive,
       keywords: 'migration import paperless-ngx standalone switch',
@@ -349,7 +464,9 @@ export function Layout({ children }: { children: ReactNode }) {
   const scan = useCallback(async () => {
     try {
       const res = await post<{ queued: number }>('/api/processing/scan');
-      toast.success(res.queued ? `${res.queued} new document(s) queued for analysis` : 'Scan finished – no new documents');
+      toast.success(
+        res.queued ? t('{n} new document(s) queued for analysis', { n: res.queued }) : t('Scan finished – no new documents'),
+      );
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -361,7 +478,7 @@ export function Layout({ children }: { children: ReactNode }) {
         .filter((n) => !n.hidden)
         .map((n) => ({
           id: `page-${n.href}`,
-          group: 'Go to',
+          group: t('Go to'),
           label: n.label,
           icon: n.icon,
           keywords: n.keywords,
@@ -371,7 +488,8 @@ export function Layout({ children }: { children: ReactNode }) {
     [rag, go],
   );
 
-  const navClass = 'group flex items-center gap-3 rounded-[10px] px-2.5 py-[7px] text-[13.5px] font-medium transition [&_svg]:size-[17px] text-muted hover:bg-surface/60 hover:text-fg';
+  const navClass =
+    'group flex items-center gap-3 rounded-[10px] px-2.5 py-[7px] text-[13.5px] font-medium transition [&_svg]:size-[17px] text-muted hover:bg-surface/60 hover:text-fg';
   const renderItem = (item: NavItem) =>
     item.hidden ? null : item.external ? (
       <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer" className={navClass}>
@@ -387,10 +505,14 @@ export function Layout({ children }: { children: ReactNode }) {
         onClick={(e) => void guardedNavigate(e, item.href)}
         className={cn(
           'group flex items-center gap-3 rounded-[10px] px-2.5 py-[7px] text-[13.5px] font-medium transition [&_svg]:size-[17px]',
-          isActive(item.href) ? 'bg-surface text-fg shadow-xs ring-1 ring-border' : 'text-muted hover:bg-surface/60 hover:text-fg',
+          isActive(item.href)
+            ? 'bg-surface text-fg shadow-xs ring-1 ring-border'
+            : 'text-muted hover:bg-surface/60 hover:text-fg',
         )}
       >
-        <span className={cn('transition-colors', isActive(item.href) ? 'text-accent' : 'text-faint group-hover:text-fg')}>{item.icon}</span>
+        <span className={cn('transition-colors', isActive(item.href) ? 'text-accent' : 'text-faint group-hover:text-fg')}>
+          {item.icon}
+        </span>
         {item.label}
       </Link>
     );
@@ -418,22 +540,20 @@ export function Layout({ children }: { children: ReactNode }) {
           className="flex h-9 w-full items-center gap-2.5 rounded-[10px] border border-border bg-surface/70 px-3 text-[13px] text-faint shadow-xs transition hover:border-border-strong hover:bg-surface hover:text-muted"
         >
           <Search className="size-4" />
-          <span className="flex-1 text-left">Search or jump to…</span>
+          <span className="flex-1 text-left">{t('Search or jump to…')}</span>
           <span className="kbd">{isMac ? '⌘' : 'Ctrl'} K</span>
         </button>
       </div>
-      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3" aria-label="Main">
-        <div className="px-2.5 pt-1 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">Workspace</div>
+      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3" aria-label={t('Main')}>
+        <div className="px-2.5 pt-1 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Workspace')}</div>
         {nav.map(renderItem)}
         {views.length > 0 && (
           <>
-            <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">Views</div>
-            {views.map((v) =>
-              renderItem({ href: `/documents${searchFromState(v.filter)}`, label: v.name, icon: <Bookmark /> }),
-            )}
+            <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Views')}</div>
+            {views.map((v) => renderItem({ href: `/documents${searchFromState(v.filter)}`, label: v.name, icon: <Bookmark /> }))}
           </>
         )}
-        <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">System</div>
+        <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('System')}</div>
         {secondary.map(renderItem)}
       </nav>
       <div className="space-y-2 p-3">
@@ -449,16 +569,23 @@ export function Layout({ children }: { children: ReactNode }) {
       <aside className="hidden w-[252px] shrink-0 lg:block">{sidebar}</aside>
       {open && (
         <div className="fixed inset-0 z-40 lg:hidden">
-          <div className="animate-backdrop absolute inset-0 bg-[rgb(10_10_20/0.35)] backdrop-blur-[2px]" onClick={() => setOpen(false)} />
+          <div
+            className="animate-backdrop absolute inset-0 bg-[rgb(10_10_20/0.35)] backdrop-blur-[2px]"
+            onClick={() => setOpen(false)}
+          />
           <aside
             ref={drawer}
             role="dialog"
             aria-modal="true"
-            aria-label="Menu"
+            aria-label={t('Menu')}
             tabIndex={-1}
             className="animate-in absolute inset-y-0 left-0 w-[280px] max-w-[85vw] border-r border-border bg-canvas shadow-pop outline-none"
           >
-            <button className="absolute top-5 right-3 rounded-lg p-1.5 text-muted hover:bg-surface" onClick={() => setOpen(false)} aria-label="Close menu">
+            <button
+              className="absolute top-5 right-3 rounded-lg p-1.5 text-muted hover:bg-surface"
+              onClick={() => setOpen(false)}
+              aria-label={t('Close menu')}
+            >
               <X className="size-4" />
             </button>
             {sidebar}
@@ -467,17 +594,34 @@ export function Layout({ children }: { children: ReactNode }) {
       )}
       <div className="flex min-w-0 flex-1 flex-col lg:py-2 lg:pr-2">
         <header className="flex items-center gap-2 border-b border-border bg-canvas/85 px-3 py-2.5 backdrop-blur lg:hidden">
-          <button className="rounded-lg p-2 text-muted hover:bg-surface" onClick={() => setOpen(true)} aria-label="Open menu">
+          <button
+            className="rounded-lg p-2 text-muted hover:bg-surface"
+            onClick={() => setOpen(true)}
+            aria-label={t('Open menu')}
+          >
             <Menu className="size-5" />
           </button>
           <Wordmark className="flex-1" />
-          <button className="rounded-lg p-2 text-muted hover:bg-surface" onClick={() => setPalette(true)} aria-label="Search">
+          <button
+            className="rounded-lg p-2 text-muted hover:bg-surface"
+            onClick={() => setPalette(true)}
+            aria-label={t('Search')}
+          >
             <Search className="size-5" />
           </button>
         </header>
-        <main className="min-h-0 flex-1 overflow-y-auto bg-sheet lg:rounded-[18px] lg:border lg:border-border lg:shadow-card">{children}</main>
+        <main className="min-h-0 flex-1 overflow-y-auto bg-sheet lg:rounded-[18px] lg:border lg:border-border lg:shadow-card">
+          {children}
+        </main>
       </div>
-      <CommandPalette open={palette} onClose={() => setPalette(false)} pages={pageCommands} navigate={(href) => void go(href)} rag={rag} onScan={() => void scan()} />
+      <CommandPalette
+        open={palette}
+        onClose={() => setPalette(false)}
+        pages={pageCommands}
+        navigate={(href) => void go(href)}
+        rag={rag}
+        onScan={() => void scan()}
+      />
       <SupportModal open={support.open} onClose={support.close} />
     </div>
   );
@@ -485,5 +629,9 @@ export function Layout({ children }: { children: ReactNode }) {
 
 /** Standard page container. */
 export function Page({ children, wide }: { children: ReactNode; wide?: boolean }) {
-  return <div className={cn('mx-auto w-full px-4 py-6 sm:px-6 lg:px-10 lg:py-9', wide ? 'max-w-[1600px]' : 'max-w-[1280px]')}>{children}</div>;
+  return (
+    <div className={cn('mx-auto w-full px-4 py-6 sm:px-6 lg:px-10 lg:py-9', wide ? 'max-w-[1600px]' : 'max-w-[1280px]')}>
+      {children}
+    </div>
+  );
 }

@@ -122,7 +122,9 @@ export function filterFromQuery(q: Record<string, string | undefined>, today = n
   else if (q.document_type__id__in) f.documentTypes = list(q.document_type__id__in);
   if (q.document_type__id__none) f.documentTypesNone = list(q.document_type__id__none);
 
-  if (q.storage_path__isnull === 'false' || q.storage_path__id || q.storage_path__id__in) f.ids = [-1]; // no storage paths here
+  if (q.storage_path__isnull === 'true' || q.storage_path__isnull === '1') f.storagePath = null;
+  else if (q.storage_path__id) f.storagePaths = list(q.storage_path__id);
+  else if (q.storage_path__id__in) f.storagePaths = list(q.storage_path__id__in);
   if (q.owner__id) f.owner = Number(q.owner__id) || null;
   if (q.owner__isnull === 'true') f.owner = null;
 
@@ -279,7 +281,7 @@ export function ngxDocument(d: ArchiveDocument, version: number, opts: { content
     id: d.id,
     correspondent: d.correspondent ?? null,
     document_type: d.document_type ?? null,
-    storage_path: null,
+    storage_path: d.storage_path ?? null,
     title: d.title ?? '',
     content: opts.content === false ? '' : opts.truncate ? (d.content ?? '').slice(0, 300) : (d.content ?? ''),
     tags: d.tags ?? [],
@@ -296,7 +298,7 @@ export function ngxDocument(d: ArchiveDocument, version: number, opts: { content
     owner: d.owner ?? null,
     user_can_change: d.user_can_change ?? true,
     is_shared_by_requester: false,
-    notes: [],
+    notes: Array.isArray(d.notes) ? d.notes : [],
     custom_fields: d.custom_fields ?? [],
     page_count: d.page_count ?? null,
     mime_type: d.mime_type ?? null,

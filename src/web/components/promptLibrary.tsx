@@ -4,6 +4,7 @@ import type { LibraryPrompt, PromptLibrary } from '@shared/api';
 import { Badge, Button, Field, Input, Modal, Textarea, useToast } from './ui';
 import { errorMessage, post } from '../lib/api';
 import { cn } from '../lib/format';
+import { t } from '../lib/i18n';
 
 /** Where earlier versions of the prompt playground kept rated prompts (browser only). */
 const LEGACY_KEY = 'pai-saved-prompts';
@@ -27,9 +28,12 @@ export async function importLegacyPrompts(): Promise<number> {
 }
 
 export function ScoreBadge({ score, count }: { score: number | null; count?: number }) {
-  if (score === null) return <Badge>Not rated</Badge>;
+  if (score === null) return <Badge>{t('Not rated')}</Badge>;
   return (
-    <Badge tone="warn" title={count !== undefined ? `${count} rating${count === 1 ? '' : 's'}` : undefined}>
+    <Badge
+      tone="warn"
+      title={count !== undefined ? (count === 1 ? t('{n} rating', { n: count }) : t('{n} ratings', { n: count })) : undefined}
+    >
       <Star className="size-3 fill-current" /> {score.toFixed(1).replace(/\.0$/, '')}/10
       {count !== undefined && count > 1 && <span className="font-normal opacity-80">· {count}×</span>}
     </Badge>
@@ -39,20 +43,20 @@ export function ScoreBadge({ score, count }: { score: number | null; count?: num
 /** 1–10 stars; clicking the selected star again clears the rating (0 = no rating). */
 export function ScorePicker({ value, onChange, optional }: { value: number; onChange: (v: number) => void; optional?: boolean }) {
   return (
-    <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label="Rating">
+    <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={t('Rating')}>
       {Array.from({ length: 10 }, (_, i) => (
         <button
           key={i}
           type="button"
           role="radio"
           aria-checked={value === i + 1}
-          aria-label={`${i + 1} of 10`}
+          aria-label={t('{n} of 10', { n: i + 1 })}
           onClick={() => onChange(optional && value === i + 1 ? 0 : i + 1)}
         >
           <Star className={cn('size-6', i < value ? 'fill-warn text-warn' : 'text-border-strong')} />
         </button>
       ))}
-      <span className="ml-2 text-sm text-muted">{value ? `${value}/10` : 'no rating'}</span>
+      <span className="ml-2 text-sm text-muted">{value ? `${value}/10` : t('no rating')}</span>
     </div>
   );
 }
@@ -92,7 +96,14 @@ export function SavePromptModal({
   const [form, setForm] = useState({ name: '', useCase: '', score: 0, model: '', note: '' });
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (open) setForm({ name: defaults.name ?? '', useCase: defaults.useCase ?? '', score: defaults.score ?? 0, model: defaults.model ?? '', note: '' });
+    if (open)
+      setForm({
+        name: defaults.name ?? '',
+        useCase: defaults.useCase ?? '',
+        score: defaults.score ?? 0,
+        model: defaults.model ?? '',
+        note: '',
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -102,15 +113,25 @@ export function SavePromptModal({
       // A model typed by hand has no known provider; an empty field means the model in use.
       const model = form.model.trim();
       const saved = await post<{ prompt: LibraryPrompt; created: boolean }>('/api/prompts', {
-        name: form.name.trim() || 'Untitled prompt',
+        name: form.name.trim() || t('Untitled prompt'),
         useCase: form.useCase,
         prompt,
         wizard,
         rating: form.score
-          ? { score: form.score, note: form.note, documents, model: model || undefined, provider: !model ? undefined : model === defaults.model ? defaults.provider : '' }
+          ? {
+              score: form.score,
+              note: form.note,
+              documents,
+              model: model || undefined,
+              provider: !model ? undefined : model === defaults.model ? defaults.provider : '',
+            }
           : undefined,
       });
-      toast.success(saved.created ? 'Prompt saved in the library' : `Rating added to “${saved.prompt.name}” – the same prompt is already in the library`);
+      toast.success(
+        saved.created
+          ? t('Prompt saved in the library')
+          : t('Rating added to “{name}” – the same prompt is already in the library', { name: saved.prompt.name }),
+      );
       onSaved?.(saved);
       onClose();
     } catch (err) {
@@ -124,20 +145,31 @@ export function SavePromptModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Save in the prompt library"
+      title={t('Save in the prompt library')}
       footer={
         <Button variant="primary" loading={saving} onClick={save} disabled={!prompt.trim()}>
-          Save
+          {t('Save')}
         </Button>
       }
     >
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Name">
-            <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Invoices with short titles" maxLength={120} />
+          <Field label={t('Name')}>
+            <Input
+              value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+              placeholder={t('e.g. Invoices with short titles')}
+              maxLength={120}
+            />
           </Field>
-          <Field label="Use case" hint="Pick one or type your own.">
-            <Input list={listId} value={form.useCase} onChange={(e) => setForm((f) => ({ ...f, useCase: e.target.value }))} placeholder="General" maxLength={60} />
+          <Field label={t('Use case')} hint={t('Pick one or type your own.')}>
+            <Input
+              list={listId}
+              value={form.useCase}
+              onChange={(e) => setForm((f) => ({ ...f, useCase: e.target.value }))}
+              placeholder={t('General')}
+              maxLength={60}
+            />
             <datalist id={listId}>
               {useCases.map((u) => (
                 <option key={u} value={u} />
@@ -145,16 +177,22 @@ export function SavePromptModal({
             </datalist>
           </Field>
         </div>
-        <Field label="How well did it work?" hint="Optional – you can rate it later, also with other models.">
+        <Field label={t('How well did it work?')} hint={t('Optional – you can rate it later, also with other models.')}>
           <ScorePicker value={form.score} onChange={(score) => setForm((f) => ({ ...f, score }))} optional />
         </Field>
         {form.score > 0 && (
           <>
-            <Field label="Tested with model">
+            <Field label={t('Tested with model')}>
               <Input value={form.model} onChange={(e) => setForm((f) => ({ ...f, model: e.target.value }))} maxLength={200} />
             </Field>
-            <Field label="Note">
-              <Textarea rows={3} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} placeholder="What worked well, what did not?" maxLength={2000} />
+            <Field label={t('Note')}>
+              <Textarea
+                rows={3}
+                value={form.note}
+                onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
+                placeholder={t('What worked well, what did not?')}
+                maxLength={2000}
+              />
             </Field>
           </>
         )}
@@ -194,7 +232,7 @@ export function RatePromptModal({
         model: model || undefined,
         provider: model === library?.current.model ? library.current.provider : model ? '' : undefined,
       });
-      toast.success('Rating saved');
+      toast.success(t('Rating saved'));
       onRated(rated);
       onClose();
     } catch (err) {
@@ -208,20 +246,26 @@ export function RatePromptModal({
     <Modal
       open={Boolean(prompt)}
       onClose={onClose}
-      title={prompt ? `Rate “${prompt.name}”` : 'Rate'}
+      title={prompt ? t('Rate “{name}”', { name: prompt.name }) : t('Rate')}
       footer={
         <Button variant="primary" loading={saving} onClick={save}>
-          Save rating
+          {t('Save rating')}
         </Button>
       }
     >
       <div className="space-y-4">
         <ScorePicker value={form.score} onChange={(score) => setForm((f) => ({ ...f, score }))} />
-        <Field label="Model" hint="The model the prompt was tested with.">
+        <Field label={t('Model')} hint={t('The model the prompt was tested with.')}>
           <Input value={form.model} onChange={(e) => setForm((f) => ({ ...f, model: e.target.value }))} maxLength={200} />
         </Field>
-        <Field label="Note">
-          <Textarea rows={3} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} placeholder="What worked well, what did not?" maxLength={2000} />
+        <Field label={t('Note')}>
+          <Textarea
+            rows={3}
+            value={form.note}
+            onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
+            placeholder={t('What worked well, what did not?')}
+            maxLength={2000}
+          />
         </Field>
       </div>
     </Modal>

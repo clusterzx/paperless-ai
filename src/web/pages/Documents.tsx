@@ -3,6 +3,8 @@ import { Link, useLocation, useSearch } from 'wouter';
 import {
   Bookmark,
   CheckSquare,
+  Combine,
+  Download,
   FileUp,
   Filter,
   LayoutGrid,
@@ -17,19 +19,59 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { BulkEditInput, BulkEditResult, DocumentFacetsResponse, DocumentListResponse, DocumentRow, LibraryInfo, SavedView, SearchInterpretation } from '@shared/api';
+import type {
+  BulkEditInput,
+  BulkEditResult,
+  DocumentFacetsResponse,
+  DocumentListResponse,
+  DocumentRow,
+  LibraryInfo,
+  SavedView,
+  SearchInterpretation,
+} from '@shared/api';
 import { DocumentSearchBox } from '../components/searchBox';
 import { parseSearch } from '@shared/searchSyntax';
 import { Page } from '../components/Layout';
 import { RunWorkflowModal } from '../components/workflowEditor';
-import { Alert, Badge, Button, EmptyState, Field, IconButton, Input, LinkButton, Modal, PageHeader, Select, SlideOver, Skeleton, TagInput, useConfirm, useToast } from '../components/ui';
-import { apiParams, DocumentThumb, idSet, searchFromState, SORT_OPTIONS, stateFromSearch, StatusIcon, TagChips, toggleId, useArchive, type ListState } from '../components/documents';
+import { MergeModal } from '../components/pdfEditor';
+import {
+  Alert,
+  Badge,
+  Button,
+  EmptyState,
+  Field,
+  IconButton,
+  Input,
+  LinkButton,
+  Modal,
+  PageHeader,
+  Select,
+  SlideOver,
+  Skeleton,
+  TagInput,
+  useConfirm,
+  useToast,
+} from '../components/ui';
+import {
+  apiParams,
+  DocumentThumb,
+  idSet,
+  searchFromState,
+  SORT_OPTIONS,
+  stateFromSearch,
+  StatusIcon,
+  TagChips,
+  toggleId,
+  useArchive,
+  type ListState,
+} from '../components/documents';
 import { errorMessage, get, post, qs } from '../lib/api';
 import { useAsync, useDebounced } from '../lib/hooks';
 import { cn, formatDate, formatNumber } from '../lib/format';
 import { useMetadata, type MetadataLookup } from '../lib/metadata';
 import { useLiveEvents } from '../lib/live';
 import { useSession } from '../lib/session';
+import { t } from '../lib/i18n';
 
 const PAGE = 50;
 
@@ -50,14 +92,25 @@ function FacetList({
 }) {
   const [all, setAll] = useState(false);
   const [find, setFind] = useState('');
-  const sorted = [...items].sort((a, b) => Number(selected.includes(b.id)) - Number(selected.includes(a.id)) || b.count - a.count || a.name.localeCompare(b.name));
+  const sorted = [...items].sort(
+    (a, b) =>
+      Number(selected.includes(b.id)) - Number(selected.includes(a.id)) || b.count - a.count || a.name.localeCompare(b.name),
+  );
   const filtered = find ? sorted.filter((i) => i.name.toLowerCase().includes(find.toLowerCase())) : sorted;
   const shown = all || find ? filtered : filtered.slice(0, 8);
   if (!items.length && !extra) return null;
   return (
     <section>
       <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>
-      {items.length > 12 && <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find…" className="mb-1.5 h-8 text-sm" aria-label={`Find ${title}`} />}
+      {items.length > 12 && (
+        <Input
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          placeholder={t('Find…')}
+          className="mb-1.5 h-8 text-sm"
+          aria-label={t('Find {title}', { title })}
+        />
+      )}
       <ul className="space-y-0.5">
         {shown.map((i) => {
           const on = selected.includes(i.id);
@@ -67,7 +120,10 @@ function FacetList({
                 type="button"
                 onClick={() => onToggle(i.id)}
                 aria-pressed={on}
-                className={cn('flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-sm transition hover:bg-surface-2', on && 'bg-accent-soft text-accent-text')}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-sm transition hover:bg-surface-2',
+                  on && 'bg-accent-soft text-accent-text',
+                )}
               >
                 {on ? <CheckSquare className="size-3.5 shrink-0" /> : <Square className="size-3.5 shrink-0 text-faint" />}
                 <span className="min-w-0 flex-1 truncate">{i.name}</span>
@@ -80,53 +136,114 @@ function FacetList({
       {extra}
       {!find && filtered.length > 8 && (
         <button type="button" className="mt-1 px-2 text-xs text-accent-text hover:underline" onClick={() => setAll((a) => !a)}>
-          {all ? 'Show fewer' : `Show all ${filtered.length}`}
+          {all ? t('Show fewer') : t('Show all {n}', { n: filtered.length })}
         </button>
       )}
     </section>
   );
 }
 
-function Filters({ state, set, facets, meta }: { state: ListState; set: (patch: Partial<ListState>) => void; facets: DocumentFacetsResponse | null; meta: MetadataLookup }) {
+function Filters({
+  state,
+  set,
+  facets,
+  meta,
+}: {
+  state: ListState;
+  set: (patch: Partial<ListState>) => void;
+  facets: DocumentFacetsResponse | null;
+  meta: MetadataLookup;
+}) {
   const archive = useArchive();
   const count = (list: { id: number; count: number }[] | undefined, id: number) => list?.find((x) => x.id === id)?.count ?? 0;
-  const withCounts = (items: { id: number; name: string }[], list: { id: number; count: number }[] | undefined, selected: number[]) =>
-    items.filter((i) => count(list, i.id) > 0 || selected.includes(i.id)).map((i) => ({ id: i.id, name: i.name, count: count(list, i.id) }));
+  const withCounts = (
+    items: { id: number; name: string }[],
+    list: { id: number; count: number }[] | undefined,
+    selected: number[],
+  ) =>
+    items
+      .filter((i) => count(list, i.id) > 0 || selected.includes(i.id))
+      .map((i) => ({ id: i.id, name: i.name, count: count(list, i.id) }));
   // Names of the libraries (the facets only count by id).
   const withLibraries = Boolean(archive?.capabilities.libraries);
-  const libraryList = useAsync((signal) => (withLibraries ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])), [withLibraries]);
+  const libraryList = useAsync(
+    (signal) => (withLibraries ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
+    [withLibraries],
+  );
   const libraries = useMemo(() => {
     const names = new Map((libraryList.data ?? []).map((l) => [l.id, l.name]));
-    return (facets?.libraries ?? []).map((l) => ({ id: l.id, name: names.get(l.id) ?? `Library ${l.id}`, count: l.count }));
+    return (facets?.libraries ?? []).map((l) => ({
+      id: l.id,
+      name: names.get(l.id) ?? t('Library {id}', { id: l.id }),
+      count: l.count,
+    }));
   }, [facets, libraryList.data]);
   return (
     <div className="space-y-5">
       {archive?.capabilities.libraries && libraries.length > 1 && (
-        <FacetList title="Library" items={libraries} selected={idSet(state.library)} onToggle={(id) => set({ library: toggleId(state.library, id) })} />
+        <FacetList
+          title={t('Library')}
+          items={libraries}
+          selected={idSet(state.library)}
+          onToggle={(id) => set({ library: toggleId(state.library, id) })}
+        />
       )}
-      <FacetList title="Tags" items={withCounts(meta.tags, facets?.tags, idSet(state.tags))} selected={idSet(state.tags)} onToggle={(id) => set({ tags: toggleId(state.tags, id) })} />
       <FacetList
-        title="Correspondent"
-        items={withCounts(meta.correspondents, facets?.correspondents, state.correspondent === 'none' ? [] : idSet(state.correspondent))}
+        title={t('Tags')}
+        items={withCounts(meta.tags, facets?.tags, idSet(state.tags))}
+        selected={idSet(state.tags)}
+        onToggle={(id) => set({ tags: toggleId(state.tags, id) })}
+      />
+      <FacetList
+        title={t('Correspondent')}
+        items={withCounts(
+          meta.correspondents,
+          facets?.correspondents,
+          state.correspondent === 'none' ? [] : idSet(state.correspondent),
+        )}
         selected={state.correspondent === 'none' ? [] : idSet(state.correspondent)}
         onToggle={(id) => set({ correspondent: toggleId(state.correspondent === 'none' ? undefined : state.correspondent, id) })}
         extra={
-          <button type="button" className={cn('mt-0.5 px-2 text-xs hover:underline', state.correspondent === 'none' ? 'text-accent-text' : 'text-muted')} onClick={() => set({ correspondent: state.correspondent === 'none' ? undefined : 'none' })}>
-            {state.correspondent === 'none' ? '✓ ' : ''}Without correspondent
+          <button
+            type="button"
+            className={cn(
+              'mt-0.5 px-2 text-xs hover:underline',
+              state.correspondent === 'none' ? 'text-accent-text' : 'text-muted',
+            )}
+            onClick={() => set({ correspondent: state.correspondent === 'none' ? undefined : 'none' })}
+          >
+            {state.correspondent === 'none' ? '✓ ' : ''}
+            {t('Without correspondent')}
           </button>
         }
       />
       <FacetList
-        title="Document type"
-        items={withCounts(meta.documentTypes, facets?.documentTypes, state.documentType === 'none' ? [] : idSet(state.documentType))}
+        title={t('Document type')}
+        items={withCounts(
+          meta.documentTypes,
+          facets?.documentTypes,
+          state.documentType === 'none' ? [] : idSet(state.documentType),
+        )}
         selected={state.documentType === 'none' ? [] : idSet(state.documentType)}
         onToggle={(id) => set({ documentType: toggleId(state.documentType === 'none' ? undefined : state.documentType, id) })}
       />
       <section>
-        <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">Date</h3>
+        <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{t('Date')}</h3>
         <div className="grid grid-cols-2 gap-2">
-          <Input type="date" aria-label="From" value={state.createdFrom ?? ''} onChange={(e) => set({ createdFrom: e.target.value || undefined })} className="h-8 text-sm" />
-          <Input type="date" aria-label="To" value={state.createdTo ?? ''} onChange={(e) => set({ createdTo: e.target.value || undefined })} className="h-8 text-sm" />
+          <Input
+            type="date"
+            aria-label={t('From')}
+            value={state.createdFrom ?? ''}
+            onChange={(e) => set({ createdFrom: e.target.value || undefined })}
+            className="h-8 text-sm"
+          />
+          <Input
+            type="date"
+            aria-label={t('To')}
+            value={state.createdTo ?? ''}
+            onChange={(e) => set({ createdTo: e.target.value || undefined })}
+            className="h-8 text-sm"
+          />
         </div>
       </section>
     </div>
@@ -135,12 +252,83 @@ function Filters({ state, set, facets, meta }: { state: ListState; set: (patch: 
 
 // ---------------------------------------------------------------- bulk actions
 
+/** As the server allows (MAX_ZIP_DOCUMENTS). */
+const MAX_DOWNLOAD = 1000;
+
+/** The selected documents as one ZIP file – a normal browser download, streamed by the server. */
+function DownloadModal({ count, query, onClose }: { count: number; query: Record<string, string>; onClose: () => void }) {
+  const [original, setOriginal] = useState(false);
+  const tooMany = count > MAX_DOWNLOAD;
+  const start = () => {
+    const a = document.createElement('a');
+    a.href = `/api/documents/download${qs({ ...query, original: original || undefined })}`;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    onClose();
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={
+        count === 1
+          ? t('Download {n} document', { n: formatNumber(count) })
+          : t('Download {n} documents', { n: formatNumber(count) })
+      }
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button variant="primary" icon={<Download className="size-4" />} disabled={tooMany} onClick={start}>
+            {t('Download ZIP')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {tooMany && (
+          <Alert tone="warn">
+            {t('At most {n} documents can be downloaded at once – narrow the selection.', { n: formatNumber(MAX_DOWNLOAD) })}
+          </Alert>
+        )}
+        <Field
+          label={t('Files')}
+          hint={t('One ZIP file; the download starts in your browser. Documents you cannot read are listed in _errors.txt.')}
+        >
+          <Select value={original ? 'original' : 'archive'} onChange={(e) => setOriginal(e.target.value === 'original')}>
+            <option value="archive">{t('As shown – the archived PDF where there is one')}</option>
+            <option value="original">{t('The original files, as they were added')}</option>
+          </Select>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
 type BulkKind = 'addTags' | 'removeTags' | 'correspondent' | 'documentType';
 
-function BulkEditModal({ kind, meta, onClose, onApply }: { kind: BulkKind; meta: MetadataLookup; onClose: () => void; onApply: (edit: BulkEditInput['edit']) => void }) {
+function BulkEditModal({
+  kind,
+  meta,
+  onClose,
+  onApply,
+}: {
+  kind: BulkKind;
+  meta: MetadataLookup;
+  onClose: () => void;
+  onApply: (edit: BulkEditInput['edit']) => void;
+}) {
   const [tags, setTags] = useState<string[]>([]);
   const [value, setValue] = useState('');
-  const titles: Record<BulkKind, string> = { addTags: 'Add tags', removeTags: 'Remove tags', correspondent: 'Set the correspondent', documentType: 'Set the document type' };
+  const titles: Record<BulkKind, string> = {
+    addTags: t('Add tags'),
+    removeTags: t('Remove tags'),
+    correspondent: t('Set the correspondent'),
+    documentType: t('Set the document type'),
+  };
   const listId = `bulk-${kind}`;
   const options = kind === 'correspondent' ? meta.correspondents : meta.documentTypes;
   return (
@@ -151,24 +339,35 @@ function BulkEditModal({ kind, meta, onClose, onApply }: { kind: BulkKind; meta:
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </Button>
           <Button
             variant="primary"
             disabled={kind === 'addTags' || kind === 'removeTags' ? !tags.length : false}
-            onClick={() => onApply(kind === 'addTags' ? { addTags: tags } : kind === 'removeTags' ? { removeTags: tags } : { [kind]: value.trim() || null })}
+            onClick={() =>
+              onApply(
+                kind === 'addTags'
+                  ? { addTags: tags }
+                  : kind === 'removeTags'
+                    ? { removeTags: tags }
+                    : { [kind]: value.trim() || null },
+              )
+            }
           >
-            Apply
+            {t('Apply')}
           </Button>
         </>
       }
     >
       {kind === 'addTags' || kind === 'removeTags' ? (
-        <Field label="Tags" hint={kind === 'addTags' ? 'New tags are created.' : undefined}>
-          <TagInput value={tags} onChange={setTags} suggestions={meta.tags.map((t) => t.name)} />
+        <Field label={t('Tags')} hint={kind === 'addTags' ? t('New tags are created.') : undefined}>
+          <TagInput value={tags} onChange={setTags} suggestions={meta.tags.map((tag) => tag.name)} />
         </Field>
       ) : (
-        <Field label={kind === 'correspondent' ? 'Correspondent' : 'Document type'} hint="Empty removes it. A new name is created.">
+        <Field
+          label={kind === 'correspondent' ? t('Correspondent') : t('Document type')}
+          hint={t('Empty removes it. A new name is created.')}
+        >
           <Input list={listId} value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
           <datalist id={listId}>
             {options.map((o) => (
@@ -192,13 +391,20 @@ export default function DocumentsPage() {
   const search = useSearch();
   const [, navigate] = useLocation();
   const state = useMemo(() => stateFromSearch(search), [search]);
-  const set = useCallback((patch: Partial<ListState>) => navigate(`/documents${searchFromState({ ...state, ...patch })}`, { replace: true }), [navigate, state]);
+  const set = useCallback(
+    (patch: Partial<ListState>) => navigate(`/documents${searchFromState({ ...state, ...patch })}`, { replace: true }),
+    [navigate, state],
+  );
   const [text, setText] = useState(state.q ?? '');
   const q = useDebounced(text, 350);
   useEffect(() => {
     // Relevance only for words to search for – tag:, created: … alone keep the date order.
     const words = Boolean(q && parseSearch(q).text);
-    if ((q || undefined) !== state.q) set({ q: q || undefined, sort: words && !state.sort ? 'relevance' : state.sort === 'relevance' && !words ? undefined : state.sort });
+    if ((q || undefined) !== state.q)
+      set({
+        q: q || undefined,
+        sort: words && !state.sort ? 'relevance' : state.sort === 'relevance' && !words ? undefined : state.sort,
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
 
@@ -216,6 +422,8 @@ export default function DocumentsPage() {
   const [facets, setFacets] = useState<DocumentFacetsResponse | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [runWorkflow, setRunWorkflow] = useState(false);
+  const [download, setDownload] = useState(false);
+  const [merge, setMerge] = useState(false);
   const [allMatching, setAllMatching] = useState(false);
   const [bulk, setBulk] = useState<BulkKind | null>(null);
   const [busy, setBusy] = useState(false);
@@ -229,7 +437,9 @@ export default function DocumentsPage() {
       const gen = append ? generation.current : ++generation.current;
       setLoading(true);
       try {
-        const res = await get<DocumentListResponse>(`/api/documents${qs({ ...params, limit: PAGE, cursor: append ?? undefined, count: !append })}`);
+        const res = await get<DocumentListResponse>(
+          `/api/documents${qs({ ...params, limit: PAGE, cursor: append ?? undefined, count: !append })}`,
+        );
         if (gen !== generation.current) return;
         setRows((r) => (append ? [...r, ...res.results] : res.results));
         setCursor(res.nextCursor);
@@ -274,11 +484,15 @@ export default function DocumentsPage() {
 
   const views = useMemoAsync(() => get<SavedView[]>('/api/saved-views'), []);
   const saveView = async () => {
-    const name = window.prompt('Name of the view');
+    const name = window.prompt(t('Name of the view'));
     if (!name?.trim()) return;
     try {
-      await post('/api/saved-views', { name: name.trim(), filter: { ...params, ...(state.sort ? { sort: state.sort } : {}) }, inNavigation: true });
-      toast.success('View saved – it is in the navigation now');
+      await post('/api/saved-views', {
+        name: name.trim(),
+        filter: { ...params, ...(state.sort ? { sort: state.sort } : {}) },
+        inNavigation: true,
+      });
+      toast.success(t('View saved – it is in the navigation now'));
       views.reload();
       window.dispatchEvent(new Event('saved-views-changed'));
     } catch (err) {
@@ -292,8 +506,9 @@ export default function DocumentsPage() {
     setBusy(true);
     try {
       const res = await post<BulkEditResult>('/api/documents/bulk', { ...target(), ...input });
-      if (res.failed.length) toast.error(`${label}: ${res.failed.length} failed – ${res.failed[0].error}`);
-      else toast.success(`${label}: ${formatNumber(res.ok)} document(s)`);
+      if (res.failed.length)
+        toast.error(t('{label}: {n} failed – {error}', { label, n: res.failed.length, error: res.failed[0].error }));
+      else toast.success(t('{label}: {n} document(s)', { label, n: formatNumber(res.ok) }));
       setSelected(new Set());
       setAllMatching(false);
       meta.reload();
@@ -322,15 +537,30 @@ export default function DocumentsPage() {
   return (
     <Page wide>
       <PageHeader
-        title="Documents"
-        description={count !== null ? `${formatNumber(count)} document${count === 1 ? '' : 's'}${activeFilters || state.q ? ' match' : ''}` : 'Your archive'}
+        title={t('Documents')}
+        description={
+          count === null
+            ? t('Your archive')
+            : activeFilters || state.q
+              ? count === 1
+                ? t('{n} document match', { n: formatNumber(count) })
+                : t('{n} documents match', { n: formatNumber(count) })
+              : count === 1
+                ? t('{n} document', { n: formatNumber(count) })
+                : t('{n} documents', { n: formatNumber(count) })
+        }
         actions={
           <>
             <LinkButton href="/inbox" icon={<FileUp className="size-4" />}>
-              Upload
+              {t('Upload')}
             </LinkButton>
-            <Button variant="ghost" icon={<Bookmark className="size-4" />} onClick={saveView} disabled={!activeFilters && !state.q}>
-              Save view
+            <Button
+              variant="ghost"
+              icon={<Bookmark className="size-4" />}
+              onClick={saveView}
+              disabled={!activeFilters && !state.q}
+            >
+              {t('Save view')}
             </Button>
           </>
         }
@@ -357,11 +587,23 @@ export default function DocumentsPage() {
         </aside>
         <div className="min-w-0">
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <DocumentSearchBox value={text} onChange={setText} meta={meta} interpretation={interpretation} libraries={Boolean(archive?.capabilities.libraries)} />
+            <DocumentSearchBox
+              value={text}
+              onChange={setText}
+              meta={meta}
+              interpretation={interpretation}
+              libraries={Boolean(archive?.capabilities.libraries)}
+            />
             <Button className="lg:hidden" icon={<Filter className="size-4" />} onClick={() => setFiltersOpen(true)}>
-              Filters{activeFilters ? ` (${activeFilters})` : ''}
+              {t('Filters')}
+              {activeFilters ? ` (${activeFilters})` : ''}
             </Button>
-            <Select aria-label="Sort" value={state.sort ?? (searchWords ? 'relevance' : '-created')} onChange={(e) => set({ sort: e.target.value as ListState['sort'] })} className="w-auto">
+            <Select
+              aria-label={t('Sort')}
+              value={state.sort ?? (searchWords ? 'relevance' : '-created')}
+              onChange={(e) => set({ sort: e.target.value as ListState['sort'] })}
+              className="w-auto"
+            >
               {SORT_OPTIONS.filter((o) => o.value !== 'relevance' || searchWords).map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -369,70 +611,123 @@ export default function DocumentsPage() {
               ))}
             </Select>
             <div className="flex rounded-xl border border-border p-0.5">
-              <IconButton label="Table" aria-pressed={view === 'table'} onClick={() => set({ view: undefined })} className={cn(view === 'table' && 'bg-surface-2')}>
+              <IconButton
+                label={t('Table')}
+                aria-pressed={view === 'table'}
+                onClick={() => set({ view: undefined })}
+                className={cn(view === 'table' && 'bg-surface-2')}
+              >
                 <List className="size-4" />
               </IconButton>
-              <IconButton label="Grid" aria-pressed={view === 'grid'} onClick={() => set({ view: 'grid' })} className={cn(view === 'grid' && 'bg-surface-2')}>
+              <IconButton
+                label={t('Grid')}
+                aria-pressed={view === 'grid'}
+                onClick={() => set({ view: 'grid' })}
+                className={cn(view === 'grid' && 'bg-surface-2')}
+              >
                 <LayoutGrid className="size-4" />
               </IconButton>
             </div>
           </div>
           {activeFilters > 0 && (
             <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-              {idSet(state.tags).map((t) => (
-                <Badge key={`t${t}`} tone="accent">
-                  <Tag className="size-3" /> {meta.tagName(t)}
-                  <button type="button" aria-label="Remove filter" onClick={() => set({ tags: toggleId(state.tags, t) })}>
+              {idSet(state.tags).map((tag) => (
+                <Badge key={`t${tag}`} tone="accent">
+                  <Tag className="size-3" /> {meta.tagName(tag)}
+                  <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tags: toggleId(state.tags, tag) })}>
                     <X className="size-3" />
                   </button>
                 </Badge>
               ))}
               {state.correspondent && (
                 <Badge tone="accent">
-                  {state.correspondent === 'none' ? 'Without correspondent' : idSet(state.correspondent).map((c) => meta.correspondentName(c)).join(', ')}
-                  <button type="button" aria-label="Remove filter" onClick={() => set({ correspondent: undefined })}>
+                  {state.correspondent === 'none'
+                    ? t('Without correspondent')
+                    : idSet(state.correspondent)
+                        .map((c) => meta.correspondentName(c))
+                        .join(', ')}
+                  <button type="button" aria-label={t('Remove filter')} onClick={() => set({ correspondent: undefined })}>
                     <X className="size-3" />
                   </button>
                 </Badge>
               )}
               {state.documentType && (
                 <Badge tone="accent">
-                  {idSet(state.documentType).map((c) => meta.documentTypeName(c)).join(', ')}
-                  <button type="button" aria-label="Remove filter" onClick={() => set({ documentType: undefined })}>
+                  {idSet(state.documentType)
+                    .map((c) => meta.documentTypeName(c))
+                    .join(', ')}
+                  <button type="button" aria-label={t('Remove filter')} onClick={() => set({ documentType: undefined })}>
                     <X className="size-3" />
                   </button>
                 </Badge>
               )}
               {(state.createdFrom || state.createdTo) && (
                 <Badge tone="accent">
-                  {state.createdFrom ? formatDate(state.createdFrom) : '…'} – {state.createdTo ? formatDate(state.createdTo) : '…'}
-                  <button type="button" aria-label="Remove filter" onClick={() => set({ createdFrom: undefined, createdTo: undefined })}>
+                  {state.createdFrom ? formatDate(state.createdFrom) : '…'} –{' '}
+                  {state.createdTo ? formatDate(state.createdTo) : '…'}
+                  <button
+                    type="button"
+                    aria-label={t('Remove filter')}
+                    onClick={() => set({ createdFrom: undefined, createdTo: undefined })}
+                  >
                     <X className="size-3" />
                   </button>
                 </Badge>
               )}
-              <button type="button" className="text-xs text-muted hover:text-fg hover:underline" onClick={() => navigate(`/documents${searchFromState({ view: state.view })}`, { replace: true })}>
-                Clear all
+              <button
+                type="button"
+                className="text-xs text-muted hover:text-fg hover:underline"
+                onClick={() => navigate(`/documents${searchFromState({ view: state.view })}`, { replace: true })}
+              >
+                {t('Clear all')}
               </button>
             </div>
           )}
           {stale && (
-            <Alert tone="info" className="mb-3" action={<Button size="sm" icon={<RefreshCw className="size-3.5" />} onClick={() => void load()}>Refresh</Button>}>
-              Documents were added or changed.
+            <Alert
+              tone="info"
+              className="mb-3"
+              action={
+                <Button size="sm" icon={<RefreshCw className="size-3.5" />} onClick={() => void load()}>
+                  {t('Refresh')}
+                </Button>
+              }
+            >
+              {t('Documents were added or changed.')}
             </Alert>
           )}
           {error && <Alert tone="danger">{error}</Alert>}
 
           {!error && !loading && rows.length === 0 ? (
-            <EmptyState icon={<Search className="size-6" />} title={activeFilters || state.q ? 'No documents match' : 'No documents yet'}>
-              {activeFilters || state.q ? 'Try fewer filters or another search.' : 'Upload your first documents in the inbox.'}
+            <EmptyState
+              icon={<Search className="size-6" />}
+              title={activeFilters || state.q ? t('No documents match') : t('No documents yet')}
+            >
+              {activeFilters || state.q
+                ? t('Try fewer filters or another search.')
+                : t('Upload your first documents in the inbox.')}
             </EmptyState>
           ) : view === 'grid' ? (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-4">
               {rows.map((d) => (
-                <div key={d.id} className={cn('group relative overflow-hidden rounded-2xl border bg-surface shadow-card transition hover:shadow-pop', selected.has(d.id) ? 'border-accent' : 'border-border')}>
-                  <button type="button" className="absolute top-2 left-2 z-10 rounded bg-surface/90 p-0.5" aria-label="Select" onClick={() => toggle(d.id)}>
-                    {selected.has(d.id) ? <CheckSquare className="size-4 text-accent" /> : <Square className="size-4 text-muted" />}
+                <div
+                  key={d.id}
+                  className={cn(
+                    'group relative overflow-hidden rounded-2xl border bg-surface shadow-card transition hover:shadow-pop',
+                    selected.has(d.id) ? 'border-accent' : 'border-border',
+                  )}
+                >
+                  <button
+                    type="button"
+                    className="absolute top-2 left-2 z-10 rounded bg-surface/90 p-0.5"
+                    aria-label={t('Select')}
+                    onClick={() => toggle(d.id)}
+                  >
+                    {selected.has(d.id) ? (
+                      <CheckSquare className="size-4 text-accent" />
+                    ) : (
+                      <Square className="size-4 text-muted" />
+                    )}
                   </button>
                   <Link href={`/documents/${d.id}`} className="block">
                     <DocumentThumb id={d.id} className="aspect-[3/4] border-b border-border" />
@@ -454,24 +749,31 @@ export default function DocumentsPage() {
                 <thead className="border-b border-border text-left text-xs text-muted">
                   <tr>
                     <th className="w-10 px-3 py-2.5">
-                      <button type="button" aria-label={allOnScreen ? 'Select none' : 'Select all'} onClick={toggleAll}>
+                      <button type="button" aria-label={allOnScreen ? t('Select none') : t('Select all')} onClick={toggleAll}>
                         {allOnScreen ? <CheckSquare className="size-4 text-accent" /> : <Square className="size-4" />}
                       </button>
                     </th>
-                    <th className="px-2 py-2.5 font-medium">Title</th>
-                    <th className="hidden px-2 py-2.5 font-medium md:table-cell">Correspondent</th>
-                    <th className="hidden px-2 py-2.5 font-medium xl:table-cell">Type</th>
-                    <th className="hidden px-2 py-2.5 font-medium lg:table-cell">Tags</th>
-                    <th className="px-2 py-2.5 font-medium whitespace-nowrap">Date</th>
+                    <th className="px-2 py-2.5 font-medium">{t('Title')}</th>
+                    <th className="hidden px-2 py-2.5 font-medium md:table-cell">{t('Correspondent')}</th>
+                    <th className="hidden px-2 py-2.5 font-medium xl:table-cell">{t('Type')}</th>
+                    <th className="hidden px-2 py-2.5 font-medium lg:table-cell">{t('Tags')}</th>
+                    <th className="px-2 py-2.5 font-medium whitespace-nowrap">{t('Date')}</th>
                     <th className="w-8 px-3 py-2.5" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {rows.map((d) => (
-                    <tr key={d.id} className={cn('align-top transition hover:bg-surface-2/60', selected.has(d.id) && 'bg-accent-soft/40')}>
+                    <tr
+                      key={d.id}
+                      className={cn('align-top transition hover:bg-surface-2/60', selected.has(d.id) && 'bg-accent-soft/40')}
+                    >
                       <td className="px-3 py-2.5">
-                        <button type="button" aria-label="Select" onClick={() => toggle(d.id)}>
-                          {selected.has(d.id) ? <CheckSquare className="size-4 text-accent" /> : <Square className="size-4 text-faint" />}
+                        <button type="button" aria-label={t('Select')} onClick={() => toggle(d.id)}>
+                          {selected.has(d.id) ? (
+                            <CheckSquare className="size-4 text-accent" />
+                          ) : (
+                            <Square className="size-4 text-faint" />
+                          )}
                         </button>
                       </td>
                       <td className="px-2 py-2">
@@ -480,18 +782,27 @@ export default function DocumentsPage() {
                           <span className="min-w-0">
                             <span className="block font-medium text-fg hover:underline">{d.title}</span>
                             {d.snippet ? (
-                              <span className="mt-0.5 line-clamp-2 block text-xs text-muted [&_mark]:rounded [&_mark]:bg-warn/25 [&_mark]:px-0.5 [&_mark]:text-fg" dangerouslySetInnerHTML={{ __html: sanitizeSnippet(d.snippet) }} />
+                              <span
+                                className="mt-0.5 line-clamp-2 block text-xs text-muted [&_mark]:rounded [&_mark]:bg-warn/25 [&_mark]:px-0.5 [&_mark]:text-fg"
+                                dangerouslySetInnerHTML={{ __html: sanitizeSnippet(d.snippet) }}
+                              />
                             ) : (
                               <span className="block text-xs text-faint">
                                 #{d.id}
-                                {d.page_count ? ` · ${d.page_count} page${d.page_count === 1 ? '' : 's'}` : ''}
+                                {d.page_count
+                                  ? ` · ${d.page_count === 1 ? t('{n} page', { n: d.page_count }) : t('{n} pages', { n: d.page_count })}`
+                                  : ''}
                               </span>
                             )}
                           </span>
                         </Link>
                       </td>
-                      <td className="hidden px-2 py-2.5 text-muted md:table-cell">{meta.correspondentName(d.correspondent) ?? '–'}</td>
-                      <td className="hidden px-2 py-2.5 text-muted xl:table-cell">{meta.documentTypeName(d.document_type) ?? '–'}</td>
+                      <td className="hidden px-2 py-2.5 text-muted md:table-cell">
+                        {meta.correspondentName(d.correspondent) ?? '–'}
+                      </td>
+                      <td className="hidden px-2 py-2.5 text-muted xl:table-cell">
+                        {meta.documentTypeName(d.document_type) ?? '–'}
+                      </td>
                       <td className="hidden px-2 py-2.5 lg:table-cell">
                         <TagChips ids={d.tags} name={meta.tagName} max={3} />
                       </td>
@@ -519,36 +830,74 @@ export default function DocumentsPage() {
         aria-hidden={!selected.size}
       >
         <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-2 rounded-3xl border border-border bg-surface/95 px-4 py-2 shadow-pop backdrop-blur-xl">
-          <span className="text-sm font-medium">{formatNumber(targetCount)} selected</span>
+          <span className="text-sm font-medium">{t('{n} selected', { n: formatNumber(targetCount) })}</span>
           {allOnScreen && !allMatching && count !== null && count > rows.length && (
             <button type="button" className="text-xs text-accent-text hover:underline" onClick={() => setAllMatching(true)}>
-              Select all {formatNumber(count)}
+              {t('Select all {n}', { n: formatNumber(count) })}
             </button>
           )}
           <span className="mx-1 h-5 w-px bg-border" />
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBulk('addTags')}>
-            Add tags
+            {t('Add tags')}
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBulk('removeTags')}>
-            Remove tags
+            {t('Remove tags')}
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBulk('correspondent')}>
-            Correspondent
+            {t('Correspondent')}
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBulk('documentType')}>
-            Type
+            {t('Type')}
           </Button>
-          <Button size="sm" variant="ghost" icon={<Sparkles className="size-3.5" />} disabled={busy} onClick={() => runBulk({ action: 'analyze' }, 'Queued for analysis')}>
-            Analyse
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Sparkles className="size-3.5" />}
+            disabled={busy}
+            onClick={() => runBulk({ action: 'analyze' }, t('Queued for analysis'))}
+          >
+            {t('Analyse')}
           </Button>
           {!allMatching && (
-            <Button size="sm" variant="ghost" icon={<Play className="size-3.5" />} disabled={busy} onClick={() => setRunWorkflow(true)}>
-              Workflow…
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Play className="size-3.5" />}
+              disabled={busy}
+              onClick={() => setRunWorkflow(true)}
+            >
+              {t('Workflow…')}
             </Button>
           )}
           {admin && (
-            <Button size="sm" variant="ghost" icon={<ScanText className="size-3.5" />} disabled={busy} onClick={() => runBulk({ action: 'ocr' }, 'Queued for OCR')}>
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<ScanText className="size-3.5" />}
+              disabled={busy}
+              onClick={() => runBulk({ action: 'ocr' }, t('Queued for OCR'))}
+            >
               OCR
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Download className="size-3.5" />}
+            disabled={busy}
+            onClick={() => setDownload(true)}
+          >
+            {t('Download')}
+          </Button>
+          {archive?.capabilities.libraries && !allMatching && selected.size >= 2 && (
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<Combine className="size-3.5" />}
+              disabled={busy}
+              onClick={() => setMerge(true)}
+            >
+              {t('Merge')}
             </Button>
           )}
           <Button
@@ -560,30 +909,50 @@ export default function DocumentsPage() {
               const trash = archive?.capabilities.trash;
               if (
                 !(await confirm({
-                  title: `Delete ${formatNumber(targetCount)} document(s)?`,
+                  title: t('Delete {n} document(s)?', { n: formatNumber(targetCount) }),
                   message:
                     trash === 'native'
-                      ? 'They go to the trash and can be restored there.'
+                      ? t('They go to the trash and can be restored there.')
                       : trash === 'external'
-                        ? `They go to the trash of ${archive?.label ?? 'the archive'} and can be restored there (menu: Trash).`
-                        : `They are deleted in ${archive?.label ?? 'the archive'}.`,
-                  confirmLabel: 'Delete',
+                        ? t('They go to the trash of {archive} and can be restored there (menu: Trash).', {
+                            archive: archive?.label ?? t('the archive'),
+                          })
+                        : t('They are deleted in {archive}.', { archive: archive?.label ?? t('the archive') }),
+                  confirmLabel: t('Delete'),
                   danger: true,
                 }))
               )
                 return;
-              await runBulk({ action: 'delete' }, 'Deleted');
+              await runBulk({ action: 'delete' }, t('Deleted'));
             }}
           >
-            Delete
+            {t('Delete')}
           </Button>
-          <IconButton label="Clear selection" onClick={() => setSelected(new Set())}>
+          <IconButton label={t('Clear selection')} onClick={() => setSelected(new Set())}>
             <X className="size-4" />
           </IconButton>
         </div>
       </div>
 
       {runWorkflow && <RunWorkflowModal documentIds={[...selected]} onClose={() => setRunWorkflow(false)} />}
+      {merge && (
+        <MergeModal
+          ids={rows.filter((r) => selected.has(r.id)).map((r) => r.id)}
+          onClose={() => setMerge(false)}
+          onDone={(newId) => {
+            setMerge(false);
+            setSelected(new Set());
+            navigate(`/documents/${newId}`);
+          }}
+        />
+      )}
+      {download && (
+        <DownloadModal
+          count={targetCount}
+          query={allMatching ? params : { ids: [...selected].join(',') }}
+          onClose={() => setDownload(false)}
+        />
+      )}
       {bulk && (
         <BulkEditModal
           kind={bulk}
@@ -591,11 +960,11 @@ export default function DocumentsPage() {
           onClose={() => setBulk(null)}
           onApply={(edit) => {
             setBulk(null);
-            void runBulk({ action: 'edit', edit }, 'Changed');
+            void runBulk({ action: 'edit', edit }, t('Changed'));
           }}
         />
       )}
-      <SlideOver open={filtersOpen} onClose={() => setFiltersOpen(false)} title="Filters">
+      <SlideOver open={filtersOpen} onClose={() => setFiltersOpen(false)} title={t('Filters')}>
         <Filters state={state} set={set} facets={facets} meta={meta} />
       </SlideOver>
     </Page>

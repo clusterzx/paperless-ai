@@ -40,7 +40,10 @@ const LABEL_ENTRIES: Entry[] = [
     ['POST', `/api/${p}/similar/ai`, metadata],
     ['POST', `/api/${p}/similar/dismiss`, metadata],
   ]),
-  ...['tags', 'correspondents', 'document_types', 'custom_fields'].flatMap((p): Entry[] => [
+  ['POST', '/api/storage-paths', metadata],
+  ['PATCH', '/api/storage-paths/:id', metadata],
+  ['DELETE', '/api/storage-paths/:id', metadata],
+  ...['tags', 'correspondents', 'document_types', 'custom_fields', 'storage_paths'].flatMap((p): Entry[] => [
     ['POST', `/ngx/api/${p}/`, metadata],
     ['PATCH', `/ngx/api/${p}/:id/`, metadata],
     ['PUT', `/ngx/api/${p}/:id/`, metadata],

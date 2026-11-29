@@ -20,6 +20,7 @@ import {
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Copy, Info, Loader2, Lock, X, XCircle } from 'lucide-react';
 import { cn } from '../lib/format';
+import { t } from '../lib/i18n';
 
 // ------------------------------------------------------------------ buttons
 
@@ -36,7 +37,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 const variants: Record<Variant, string> = {
   primary:
     'border border-transparent bg-accent bg-linear-to-b from-white/14 to-transparent text-on-accent shadow-[var(--highlight),0_1px_2px_rgb(0_0_0/0.18),0_4px_12px_-4px_color-mix(in_srgb,var(--accent)_55%,transparent)] hover:bg-accent-strong active:translate-y-px',
-  secondary: 'border border-border bg-surface text-fg shadow-xs hover:border-border-strong hover:bg-surface-2 active:translate-y-px',
+  secondary:
+    'border border-border bg-surface text-fg shadow-xs hover:border-border-strong hover:bg-surface-2 active:translate-y-px',
   ghost: 'border border-transparent text-muted hover:bg-surface-3/70 hover:text-fg',
   danger:
     'border border-transparent bg-danger bg-linear-to-b from-white/12 to-transparent text-white shadow-[var(--highlight),0_1px_2px_rgb(0_0_0/0.18)] hover:brightness-110 active:translate-y-px dark:text-[#2a0509]',
@@ -50,7 +52,11 @@ const sizes: Record<Size, string> = {
 };
 
 /** Button styles – also for links that look like buttons (a <button> must not be nested in an <a>). */
-export function buttonClass({ variant = 'secondary', size = 'md', className }: { variant?: Variant; size?: Size; className?: string } = {}): string {
+export function buttonClass({
+  variant = 'secondary',
+  size = 'md',
+  className,
+}: { variant?: Variant; size?: Size; className?: string } = {}): string {
   return cn(
     'inline-flex shrink-0 items-center justify-center gap-2 font-medium whitespace-nowrap transition duration-150 select-none disabled:pointer-events-none disabled:opacity-50',
     sizes[size],
@@ -94,7 +100,10 @@ export function IconButton({ label, className, ...rest }: ButtonHTMLAttributes<H
       type="button"
       aria-label={label}
       title={label}
-      className={cn('inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-surface-3/70 hover:text-fg', className)}
+      className={cn(
+        'inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-surface-3/70 hover:text-fg',
+        className,
+      )}
       {...rest}
     />
   );
@@ -144,7 +153,17 @@ export function Card({
   );
 }
 
-export function PageHeader({ title, description, actions, eyebrow }: { title: ReactNode; description?: ReactNode; actions?: ReactNode; eyebrow?: ReactNode }) {
+export function PageHeader({
+  title,
+  description,
+  actions,
+  eyebrow,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  eyebrow?: ReactNode;
+}) {
   return (
     <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
@@ -223,21 +242,50 @@ const chipTones: Record<Tone, string> = {
   success: 'bg-success-soft text-success',
 };
 
-export function Badge({ tone = 'neutral', children, className, title }: { tone?: Tone; children: ReactNode; className?: string; title?: string }) {
+export function Badge({
+  tone = 'neutral',
+  children,
+  className,
+  title,
+}: {
+  tone?: Tone;
+  children: ReactNode;
+  className?: string;
+  title?: string;
+}) {
   return (
     <span
       title={title}
-      className={cn('inline-flex max-w-full items-center gap-1 truncate rounded-full border px-2 py-0.5 text-[11.5px] leading-[1.35] font-medium', tones[tone], className)}
+      className={cn(
+        'inline-flex max-w-full items-center gap-1 truncate rounded-full border px-2 py-0.5 text-[11.5px] leading-[1.35] font-medium',
+        tones[tone],
+        className,
+      )}
     >
       {children}
     </span>
   );
 }
 
-export function Alert({ tone = 'info', title, children, className, action }: { tone?: Exclude<Tone, 'neutral'>; title?: ReactNode; children?: ReactNode; className?: string; action?: ReactNode }) {
+export function Alert({
+  tone = 'info',
+  title,
+  children,
+  className,
+  action,
+}: {
+  tone?: Exclude<Tone, 'neutral'>;
+  title?: ReactNode;
+  children?: ReactNode;
+  className?: string;
+  action?: ReactNode;
+}) {
   const Icon = tone === 'danger' ? XCircle : tone === 'warn' ? AlertTriangle : tone === 'accent' ? CheckCircle2 : Info;
   return (
-    <div className={cn('flex gap-3 rounded-xl border px-4 py-3 text-sm', tones[tone], className)} role={tone === 'danger' ? 'alert' : 'status'}>
+    <div
+      className={cn('flex gap-3 rounded-xl border px-4 py-3 text-sm', tones[tone], className)}
+      role={tone === 'danger' ? 'alert' : 'status'}
+    >
       <Icon className="mt-0.5 size-4 shrink-0" />
       <div className="min-w-0 flex-1 break-words text-fg/90">
         {title && <div className="font-medium text-fg">{title}</div>}
@@ -248,7 +296,17 @@ export function Alert({ tone = 'info', title, children, className, action }: { t
   );
 }
 
-export function EmptyState({ icon, title, children, action }: { icon?: ReactNode; title: ReactNode; children?: ReactNode; action?: ReactNode }) {
+export function EmptyState({
+  icon,
+  title,
+  children,
+  action,
+}: {
+  icon?: ReactNode;
+  title: ReactNode;
+  children?: ReactNode;
+  action?: ReactNode;
+}) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
       {icon && (
@@ -336,7 +394,10 @@ export function Field({
         <label className="label flex items-center gap-1.5" htmlFor={id}>
           {label}
           {locked && (
-            <span title={`Set by the environment variable ${locked}`} className="inline-flex items-center gap-1 text-xs font-normal text-warn">
+            <span
+              title={t('Set by the environment variable {name}', { name: locked })}
+              className="inline-flex items-center gap-1 text-xs font-normal text-warn"
+            >
               <Lock className="size-3" /> {locked}
             </span>
           )}
@@ -354,12 +415,18 @@ function useFieldId(id: string | undefined, ariaLabel: string | undefined): stri
   return id ?? (ariaLabel ? undefined : fieldId);
 }
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({ className, id, ...rest }, ref) {
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
+  { className, id, ...rest },
+  ref,
+) {
   const fieldId = useFieldId(id, rest['aria-label']);
   return <input ref={ref} id={fieldId} className={cn('input', className)} {...rest} />;
 });
 
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({ className, id, ...rest }, ref) {
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(
+  { className, id, ...rest },
+  ref,
+) {
   const fieldId = useFieldId(id, rest['aria-label']);
   return <textarea ref={ref} id={fieldId} className={cn('input', className)} {...rest} />;
 });
@@ -370,7 +437,10 @@ export function NumberInput({
   onChange,
   onBlur,
   ...rest
-}: Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange'> & { value: number; onChange: (v: number) => void }) {
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange'> & {
+  value: number;
+  onChange: (v: number) => void;
+}) {
   const [text, setText] = useState(String(value));
   const [shown, setShown] = useState(value);
   // Follow changes from outside (discard, save) unless they are what is being typed.
@@ -435,7 +505,10 @@ export function Switch({
             <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
               {label}
               {locked && (
-                <span title={`Set by the environment variable ${locked}`} className="inline-flex items-center gap-1 text-xs font-normal text-warn">
+                <span
+                  title={t('Set by the environment variable {name}', { name: locked })}
+                  className="inline-flex items-center gap-1 text-xs font-normal text-warn"
+                >
                   <Lock className="size-3" /> {locked}
                 </span>
               )}
@@ -471,10 +544,23 @@ export function Switch({
  * Arrow-key navigation for a group of options where only the selected one is tabbable (tabs, radio groups):
  * moves the selection and the focus. Attach to the group element; `vertical` also handles ArrowUp/ArrowDown.
  */
-export function rovingKeyDown<T>(e: ReactKeyboardEvent<HTMLElement>, values: T[], current: T, select: (v: T) => void, vertical = false) {
+export function rovingKeyDown<T>(
+  e: ReactKeyboardEvent<HTMLElement>,
+  values: T[],
+  current: T,
+  select: (v: T) => void,
+  vertical = false,
+) {
   const steps: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ...(vertical ? { ArrowDown: 1, ArrowUp: -1 } : {}) };
   const i = values.indexOf(current);
-  const next = e.key === 'Home' ? 0 : e.key === 'End' ? values.length - 1 : e.key in steps ? (i + steps[e.key] + values.length) % values.length : null;
+  const next =
+    e.key === 'Home'
+      ? 0
+      : e.key === 'End'
+        ? values.length - 1
+        : e.key in steps
+          ? (i + steps[e.key] + values.length) % values.length
+          : null;
   if (next === null || !values.length) return;
   e.preventDefault();
   select(values[next]);
@@ -482,13 +568,31 @@ export function rovingKeyDown<T>(e: ReactKeyboardEvent<HTMLElement>, values: T[]
 }
 
 /** Single choice between a few options (radio group). */
-export function Segmented<T extends string>({ value, onChange, options, label }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; label?: string }) {
+export function Segmented<T extends string>({
+  value,
+  onChange,
+  options,
+  label,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  options: { value: T; label: ReactNode }[];
+  label?: string;
+}) {
   return (
     <div
       className="inline-flex rounded-[10px] bg-surface-3/70 p-[3px]"
       role="radiogroup"
       aria-label={label}
-      onKeyDown={(e) => rovingKeyDown(e, options.map((o) => o.value), value, onChange, true)}
+      onKeyDown={(e) =>
+        rovingKeyDown(
+          e,
+          options.map((o) => o.value),
+          value,
+          onChange,
+          true,
+        )
+      }
     >
       {options.map((o) => (
         <button
@@ -515,7 +619,7 @@ export function TagInput({
   value,
   onChange,
   suggestions = [],
-  placeholder = 'Add…',
+  placeholder = t('Add…'),
   disabled,
   tone = 'neutral',
 }: {
@@ -540,12 +644,22 @@ export function TagInput({
     setText('');
   };
   return (
-    <div className={cn('input flex h-auto min-h-10 flex-wrap items-center gap-1.5 py-1.5 focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15', disabled && 'opacity-60')}>
-      {value.map((t) => (
-        <Badge key={t} tone={tone} className="gap-1 py-1 pr-1">
-          <span className="truncate">{t}</span>
+    <div
+      className={cn(
+        'input flex h-auto min-h-10 flex-wrap items-center gap-1.5 py-1.5 focus-within:border-accent focus-within:ring-4 focus-within:ring-accent/15',
+        disabled && 'opacity-60',
+      )}
+    >
+      {value.map((tag) => (
+        <Badge key={tag} tone={tone} className="gap-1 py-1 pr-1">
+          <span className="truncate">{tag}</span>
           {!disabled && (
-            <button type="button" aria-label={`Remove ${t}`} className="rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10" onClick={() => onChange(value.filter((v) => v !== t))}>
+            <button
+              type="button"
+              aria-label={t('Remove {name}', { name: tag })}
+              className="rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+              onClick={() => onChange(value.filter((v) => v !== tag))}
+            >
               <X className="size-3" />
             </button>
           )}
@@ -607,57 +721,75 @@ export function Tabs<T extends string>({
     <div
       className={cn(
         'flex max-w-full gap-1 overflow-x-auto',
-        vertical ? 'rounded-xl bg-surface-3/60 p-1 lg:flex-col lg:overflow-visible lg:bg-transparent lg:p-0' : 'w-fit rounded-xl bg-surface-3/60 p-1',
+        vertical
+          ? 'rounded-xl bg-surface-3/60 p-1 lg:flex-col lg:overflow-visible lg:bg-transparent lg:p-0'
+          : 'w-fit rounded-xl bg-surface-3/60 p-1',
       )}
       role="tablist"
       aria-orientation={vertical ? 'vertical' : 'horizontal'}
-      onKeyDown={(e) => rovingKeyDown(e, tabs.map((t) => t.id), value, onChange, vertical)}
+      onKeyDown={(e) =>
+        rovingKeyDown(
+          e,
+          tabs.map((tab) => tab.id),
+          value,
+          onChange,
+          vertical,
+        )
+      }
     >
-      {tabs.map((t) => (
+      {tabs.map((tab) => (
         <button
-          key={t.id}
-          id={tabIds(id, t.id).tab}
+          key={tab.id}
+          id={tabIds(id, tab.id).tab}
           role="tab"
-          aria-selected={value === t.id}
+          aria-selected={value === tab.id}
           // Only the selected tab's panel is rendered.
-          aria-controls={value === t.id ? tabIds(id, t.id).panel : undefined}
-          tabIndex={value === t.id ? 0 : -1}
+          aria-controls={value === tab.id ? tabIds(id, tab.id).panel : undefined}
+          tabIndex={value === tab.id ? 0 : -1}
           type="button"
-          onClick={() => onChange(t.id)}
+          onClick={() => onChange(tab.id)}
           className={cn(
             'flex items-center gap-2 rounded-[9px] px-3 py-1.5 text-[13px] font-medium whitespace-nowrap transition [&_svg]:size-4',
             vertical && 'lg:py-2 lg:text-sm',
-            value === t.id
+            value === tab.id
               ? cn('bg-surface text-fg shadow-xs ring-1 ring-border', vertical && 'lg:[&_svg]:text-accent')
               : cn('text-muted hover:text-fg', vertical && 'lg:hover:bg-surface-3/60'),
           )}
         >
-          {t.icon}
-          {t.label}
+          {tab.icon}
+          {tab.label}
         </button>
       ))}
     </div>
   );
 }
 
-export function Pagination({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (p: number) => void }) {
+export function Pagination({
+  page,
+  pageSize,
+  total,
+  onPage,
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPage: (p: number) => void;
+}) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const from = total ? (page - 1) * pageSize + 1 : 0;
   const to = Math.min(page * pageSize, total);
   return (
     <div className="flex items-center justify-between gap-3 text-sm text-muted">
-      <span className="tabular-nums">
-        {from}–{to} of {total}
-      </span>
+      <span className="tabular-nums">{t('{from}–{to} of {total}', { from, to, total })}</span>
       <div className="flex items-center gap-1">
         <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          Previous
+          {t('Previous')}
         </Button>
         <span className="px-2 tabular-nums">
           {page} / {pages}
         </span>
         <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => onPage(page + 1)}>
-          Next
+          {t('Next')}
         </Button>
       </div>
     </div>
@@ -669,7 +801,8 @@ export function Pagination({ page, pageSize, total, onPage }: { page: number; pa
 /** Open dialogs, innermost last – only the topmost one handles Escape and keeps Tab inside. */
 const dialogStack: object[] = [];
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
 /**
  * Dialog behaviour for modals and drawers: focus moves into the dialog when it opens (unless a child
@@ -738,27 +871,35 @@ export function Modal({
   const width = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl' }[size];
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-6">
-      <div className="animate-backdrop absolute inset-0 bg-[rgb(10_10_20/0.35)] backdrop-blur-[3px] dark:bg-black/60" onClick={onClose} />
+      <div
+        className="animate-backdrop absolute inset-0 bg-[rgb(10_10_20/0.35)] backdrop-blur-[3px] dark:bg-black/60"
+        onClick={onClose}
+      />
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}
         tabIndex={-1}
-        className={cn('animate-pop relative flex max-h-[90vh] w-full flex-col rounded-t-3xl border border-border bg-surface shadow-pop outline-none sm:rounded-3xl', width)}
+        className={cn(
+          'animate-pop relative flex max-h-[90vh] w-full flex-col rounded-t-3xl border border-border bg-surface shadow-pop outline-none sm:rounded-3xl',
+          width,
+        )}
       >
         {title && (
           <div className="flex items-center justify-between gap-3 px-6 pt-5 pb-1">
             <h3 id={titleId} className="text-base font-semibold tracking-tight text-fg">
               {title}
             </h3>
-            <IconButton label="Close" onClick={onClose} className="-mr-2">
+            <IconButton label={t('Close')} onClick={onClose} className="-mr-2">
               <X className="size-4" />
             </IconButton>
           </div>
         )}
         <div className="overflow-y-auto px-6 py-4">{children}</div>
-        {footer && <div className="flex justify-end gap-2 rounded-b-3xl border-t border-border bg-surface-2/70 px-6 py-3.5">{footer}</div>}
+        {footer && (
+          <div className="flex justify-end gap-2 rounded-b-3xl border-t border-border bg-surface-2/70 px-6 py-3.5">{footer}</div>
+        )}
       </div>
     </div>,
     document.body,
@@ -788,7 +929,10 @@ export function SlideOver({
   if (!open) return null;
   return createPortal(
     <div className="fixed inset-0 z-50">
-      <div className="animate-backdrop absolute inset-0 bg-[rgb(10_10_20/0.25)] backdrop-blur-[2px] dark:bg-black/50" onClick={onClose} />
+      <div
+        className="animate-backdrop absolute inset-0 bg-[rgb(10_10_20/0.25)] backdrop-blur-[2px] dark:bg-black/50"
+        onClick={onClose}
+      />
       <div
         ref={ref}
         role="dialog"
@@ -807,7 +951,7 @@ export function SlideOver({
             </h3>
             {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
           </div>
-          <IconButton label="Close" onClick={onClose} className="-mr-2">
+          <IconButton label={t('Close')} onClick={onClose} className="-mr-2">
             <X className="size-4" />
           </IconButton>
         </div>
@@ -845,10 +989,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         footer={
           <>
             <Button variant="ghost" onClick={() => close(false)}>
-              Cancel
+              {t('Cancel')}
             </Button>
             <Button variant={state?.danger ? 'danger' : 'primary'} onClick={() => close(true)} autoFocus>
-              {state?.confirmLabel ?? 'Confirm'}
+              {state?.confirmLabel ?? t('Confirm')}
             </Button>
           </>
         }
@@ -876,8 +1020,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(1);
   const show = useCallback((tone: Toast['tone'], message: ReactNode) => {
     const id = nextId.current++;
-    setToasts((t) => [...t.slice(-3), { id, tone, message }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === 'error' ? 7000 : 3500);
+    setToasts((list) => [...list.slice(-3), { id, tone, message }]);
+    setTimeout(() => setToasts((list) => list.filter((x) => x.id !== id)), tone === 'error' ? 7000 : 3500);
   }, []);
   const value = useMemo(() => ({ show }), [show]);
   return (
@@ -885,21 +1029,28 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       {/* Top right: the bottom edge belongs to the chat input and the settings save bar. */}
       {createPortal(
-        <div className="pointer-events-none fixed top-4 right-4 z-[60] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
-          {toasts.map((t) => (
+        <div
+          className="pointer-events-none fixed top-4 right-4 z-[60] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
+          aria-live="polite"
+        >
+          {toasts.map((item) => (
             <div
-              key={t.id}
+              key={item.id}
               className="animate-pop pointer-events-auto flex items-start gap-2.5 rounded-2xl border border-border bg-surface/95 px-4 py-3 text-sm shadow-pop backdrop-blur-md"
             >
-              {t.tone === 'success' ? (
+              {item.tone === 'success' ? (
                 <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
-              ) : t.tone === 'error' ? (
+              ) : item.tone === 'error' ? (
                 <XCircle className="mt-0.5 size-4 shrink-0 text-danger" />
               ) : (
                 <Info className="mt-0.5 size-4 shrink-0 text-info" />
               )}
-              <div className="min-w-0 flex-1 break-words text-fg">{t.message}</div>
-              <button className="text-faint hover:text-fg" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))} aria-label="Dismiss">
+              <div className="min-w-0 flex-1 break-words text-fg">{item.message}</div>
+              <button
+                className="text-faint hover:text-fg"
+                onClick={() => setToasts((x) => x.filter((y) => y.id !== item.id))}
+                aria-label={t('Dismiss')}
+              >
                 <X className="size-3.5" />
               </button>
             </div>
@@ -928,19 +1079,21 @@ export function CopySnippet({ text }: { text: string }) {
   const toast = useToast();
   return (
     <div className="relative">
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-2 pr-20 font-mono">{text}</pre>
+      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-2 p-2 pr-20 font-mono">
+        {text}
+      </pre>
       <Button
         size="sm"
         className="absolute right-2 top-2"
         icon={<Copy className="size-3.5" />}
         onClick={() =>
           navigator.clipboard.writeText(text).then(
-            () => toast.success('Copied'),
-            () => toast.error('Copying failed'),
+            () => toast.success(t('Copied')),
+            () => toast.error(t('Copying failed')),
           )
         }
       >
-        Copy
+        {t('Copy')}
       </Button>
     </div>
   );

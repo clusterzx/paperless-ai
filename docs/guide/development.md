@@ -19,6 +19,22 @@ npm run build && npm start
 - Architecture overview: [docs/ARCHITECTURE.md](../ARCHITECTURE.md)
 - Design of the built-in archive: [docs/standalone](../standalone/README.md)
 
+## Translations
+
+The web interface is English and German. It follows the language of the browser; the account menu (bottom left → *Language*) switches it for this browser. Dates and numbers follow the language.
+
+Texts are translated with `t()` from `src/web/lib/i18n.tsx` – the English text is the key, so the code stays readable and a missing translation shows the English text:
+
+```tsx
+<Button>{t('Save changes')}</Button>
+toast.success(t('{n} document(s) stored', { n }));
+tr('Connected as {name}', { name: <strong>{user}</strong> })   // with elements
+```
+
+The German texts are in `src/web/i18n/de/` (one file per part of the interface; `common.ts` holds the glossary). `npx tsx scripts/i18n-check.ts [files…]` lists texts without a translation or with other placeholders; `test/web/i18n.test.ts` checks the whole interface (and that the dictionary holds no unused texts). Pass literal texts to `t()` – the check finds them in the source. Messages from the server (errors, logs) stay English.
+
+A new language: a folder next to `de/` with the same files, an entry in `LANGUAGES` and in `detect()` in `i18n.tsx`.
+
 ## Contributing
 
 Pull requests are welcome! Please run `npm run check` before submitting.

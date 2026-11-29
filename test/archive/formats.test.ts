@@ -15,6 +15,7 @@ import {
   zipEntries,
 } from '../../src/server/archive/formats.js';
 import {
+  htmlDepth,
   htmlTitle,
   htmlToText,
   mailPage,
@@ -239,6 +240,61 @@ describe('text of HTML and e-mails', () => {
     const started = Date.now();
     expect(htmlToText(deep)).toContain('Rechnung 42 & mehr');
     expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it('scans tags in linear time – also "<a<a<a…" without any ">" (pages and e-mails)', async () => {
+    const budget = async (label: string, fn: () => unknown, ms: number) => {
+      const started = Date.now();
+      await fn();
+      expect(Date.now() - started, label).toBeLessThan(ms);
+    };
+    // Each of these took 30 s or more (quadratic) before.
+    for (const [label, html] of [
+      ['<a', `<html><body>x${'<a'.repeat(300_000)}`],
+      ['<body', '<body'.repeat(300_000)],
+      ['<title', '<title'.repeat(300_000)],
+      ['attributes', '<a href="'.repeat(150_000)],
+    ] as const) {
+      await budget(`page ${label}`, () => readTextFile(Buffer.from(html), 'text/html'), 1500);
+      const eml = Buffer.from(`From: a@example.org\r\nTo: b@example.org\r\nSubject: Rechnung\r\nContent-Type: text/html\r\n\r\n${html}`);
+      await budget(`e-mail ${label}`, () => readTextFile(eml, 'message/rfc822'), 3000);
+    }
+    expect(htmlToText(`<p>Rechnung</p>${'<a'.repeat(1000)}`)).toContain('Rechnung');
+  });
+
+  it('counts the depth of elements as before', () => {
+    expect(htmlDepth('<html><body><div><p>x</p><br><img src=a><p/></div></body></html>')).toBe(4);
+    expect(htmlDepth('<a<b>c</a>')).toBe(1);
+    expect(htmlDepth('<< <3 <!-- x --> < p>')).toBe(0);
+    expect(htmlDepth('<a/ ><b /><c/>')).toBe(1);
+    expect(htmlDepth('<div><div><div>', 1)).toBe(2);
+    // The same results as the regular expression it replaces, on many small random pages.
+    const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+    const reference = (html: string) => {
+      let depth = 0;
+      let max = 0;
+      for (const m of html.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)[^>]*?(\/?)>/g)) {
+        if (VOID.has(m[2].toLowerCase()) || m[3]) continue;
+        depth = m[1] ? Math.max(0, depth - 1) : depth + 1;
+        max = Math.max(max, depth);
+      }
+      return max;
+    };
+    const parts = ['<', '>', '/', '<div>', '</div>', '<br>', '<br/>', '<img src=x>', '<a href="x">', '</a>', 'text', ' ', '<!-- c -->', '<<', '< p>', '<P>', '</P>', '<x-y>', '<a/>', '<a />', '<b', 'b>', '<body class="x">'];
+    let seed = 7;
+    const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    for (let k = 0; k < 3000; k++) {
+      let html = '';
+      for (let i = 1 + rnd(30); i > 0; i--) html += parts[rnd(parts.length)];
+      expect(htmlDepth(html), html).toBe(reference(html));
+    }
+  });
+
+  it('puts the header table of an e-mail after its <body> tag', async () => {
+    const eml = Buffer.from('From: a@example.org\r\nTo: b@example.org\r\nSubject: Rechnung\r\nContent-Type: text/html\r\n\r\n<html><BODY class="m"><p>Hallo</p></BODY></html>');
+    const page = (await readTextFile(eml, 'message/rfc822')).page!;
+    expect(page.indexOf('<BODY class="m">')).toBeLessThan(page.indexOf('<table'));
+    expect(page.indexOf('<table')).toBeLessThan(page.indexOf('<p>Hallo</p>'));
   });
 });
 

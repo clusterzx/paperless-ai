@@ -8,12 +8,26 @@ import { AlertTriangle, ArrowDown, ArrowUp, Plus, Workflow as WorkflowIcon } fro
 import type { LibraryInfo } from '@shared/api';
 import type { Workflow } from '@shared/workflows';
 import { Page } from '../components/Layout';
-import { Alert, Badge, Button, EmptyState, IconButton, PageHeader, Skeleton, Switch, Tabs, tabPanelProps, useToast } from '../components/ui';
+import {
+  Alert,
+  Badge,
+  Button,
+  EmptyState,
+  IconButton,
+  PageHeader,
+  Skeleton,
+  Switch,
+  Tabs,
+  tabPanelProps,
+  useToast,
+} from '../components/ui';
 import { RunLog, triggerSummary, TRIGGER_LABELS, WorkflowEditor } from '../components/workflowEditor';
 import { errorMessage, get, patch, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { cn, timeAgo } from '../lib/format';
 import { useSession } from '../lib/session';
+import { t } from '../lib/i18n';
+import { statusLabel } from '../lib/labels';
 
 function WorkflowList() {
   const toast = useToast();
@@ -21,9 +35,13 @@ function WorkflowList() {
   const admin = session?.user?.role === 'admin';
   const builtin = Boolean(session?.archive?.capabilities.libraries);
   const list = useAsync((signal) => get<Workflow[]>('/api/workflows', signal), []);
-  const libraries = useAsync((signal) => (builtin ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])), [builtin]);
+  const libraries = useAsync(
+    (signal) => (builtin ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
+    [builtin],
+  );
   const libName = (id: number | null) => (id === null ? null : (libraries.data?.find((l) => l.id === id)?.name ?? `#${id}`));
-  const canEdit = (w: Workflow) => !w.locked && (admin || (w.libraryId !== null && libraries.data?.find((l) => l.id === w.libraryId)?.role === 'owner'));
+  const canEdit = (w: Workflow) =>
+    !w.locked && (admin || (w.libraryId !== null && libraries.data?.find((l) => l.id === w.libraryId)?.role === 'owner'));
   const workflows = list.data ?? [];
 
   const toggle = async (w: Workflow, enabled: boolean) => {
@@ -50,13 +68,15 @@ function WorkflowList() {
   return (
     <Page>
       <PageHeader
-        title="Workflows"
-        description="When something happens, if the document matches, then do something – with the AI where it helps. Every run is logged; a test shows what would change."
+        title={t('Workflows')}
+        description={t(
+          'When something happens, if the document matches, then do something – with the AI where it helps. Every run is logged; a test shows what would change.',
+        )}
         actions={
           (admin || libraries.data?.some((l) => l.role === 'owner')) && (
             <Link href="/workflows/new">
               <Button variant="primary" icon={<Plus className="size-4" />}>
-                New workflow
+                {t('New workflow')}
               </Button>
             </Link>
           )
@@ -66,18 +86,26 @@ function WorkflowList() {
       {!list.data ? (
         <Skeleton className="h-48 rounded-2xl" />
       ) : workflows.length === 0 ? (
-        <EmptyState icon={<WorkflowIcon className="size-6" />} title="No workflows yet">
-          Prompt rules are workflows that run before the analysis – they appear here as well.
+        <EmptyState icon={<WorkflowIcon className="size-6" />} title={t('No workflows yet')}>
+          {t('Prompt rules are workflows that run before the analysis – they appear here as well.')}
         </EmptyState>
       ) : (
         <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface shadow-card">
           {workflows.map((w, i) => (
             <li key={w.id} className={cn('flex flex-wrap items-center gap-3 px-4 py-3', !w.enabled && 'opacity-70')}>
               <div className="flex flex-col">
-                <IconButton label={`Move ${w.name} up`} disabled={!canEdit(w) || i === 0 || workflows[i - 1].id < 0} onClick={() => void move(i, -1)}>
+                <IconButton
+                  label={t('Move {name} up', { name: w.name })}
+                  disabled={!canEdit(w) || i === 0 || workflows[i - 1].id < 0}
+                  onClick={() => void move(i, -1)}
+                >
                   <ArrowUp className="size-3.5" />
                 </IconButton>
-                <IconButton label={`Move ${w.name} down`} disabled={!canEdit(w) || i === workflows.length - 1} onClick={() => void move(i, 1)}>
+                <IconButton
+                  label={t('Move {name} down', { name: w.name })}
+                  disabled={!canEdit(w) || i === workflows.length - 1}
+                  onClick={() => void move(i, 1)}
+                >
                   <ArrowDown className="size-3.5" />
                 </IconButton>
               </div>
@@ -85,28 +113,47 @@ function WorkflowList() {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium text-fg hover:underline">{w.name}</span>
                   {w.locked && <Badge>PROMPT_RULES</Badge>}
-                  {builtin && <Badge tone={w.libraryId === null ? 'accent' : 'neutral'}>{libName(w.libraryId) ?? 'all libraries'}</Badge>}
+                  {builtin && (
+                    <Badge tone={w.libraryId === null ? 'accent' : 'neutral'}>{libName(w.libraryId) ?? t('all libraries')}</Badge>
+                  )}
                   {w.suspendedReason && (
                     <Badge tone="warn" title={w.suspendedReason}>
-                      <AlertTriangle className="mr-1 size-3" /> suspended
+                      <AlertTriangle className="mr-1 size-3" /> {t('suspended')}
                     </Badge>
                   )}
-                  {w.stats?.rateLimited && <Badge tone="warn">rate limited</Badge>}
-                  {Boolean(w.stats?.failed7d) && <Badge tone="danger">{w.stats!.failed7d} failed</Badge>}
+                  {w.stats?.rateLimited && <Badge tone="warn">{t('rate limited')}</Badge>}
+                  {Boolean(w.stats?.failed7d) && <Badge tone="danger">{t('{n} failed', { n: w.stats!.failed7d })}</Badge>}
                 </div>
                 <div className="text-xs text-muted">
-                  {triggerSummary(w.trigger)} · {w.conditions.items.length} condition{w.conditions.items.length === 1 ? '' : 's'} · {w.actions.length} action{w.actions.length === 1 ? '' : 's'}
-                  {w.stats ? ` · ${w.stats.runs7d} run${w.stats.runs7d === 1 ? '' : 's'} in 7 days` : ''}
-                  {w.stats?.lastRun ? ` · last ${timeAgo(w.stats.lastRun.at)} (${w.stats.lastRun.status.replace('_', ' ')})` : ''}
+                  {triggerSummary(w.trigger)} ·{' '}
+                  {w.conditions.items.length === 1
+                    ? t('{n} condition', { n: w.conditions.items.length })
+                    : t('{n} conditions', { n: w.conditions.items.length })}{' '}
+                  ·{' '}
+                  {w.actions.length === 1 ? t('{n} action', { n: w.actions.length }) : t('{n} actions', { n: w.actions.length })}
+                  {w.stats
+                    ? ` · ${w.stats.runs7d === 1 ? t('{n} run in 7 days', { n: w.stats.runs7d }) : t('{n} runs in 7 days', { n: w.stats.runs7d })}`
+                    : ''}
+                  {w.stats?.lastRun
+                    ? ` · ${t('last {when} ({status})', { when: timeAgo(w.stats.lastRun.at), status: statusLabel(w.stats.lastRun.status) })}`
+                    : ''}
                 </div>
               </Link>
-              {canEdit(w) && <Switch checked={w.enabled} onChange={(v) => void toggle(w, v)} label={<span className="sr-only">Enabled</span>} />}
+              {canEdit(w) && (
+                <Switch
+                  checked={w.enabled}
+                  onChange={(v) => void toggle(w, v)}
+                  label={<span className="sr-only">{t('Enabled')}</span>}
+                />
+              )}
             </li>
           ))}
         </ul>
       )}
       <p className="mt-4 text-xs text-faint">
-        Triggers: {Object.values(TRIGGER_LABELS).join(' · ')}. Workflows of the same trigger run in the order of this list.
+        {t('Triggers: {list}. Workflows of the same trigger run in the order of this list.', {
+          list: Object.values(TRIGGER_LABELS).join(' · '),
+        })}
       </p>
     </Page>
   );
@@ -117,11 +164,20 @@ function WorkflowPage({ id }: { id: string }) {
   const isNew = id === 'new';
   const wf = useAsync((signal) => (isNew ? Promise.resolve(null) : get<Workflow>(`/api/workflows/${id}`, signal)), [id]);
   const [tab, setTab] = useState<'edit' | 'runs'>('edit');
-  const locked = useAsync((signal) => (!isNew && Number(id) < 0 ? get<Workflow[]>('/api/workflows', signal).then((l) => l.find((w) => w.id === Number(id)) ?? null) : Promise.resolve(null)), [id]);
+  const locked = useAsync(
+    (signal) =>
+      !isNew && Number(id) < 0
+        ? get<Workflow[]>('/api/workflows', signal).then((l) => l.find((w) => w.id === Number(id)) ?? null)
+        : Promise.resolve(null),
+    [id],
+  );
   const initial = Number(id) < 0 ? locked.data : wf.data;
   return (
     <Page wide>
-      <PageHeader title={isNew ? 'New workflow' : (initial?.name ?? 'Workflow')} eyebrow={<Link href="/workflows">Workflows</Link>} />
+      <PageHeader
+        title={isNew ? t('New workflow') : (initial?.name ?? t('Workflow'))}
+        eyebrow={<Link href="/workflows">{t('Workflows')}</Link>}
+      />
       {wf.error && Number(id) > 0 && <Alert tone="danger">{wf.error}</Alert>}
       {!isNew && (
         <Tabs
@@ -129,8 +185,8 @@ function WorkflowPage({ id }: { id: string }) {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: 'edit', label: 'Workflow' },
-            { id: 'runs', label: 'Runs' },
+            { id: 'edit', label: t('Workflow') },
+            { id: 'runs', label: t('Runs') },
           ]}
         />
       )}
@@ -138,7 +194,12 @@ function WorkflowPage({ id }: { id: string }) {
         {!isNew && !initial ? (
           <Skeleton className="h-96 rounded-2xl" />
         ) : tab === 'edit' || isNew ? (
-          <WorkflowEditor key={initial?.id ?? 'new'} initial={initial ?? null} onSaved={(w) => (isNew ? navigate(`/workflows/${w.id}`) : void wf.reload())} onDeleted={() => navigate('/workflows')} />
+          <WorkflowEditor
+            key={initial?.id ?? 'new'}
+            initial={initial ?? null}
+            onSaved={(w) => (isNew ? navigate(`/workflows/${w.id}`) : void wf.reload())}
+            onDeleted={() => navigate('/workflows')}
+          />
         ) : (
           <RunLog workflowId={Number(id)} />
         )}

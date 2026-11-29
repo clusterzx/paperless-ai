@@ -3,77 +3,125 @@
  */
 import { useState } from 'react';
 import { Ban, Check, Copy, KeyRound, Plus, ScrollText, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react';
-import { API_SCOPES, type ApiKeyInfo, type ApiScope, type AuditEntryInfo, type GroupInfo, type LibraryInfo, type UserInfo } from '@shared/api';
-import { Alert, Avatar, Badge, Button, Card, CopySnippet, EmptyState, Field, IconButton, Input, Modal, Select, Skeleton, useConfirm, useToast } from './ui';
+import {
+  API_SCOPES,
+  type ApiKeyInfo,
+  type ApiScope,
+  type AuditEntryInfo,
+  type GroupInfo,
+  type LibraryInfo,
+  type UserInfo,
+} from '@shared/api';
+import {
+  Alert,
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  CopySnippet,
+  EmptyState,
+  Field,
+  IconButton,
+  Input,
+  Modal,
+  Select,
+  Skeleton,
+  useConfirm,
+  useToast,
+} from './ui';
 import { AvatarEditor } from './avatarEditor';
 import { del, errorMessage, get, patch, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { formatDate, timeAgo } from '../lib/format';
 import { useSession } from '../lib/session';
+import { t, tr } from '../lib/i18n';
 
 const SCOPE_LABEL: Record<ApiScope, string> = {
-  read: 'Read documents',
-  write: 'Change documents',
-  delete: 'Delete documents',
-  metadata: 'Manage labels',
-  upload: 'Upload documents',
-  chat: 'Ask & chat',
-  mcp: 'MCP (AI agents)',
-  webhook: 'Webhook (queue processing)',
-  ocr: 'OCR API',
-  admin: 'Administration',
+  read: t('Read documents'),
+  write: t('Change documents'),
+  delete: t('Delete documents'),
+  metadata: t('Manage labels'),
+  upload: t('Upload documents'),
+  chat: t('Ask & chat'),
+  mcp: t('MCP (AI agents)'),
+  webhook: t('Webhook (queue processing)'),
+  ocr: t('OCR API'),
+  admin: t('Administration'),
 };
 
 const SCOPE_HINT: Record<ApiScope, string> = {
-  read: 'Documents, their text and files, labels and libraries',
-  write: 'Title, date, labels, fields and text of documents; restore from the trash',
-  delete: 'Move to the trash, delete for good, delete file versions',
-  metadata: 'Create, rename, merge and delete tags, correspondents, types and fields',
-  upload: 'Add documents and new file versions',
-  chat: 'Ask the AI about documents, search by meaning',
-  mcp: 'Use the MCP server – its tools follow the permissions above',
-  webhook: 'The document webhook',
-  ocr: 'Send files to be read: Paperless-ngx remote OCR, other apps – nothing else',
-  admin: 'Settings, users, libraries – everything an administrator can do',
+  read: t('Documents, their text and files, labels and libraries'),
+  write: t('Title, date, labels, fields and text of documents; restore from the trash'),
+  delete: t('Move to the trash, delete for good, delete file versions'),
+  metadata: t('Create, rename, merge and delete tags, correspondents, types and fields'),
+  upload: t('Add documents and new file versions'),
+  chat: t('Ask the AI about documents, search by meaning'),
+  mcp: t('Use the MCP server – its tools follow the permissions above'),
+  webhook: t('The document webhook'),
+  ocr: t('Send files to be read: Paperless-ngx remote OCR, other apps – nothing else'),
+  admin: t('Settings, users, libraries – everything an administrator can do'),
 };
 
 const SCOPE_GROUPS: { label: string; scopes: ApiScope[] }[] = [
-  { label: 'Documents', scopes: ['read', 'write', 'delete', 'metadata', 'upload'] },
-  { label: 'AI and integrations', scopes: ['chat', 'mcp', 'webhook', 'ocr'] },
-  { label: 'Administration', scopes: ['admin'] },
+  { label: t('Documents'), scopes: ['read', 'write', 'delete', 'metadata', 'upload'] },
+  { label: t('AI and integrations'), scopes: ['chat', 'mcp', 'webhook', 'ocr'] },
+  { label: t('Administration'), scopes: ['admin'] },
 ];
 
 /** Starting points for common uses (the boxes can be changed afterwards). */
 const PRESETS: { label: string; scopes: ApiScope[] }[] = [
-  { label: 'Read only', scopes: ['read'] },
-  { label: 'AI agent, reading', scopes: ['mcp', 'read', 'chat'] },
-  { label: 'AI agent, tidying up', scopes: ['mcp', 'read', 'chat', 'write'] },
-  { label: 'Scanner', scopes: ['upload'] },
-  { label: 'Mobile app', scopes: ['read', 'write', 'delete', 'metadata', 'upload'] },
+  { label: t('Read only'), scopes: ['read'] },
+  { label: t('AI agent, reading'), scopes: ['mcp', 'read', 'chat'] },
+  { label: t('AI agent, tidying up'), scopes: ['mcp', 'read', 'chat', 'write'] },
+  { label: t('Scanner'), scopes: ['upload'] },
+  { label: t('Mobile app'), scopes: ['read', 'write', 'delete', 'metadata', 'upload'] },
 ];
 
 /** How to connect an MCP client with the new key. */
 function McpSetup({ apiKey }: { apiKey: string }) {
   const url = `${window.location.origin}/mcp`;
-  const http = JSON.stringify({ mcpServers: { 'paperless-ai': { type: 'http', url, headers: { Authorization: `Bearer ${apiKey}` } } } }, null, 2);
+  const http = JSON.stringify(
+    { mcpServers: { 'paperless-ai': { type: 'http', url, headers: { Authorization: `Bearer ${apiKey}` } } } },
+    null,
+    2,
+  );
   const stdio = JSON.stringify(
-    { mcpServers: { 'paperless-ai': { command: 'node', args: ['/path/to/paperless-ai-mcp.mjs'], env: { PAPERLESS_AI_URL: window.location.origin, PAPERLESS_AI_API_KEY: apiKey } } } },
+    {
+      mcpServers: {
+        'paperless-ai': {
+          command: 'node',
+          args: ['/path/to/paperless-ai-mcp.mjs'],
+          env: { PAPERLESS_AI_URL: window.location.origin, PAPERLESS_AI_API_KEY: apiKey },
+        },
+      },
+    },
     null,
     2,
   );
   return (
     <div className="space-y-2 text-xs">
-      <div className="font-medium text-sm">Connect an AI agent</div>
+      <div className="font-medium text-sm">{t('Connect an AI agent')}</div>
       <p className="text-muted">
-        Clients that speak MCP over HTTP (Claude Code, Cursor, OpenCode …): the address <code className="kbd">{url}</code> with the key as Bearer token.
+        {tr(
+          'Clients that speak MCP over HTTP (Claude Code, Cursor, OpenCode …): the address {url} with the key as Bearer token.',
+          {
+            url: <code className="kbd">{url}</code>,
+          },
+        )}
       </p>
       <CopySnippet text={http} />
       <p className="text-muted">
-        Clients that start a local program (stdio – Claude Desktop, Hermes …): the bridge{' '}
-        <a className="text-accent hover:underline" href="/mcp/bridge.mjs" download="paperless-ai-mcp.mjs">
-          paperless-ai-mcp.mjs
-        </a>{' '}
-        (Node.js 18 or newer) – or inside the container <code className="kbd">node dist/server/cli.js mcp</code>.
+        {tr(
+          'Clients that start a local program (stdio – Claude Desktop, Hermes …): the bridge {bridge} (Node.js 18 or newer) – or inside the container {command}.',
+          {
+            bridge: (
+              <a className="text-accent hover:underline" href="/mcp/bridge.mjs" download="paperless-ai-mcp.mjs">
+                paperless-ai-mcp.mjs
+              </a>
+            ),
+            command: <code className="kbd">node dist/server/cli.js mcp</code>,
+          },
+        )}
       </p>
       <CopySnippet text={stdio} />
     </div>
@@ -82,7 +130,19 @@ function McpSetup({ apiKey }: { apiKey: string }) {
 
 // ---------------------------------------------------------------- users
 
-function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: UserInfo | null; groups: GroupInfo[]; onClose: () => void; onSaved: () => void; onAvatarChanged?: () => void }) {
+function UserModal({
+  user,
+  groups,
+  onClose,
+  onSaved,
+  onAvatarChanged,
+}: {
+  user: UserInfo | null;
+  groups: GroupInfo[];
+  onClose: () => void;
+  onSaved: () => void;
+  onAvatarChanged?: () => void;
+}) {
   const toast = useToast();
   const { session, refresh } = useSession();
   const [avatar, setAvatar] = useState(user?.avatarUrl ?? null);
@@ -98,15 +158,24 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
     setBusy(true);
     setError(null);
     try {
-      const body = { username: username.trim(), displayName: displayName.trim() || null, email: email.trim() || null, role, ...(password ? { password } : {}) };
+      const body = {
+        username: username.trim(),
+        displayName: displayName.trim() || null,
+        email: email.trim() || null,
+        role,
+        ...(password ? { password } : {}),
+      };
       const saved = user ? await patch<UserInfo>(`/api/users/${user.id}`, body) : await post<UserInfo>('/api/users', body);
       // Group memberships are stored on the groups.
       for (const g of groups.filter((x) => !x.sso)) {
         const has = g.members.includes(saved.id);
         const wants = memberOf.includes(g.id);
-        if (has !== wants) await patch(`/api/groups/${g.id}`, { members: wants ? [...g.members, saved.id] : g.members.filter((m) => m !== saved.id) });
+        if (has !== wants)
+          await patch(`/api/groups/${g.id}`, {
+            members: wants ? [...g.members, saved.id] : g.members.filter((m) => m !== saved.id),
+          });
       }
-      toast.success(user ? 'User saved' : 'User created');
+      toast.success(user ? t('User saved') : t('User created'));
       // The header and the dashboard show the own name from the session.
       if (saved.id === session?.user?.id) void refresh();
       onSaved();
@@ -121,14 +190,14 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
     <Modal
       open
       onClose={onClose}
-      title={user ? `Edit ${user.username}` : 'New user'}
+      title={user ? t('Edit {name}', { name: user.username }) : t('New user')}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </Button>
           <Button variant="primary" loading={busy} disabled={!username.trim()} onClick={save}>
-            {user ? 'Save' : 'Create user'}
+            {user ? t('Save') : t('Create user')}
           </Button>
         </>
       }
@@ -136,7 +205,7 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
       <div className="space-y-4">
         {error && <Alert tone="danger">{error}</Alert>}
         {user && (
-          <Field label="Profile picture">
+          <Field label={t('Profile picture')}>
             <AvatarEditor
               name={user.displayName || user.username}
               url={avatar}
@@ -150,30 +219,39 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
           </Field>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="User name">
+          <Field label={t('User name')}>
             <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="off" />
           </Field>
-          <Field label="Role" hint={role === 'admin' ? 'Settings, users and all administration.' : 'Documents of their libraries, Ask, calendar.'}>
+          <Field
+            label={t('Role')}
+            hint={
+              role === 'admin' ? t('Settings, users and all administration.') : t('Documents of their libraries, Ask, calendar.')
+            }
+          >
             <Select value={role} onChange={(e) => setRole(e.target.value as 'admin' | 'member')}>
-              <option value="member">Member</option>
-              <option value="admin">Administrator</option>
+              <option value="member">{t('Member')}</option>
+              <option value="admin">{t('Administrator')}</option>
             </Select>
           </Field>
-          <Field label="Display name">
+          <Field label={t('Display name')}>
             <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
           </Field>
-          <Field label="E-mail" hint="For notifications from workflows.">
+          <Field label={t('E-mail')} hint={t('For notifications from workflows.')}>
             <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
         </div>
         <Field
-          label={user ? 'New password' : 'Password'}
-          hint={user ? 'Leave empty to keep the password. Setting one signs the user out everywhere.' : 'Leave empty for accounts that only sign in with single sign-on.'}
+          label={user ? t('New password') : t('Password')}
+          hint={
+            user
+              ? t('Leave empty to keep the password. Setting one signs the user out everywhere.')
+              : t('Leave empty for accounts that only sign in with single sign-on.')
+          }
         >
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
         </Field>
         {groups.length > 0 && (
-          <Field label="Groups">
+          <Field label={t('Groups')}>
             <div className="flex flex-wrap gap-2">
               {groups.map((g) => {
                 const on = memberOf.includes(g.id);
@@ -182,7 +260,7 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
                     key={g.id}
                     type="button"
                     disabled={g.sso}
-                    title={g.sso ? 'Synchronised from single sign-on' : undefined}
+                    title={g.sso ? t('Synchronised from single sign-on') : undefined}
                     onClick={() => setMemberOf((m) => (on ? m.filter((x) => x !== g.id) : [...m, g.id]))}
                     className={`rounded-full border px-3 py-1 text-sm transition ${on ? 'border-accent bg-accent-soft text-accent-text' : 'border-border text-muted hover:text-fg'} disabled:opacity-60`}
                   >
@@ -199,7 +277,17 @@ function UserModal({ user, groups, onClose, onSaved, onAvatarChanged }: { user: 
   );
 }
 
-function GroupModal({ group, users, onClose, onSaved }: { group: GroupInfo | null; users: UserInfo[]; onClose: () => void; onSaved: () => void }) {
+function GroupModal({
+  group,
+  users,
+  onClose,
+  onSaved,
+}: {
+  group: GroupInfo | null;
+  users: UserInfo[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const toast = useToast();
   const [name, setName] = useState(group?.name ?? '');
   const [members, setMembers] = useState<number[]>(group?.members ?? []);
@@ -210,7 +298,7 @@ function GroupModal({ group, users, onClose, onSaved }: { group: GroupInfo | nul
     try {
       if (group) await patch(`/api/groups/${group.id}`, { name: name.trim(), members });
       else await post('/api/groups', { name: name.trim(), members });
-      toast.success(group ? 'Group saved' : 'Group created');
+      toast.success(group ? t('Group saved') : t('Group created'));
       onSaved();
       onClose();
     } catch (err) {
@@ -223,28 +311,35 @@ function GroupModal({ group, users, onClose, onSaved }: { group: GroupInfo | nul
     <Modal
       open
       onClose={onClose}
-      title={group ? `Edit ${group.name}` : 'New group'}
+      title={group ? t('Edit {name}', { name: group.name }) : t('New group')}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </Button>
           <Button variant="primary" loading={busy} disabled={!name.trim()} onClick={save}>
-            {group ? 'Save' : 'Create group'}
+            {group ? t('Save') : t('Create group')}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
         {error && <Alert tone="danger">{error}</Alert>}
-        <Field label="Name">
+        <Field label={t('Name')}>
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Members" hint="Groups can be members of libraries – everyone in the group gets the role.">
+        <Field label={t('Members')} hint={t('Groups can be members of libraries – everyone in the group gets the role.')}>
           <div className="max-h-64 space-y-1 overflow-y-auto rounded-xl border border-border p-2">
             {users.map((u) => (
-              <label key={u.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-surface-2">
-                <input type="checkbox" checked={members.includes(u.id)} onChange={(e) => setMembers((m) => (e.target.checked ? [...m, u.id] : m.filter((x) => x !== u.id)))} />
+              <label
+                key={u.id}
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-surface-2"
+              >
+                <input
+                  type="checkbox"
+                  checked={members.includes(u.id)}
+                  onChange={(e) => setMembers((m) => (e.target.checked ? [...m, u.id] : m.filter((x) => x !== u.id)))}
+                />
                 {u.displayName || u.username}
                 {u.displayName && <span className="text-muted">({u.username})</span>}
               </label>
@@ -277,17 +372,33 @@ export function UsersTab() {
     }
   };
   const remove = async (u: UserInfo) => {
-    if (!(await confirm({ title: `Delete ${u.username}?`, message: 'The account, its API keys and its library memberships are removed.', confirmLabel: 'Delete', danger: true }))) return;
+    if (
+      !(await confirm({
+        title: t('Delete {name}?', { name: u.username }),
+        message: t('The account, its API keys and its library memberships are removed.'),
+        confirmLabel: t('Delete'),
+        danger: true,
+      }))
+    )
+      return;
     try {
       await del(`/api/users/${u.id}`);
-      toast.success('User deleted');
+      toast.success(t('User deleted'));
       reload();
     } catch (err) {
       toast.error(errorMessage(err));
     }
   };
   const removeGroup = async (g: GroupInfo) => {
-    if (!(await confirm({ title: `Delete the group ${g.name}?`, message: 'Its library memberships are removed as well.', confirmLabel: 'Delete', danger: true }))) return;
+    if (
+      !(await confirm({
+        title: t('Delete the group {name}?', { name: g.name }),
+        message: t('Its library memberships are removed as well.'),
+        confirmLabel: t('Delete'),
+        danger: true,
+      }))
+    )
+      return;
     try {
       await del(`/api/groups/${g.id}`);
       reload();
@@ -301,12 +412,12 @@ export function UsersTab() {
   return (
     <div className="space-y-6">
       <Card
-        title="Users"
+        title={t('Users')}
         icon={<Users className="size-4" />}
-        description="Administrators manage Paperless-AI; members work with the documents of their libraries."
+        description={t('Administrators manage Paperless-AI; members work with the documents of their libraries.')}
         actions={
           <Button size="sm" icon={<UserPlus className="size-4" />} onClick={() => setEditUser('new')}>
-            Add user
+            {t('Add user')}
           </Button>
         }
         bodyClassName="p-0"
@@ -327,10 +438,10 @@ export function UsersTab() {
                     {u.role === 'admin' && (
                       <Badge tone="accent">
                         <ShieldCheck className="mr-1 inline size-3" />
-                        Administrator
+                        {t('Administrator')}
                       </Badge>
                     )}
-                    {u.disabled && <Badge tone="danger">Disabled</Badge>}
+                    {u.disabled && <Badge tone="danger">{t('Disabled')}</Badge>}
                     {u.sso && <Badge tone="info">SSO</Badge>}
                     {u.twoFactor && <Badge tone="success">2FA</Badge>}
                     {u.groups.map((g) => (
@@ -338,13 +449,13 @@ export function UsersTab() {
                     ))}
                   </div>
                 </div>
-                <span className="text-xs text-muted">since {formatDate(u.createdAt)}</span>
+                <span className="text-xs text-muted">{t('since {date}', { date: formatDate(u.createdAt) })}</span>
                 {session?.user?.id !== u.id && (
                   <>
-                    <IconButton label={u.disabled ? 'Enable' : 'Disable'} onClick={() => toggleDisabled(u)}>
+                    <IconButton label={u.disabled ? t('Enable') : t('Disable')} onClick={() => toggleDisabled(u)}>
                       <Ban className="size-4" />
                     </IconButton>
-                    <IconButton label="Delete" onClick={() => remove(u)}>
+                    <IconButton label={t('Delete')} onClick={() => remove(u)}>
                       <Trash2 className="size-4" />
                     </IconButton>
                   </>
@@ -356,23 +467,30 @@ export function UsersTab() {
       </Card>
 
       <Card
-        title="Groups"
-        description="Give a group a role in a library and everyone in it gets access. Groups from single sign-on are kept in sync on every sign-in."
+        title={t('Groups')}
+        description={t(
+          'Give a group a role in a library and everyone in it gets access. Groups from single sign-on are kept in sync on every sign-in.',
+        )}
         actions={
           <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setEditGroup('new')}>
-            Add group
+            {t('Add group')}
           </Button>
         }
         bodyClassName="p-0"
       >
         {groupList.length === 0 ? (
-          <div className="p-5 text-sm text-muted">No groups yet.</div>
+          <div className="p-5 text-sm text-muted">{t('No groups yet.')}</div>
         ) : (
           <ul className="divide-y divide-border">
             {groupList.map((g) => (
               <li key={g.id} className="flex items-center gap-3 px-5 py-3">
                 <div className="min-w-0 flex-1">
-                  <button type="button" className="font-medium text-fg hover:underline disabled:no-underline" disabled={g.sso} onClick={() => setEditGroup(g)}>
+                  <button
+                    type="button"
+                    className="font-medium text-fg hover:underline disabled:no-underline"
+                    disabled={g.sso}
+                    onClick={() => setEditGroup(g)}
+                  >
                     {g.name}
                   </button>
                   {g.sso && (
@@ -381,14 +499,17 @@ export function UsersTab() {
                     </Badge>
                   )}
                   <div className="text-xs text-muted">
-                    {g.members.length} member{g.members.length === 1 ? '' : 's'}:{' '}
+                    {g.members.length === 1
+                      ? t('{n} member', { n: g.members.length })
+                      : t('{n} members', { n: g.members.length })}
+                    :{' '}
                     {g.members
                       .map((m) => userList.find((u) => u.id === m)?.username)
                       .filter(Boolean)
                       .join(', ') || '–'}
                   </div>
                 </div>
-                <IconButton label="Delete" onClick={() => removeGroup(g)}>
+                <IconButton label={t('Delete')} onClick={() => removeGroup(g)}>
                   <Trash2 className="size-4" />
                 </IconButton>
               </li>
@@ -396,15 +517,40 @@ export function UsersTab() {
           </ul>
         )}
       </Card>
-      {editUser && <UserModal user={editUser === 'new' ? null : editUser} groups={groupList} onClose={() => setEditUser(null)} onSaved={reload} onAvatarChanged={reload} />}
-      {editGroup && <GroupModal group={editGroup === 'new' ? null : editGroup} users={userList} onClose={() => setEditGroup(null)} onSaved={reload} />}
+      {editUser && (
+        <UserModal
+          user={editUser === 'new' ? null : editUser}
+          groups={groupList}
+          onClose={() => setEditUser(null)}
+          onSaved={reload}
+          onAvatarChanged={reload}
+        />
+      )}
+      {editGroup && (
+        <GroupModal
+          group={editGroup === 'new' ? null : editGroup}
+          users={userList}
+          onClose={() => setEditGroup(null)}
+          onSaved={reload}
+        />
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- API keys
 
-function NewKeyModal({ onClose, onCreated, isAdmin, libraries }: { onClose: () => void; onCreated: () => void; isAdmin: boolean; libraries: LibraryInfo[] }) {
+function NewKeyModal({
+  onClose,
+  onCreated,
+  isAdmin,
+  libraries,
+}: {
+  onClose: () => void;
+  onCreated: () => void;
+  isAdmin: boolean;
+  libraries: LibraryInfo[];
+}) {
   const toast = useToast();
   const [name, setName] = useState('');
   const [scopes, setScopes] = useState<ApiScope[]>(['read']);
@@ -436,19 +582,19 @@ function NewKeyModal({ onClose, onCreated, isAdmin, libraries }: { onClose: () =
     <Modal
       open
       onClose={onClose}
-      title={key ? 'Your new API key' : 'New API key'}
+      title={key ? t('Your new API key') : t('New API key')}
       footer={
         key ? (
           <Button variant="primary" onClick={onClose}>
-            Done
+            {t('Done')}
           </Button>
         ) : (
           <>
             <Button variant="ghost" onClick={onClose}>
-              Cancel
+              {t('Cancel')}
             </Button>
             <Button variant="primary" loading={busy} disabled={!name.trim() || !scopes.length} onClick={create}>
-              Create key
+              {t('Create key')}
             </Button>
           </>
         )
@@ -456,38 +602,51 @@ function NewKeyModal({ onClose, onCreated, isAdmin, libraries }: { onClose: () =
     >
       {key ? (
         <div className="space-y-3">
-          <Alert tone="warn">Copy the key now – it is shown only once.</Alert>
+          <Alert tone="warn">{t('Copy the key now – it is shown only once.')}</Alert>
           <div className="flex gap-2">
             <Input readOnly value={key} className="font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
             <Button
               icon={<Copy className="size-4" />}
               onClick={() =>
                 navigator.clipboard.writeText(key).then(
-                  () => toast.success('Copied'),
-                  () => toast.error('Copying failed'),
+                  () => toast.success(t('Copied')),
+                  () => toast.error(t('Copying failed')),
                 )
               }
             >
-              Copy
+              {t('Copy')}
             </Button>
           </div>
           <p className="text-xs text-muted">
-            Send it in the <code className="kbd">x-api-key</code> header, as <code className="kbd">Authorization: Bearer …</code> or – for apps made for Paperless-ngx –
-            as <code className="kbd">Authorization: Token …</code>.
+            {tr('Send it in the {header} header, as {bearer} or – for apps made for Paperless-ngx – as {token}.', {
+              header: <code className="kbd">x-api-key</code>,
+              bearer: <code className="kbd">Authorization: Bearer …</code>,
+              token: <code className="kbd">Authorization: Token …</code>,
+            })}
           </p>
           {scopes.includes('mcp') && <McpSetup apiKey={key} />}
         </div>
       ) : (
         <div className="space-y-4">
           {error && <Alert tone="danger">{error}</Alert>}
-          <Field label="Name" hint="What uses the key – e.g. “Scanner”, “Browser extension”.">
+          <Field label={t('Name')} hint={t('What uses the key – e.g. “Scanner”, “Browser extension”.')}>
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="Permissions" hint="A key can never do more than your own account – in each library, your role there applies too.">
+          <Field
+            label={t('Permissions')}
+            hint={t('A key can never do more than your own account – in each library, your role there applies too.')}
+          >
             <div className="space-y-3">
               <div className="flex flex-wrap gap-1.5">
                 {PRESETS.map((p) => (
-                  <Button key={p.label} size="sm" variant={p.scopes.length === scopes.length && p.scopes.every((s) => scopes.includes(s)) ? 'subtle' : 'secondary'} onClick={() => setScopes(p.scopes)}>
+                  <Button
+                    key={p.label}
+                    size="sm"
+                    variant={
+                      p.scopes.length === scopes.length && p.scopes.every((s) => scopes.includes(s)) ? 'subtle' : 'secondary'
+                    }
+                    onClick={() => setScopes(p.scopes)}
+                  >
                     {p.label}
                   </Button>
                 ))}
@@ -525,13 +684,19 @@ function NewKeyModal({ onClose, onCreated, isAdmin, libraries }: { onClose: () =
           </Field>
           {libraries.length > 1 && (
             <Field
-              label="Libraries"
-              hint="None ticked: all your libraries. Ticked: the key only sees these – and uploads without a library (scanner, phone, WebDAV root) go to the first of them, or to your default library if it is one of them."
+              label={t('Libraries')}
+              hint={t(
+                'None ticked: all your libraries. Ticked: the key only sees these – and uploads without a library (scanner, phone, WebDAV root) go to the first of them, or to your default library if it is one of them.',
+              )}
             >
               <div className="grid gap-1.5 sm:grid-cols-2">
                 {libraries.map((l) => (
                   <label key={l.id} className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={libraryIds.includes(l.id)} onChange={(e) => setLibraryIds((x) => (e.target.checked ? [...x, l.id] : x.filter((y) => y !== l.id)))} />
+                    <input
+                      type="checkbox"
+                      checked={libraryIds.includes(l.id)}
+                      onChange={(e) => setLibraryIds((x) => (e.target.checked ? [...x, l.id] : x.filter((y) => y !== l.id)))}
+                    />
                     {l.name}
                   </label>
                 ))}
@@ -539,10 +704,10 @@ function NewKeyModal({ onClose, onCreated, isAdmin, libraries }: { onClose: () =
             </Field>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Expires after (days)" hint="Empty: never.">
+            <Field label={t('Expires after (days)')} hint={t('Empty: never.')}>
               <Input type="number" min={1} value={days} onChange={(e) => setDays(e.target.value)} />
             </Field>
-            <Field label="Requests per minute" hint="Empty: no limit. Above it the key gets “429 Too many requests”.">
+            <Field label={t('Requests per minute')} hint={t('Empty: no limit. Above it the key gets “429 Too many requests”.')}>
               <Input type="number" min={1} max={100000} value={rate} onChange={(e) => setRate(e.target.value)} />
             </Field>
           </div>
@@ -559,12 +724,23 @@ export function ApiKeysCard() {
   const keys = useAsync((signal) => get<ApiKeyInfo[]>('/api/me/api-keys', signal), []);
   // Built-in archive: the libraries the user belongs to (a key can be limited to some of them).
   const withLibraries = Boolean(session?.archive?.capabilities.libraries);
-  const libraries = useAsync((signal) => (withLibraries ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])), [withLibraries]);
+  const libraries = useAsync(
+    (signal) => (withLibraries ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
+    [withLibraries],
+  );
   const memberOf = (libraries.data ?? []).filter((l) => l.role !== null).sort((a, b) => a.id - b.id);
   const libraryName = (id: number) => memberOf.find((l) => l.id === id)?.name ?? `#${id}`;
   const [creating, setCreating] = useState(false);
   const revoke = async (k: ApiKeyInfo) => {
-    if (!(await confirm({ title: `Revoke “${k.name}”?`, message: 'Everything using the key loses access at once.', confirmLabel: 'Revoke', danger: true }))) return;
+    if (
+      !(await confirm({
+        title: t('Revoke “{name}”?', { name: k.name }),
+        message: t('Everything using the key loses access at once.'),
+        confirmLabel: t('Revoke'),
+        danger: true,
+      }))
+    )
+      return;
     try {
       await del(`/api/me/api-keys/${k.id}`);
       void keys.reload();
@@ -575,12 +751,12 @@ export function ApiKeysCard() {
   const active = (keys.data ?? []).filter((k) => !k.revoked);
   return (
     <Card
-      title="Your API keys"
+      title={t('Your API keys')}
       icon={<KeyRound className="size-4" />}
-      description="Personal keys for scripts, scanners and apps – each with its own permissions."
+      description={t('Personal keys for scripts, scanners and apps – each with its own permissions.')}
       actions={
         <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
-          New key
+          {t('New key')}
         </Button>
       }
       bodyClassName="p-0"
@@ -589,7 +765,7 @@ export function ApiKeysCard() {
       {!keys.data ? (
         <Skeleton className="m-5 h-16" />
       ) : active.length === 0 ? (
-        <div className="p-5 text-sm text-muted">No keys yet.</div>
+        <div className="p-5 text-sm text-muted">{t('No keys yet.')}</div>
       ) : (
         <ul className="divide-y divide-border">
           {active.map((k) => (
@@ -597,9 +773,9 @@ export function ApiKeysCard() {
               <div className="min-w-0 flex-1">
                 <div className="font-medium">{k.name}</div>
                 <div className="text-xs text-muted">
-                  <code>pai_{k.prefix}_…</code> · used {timeAgo(k.lastUsedAt)}
-                  {k.expiresAt ? ` · expires ${formatDate(k.expiresAt)}` : ''}
-                  {k.rateLimit ? ` · ${k.rateLimit} requests/min` : ''}
+                  <code>pai_{k.prefix}_…</code> · {t('used {time}', { time: timeAgo(k.lastUsedAt) })}
+                  {k.expiresAt ? ` · ${t('expires {date}', { date: formatDate(k.expiresAt) })}` : ''}
+                  {k.rateLimit ? ` · ${t('{n} requests/min', { n: k.rateLimit })}` : ''}
                 </div>
                 <div className="mt-1 flex flex-wrap gap-1">
                   {k.scopes.map((s) => (
@@ -615,13 +791,20 @@ export function ApiKeysCard() {
                 </div>
               </div>
               <Button size="sm" variant="ghost" onClick={() => revoke(k)}>
-                Revoke
+                {t('Revoke')}
               </Button>
             </li>
           ))}
         </ul>
       )}
-      {creating && <NewKeyModal isAdmin={session?.user?.role === 'admin'} libraries={memberOf} onClose={() => setCreating(false)} onCreated={() => void keys.reload()} />}
+      {creating && (
+        <NewKeyModal
+          isAdmin={session?.user?.role === 'admin'}
+          libraries={memberOf}
+          onClose={() => setCreating(false)}
+          onCreated={() => void keys.reload()}
+        />
+      )}
     </Card>
   );
 }
@@ -629,40 +812,59 @@ export function ApiKeysCard() {
 // ---------------------------------------------------------------- audit log
 
 const ACTION_LABEL: Record<string, string> = {
-  'user.created': 'created the user',
-  'user.deleted': 'deleted the user',
-  'user.role_changed': 'changed the role of',
-  'user.disabled': 'disabled',
-  'user.enabled': 'enabled',
-  'user.password_reset': 'set a new password for',
-  'group.created': 'created the group',
-  'group.changed': 'changed the group',
-  'group.deleted': 'deleted the group',
-  'apikey.created': 'created the API key',
-  'apikey.revoked': 'revoked the API key',
-  'apikey.legacy_regenerated': 'generated a new global API key',
-  'settings.saved': 'saved the settings',
-  'library.created': 'created the library',
-  'library.changed': 'changed the library',
-  'library.deleted': 'deleted the library',
-  'library.members_changed': 'changed the members of',
+  'user.created': t('created the user'),
+  'user.deleted': t('deleted the user'),
+  'user.role_changed': t('changed the role of'),
+  'user.disabled': t('disabled'),
+  'user.enabled': t('enabled'),
+  'user.password_reset': t('set a new password for'),
+  'group.created': t('created the group'),
+  'group.changed': t('changed the group'),
+  'group.deleted': t('deleted the group'),
+  'apikey.created': t('created the API key'),
+  'apikey.revoked': t('revoked the API key'),
+  'apikey.legacy_regenerated': t('generated a new global API key'),
+  'settings.saved': t('saved the settings'),
+  'library.created': t('created the library'),
+  'library.changed': t('changed the library'),
+  'library.deleted': t('deleted the library'),
+  'library.members_changed': t('changed the members of'),
+  'document.shared': t('created a share link for'),
+  'document.share_revoked': t('revoked a share link of'),
 };
 
 export function AuditLogCard() {
   const [before, setBefore] = useState<number | null>(null);
-  const log = useAsync((signal) => get<AuditEntryInfo[]>(`/api/audit-log?limit=100${before ? `&before=${before}` : ''}`, signal), [before]);
+  const log = useAsync(
+    (signal) => get<AuditEntryInfo[]>(`/api/audit-log?limit=100${before ? `&before=${before}` : ''}`, signal),
+    [before],
+  );
   return (
-    <Card title="Audit log" icon={<ScrollText className="size-4" />} description="Who changed users, groups, libraries, keys and settings." bodyClassName="p-0">
-      {log.error && <div className="p-5"><Alert tone="danger">{log.error}</Alert></div>}
+    <Card
+      title={t('Audit log')}
+      icon={<ScrollText className="size-4" />}
+      description={t('Who changed users, groups, libraries, keys and settings.')}
+      bodyClassName="p-0"
+    >
+      {log.error && (
+        <div className="p-5">
+          <Alert tone="danger">{log.error}</Alert>
+        </div>
+      )}
       {!log.data ? (
         <Skeleton className="m-5 h-40" />
       ) : log.data.length === 0 ? (
-        <EmptyState title="Nothing recorded yet" />
+        <EmptyState title={t('Nothing recorded yet')} />
       ) : (
         <>
           <ul className="divide-y divide-border text-sm">
             {log.data.map((e) => {
-              const name = typeof e.details.username === 'string' ? e.details.username : typeof e.details.name === 'string' ? e.details.name : (e.target ?? '');
+              const name =
+                typeof e.details.username === 'string'
+                  ? e.details.username
+                  : typeof e.details.name === 'string'
+                    ? e.details.name
+                    : (e.target ?? '');
               return (
                 <li key={e.id} className="flex flex-wrap items-baseline gap-x-2 px-5 py-2.5">
                   <span className="text-xs text-muted tabular-nums">{formatDate(e.at, true)}</span>
@@ -677,7 +879,7 @@ export function AuditLogCard() {
           {log.data.length === 100 && (
             <div className="border-t border-border p-3 text-center">
               <Button size="sm" variant="ghost" onClick={() => setBefore(log.data![log.data!.length - 1].id)}>
-                Older entries
+                {t('Older entries')}
               </Button>
             </div>
           )}

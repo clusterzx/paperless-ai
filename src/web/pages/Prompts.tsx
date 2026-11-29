@@ -1,14 +1,45 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'wouter';
-import { BookMarked, Check, ChevronDown, FileText, FlaskConical, Pencil, Plus, Power, Search, Split, Star, Trash2, Wand2 } from 'lucide-react';
+import {
+  BookMarked,
+  Check,
+  ChevronDown,
+  FileText,
+  FlaskConical,
+  Pencil,
+  Plus,
+  Power,
+  Search,
+  Split,
+  Star,
+  Trash2,
+  Wand2,
+} from 'lucide-react';
 import type { LibraryPrompt, PromptLibrary } from '@shared/api';
 import { Page } from '../components/Layout';
-import { Alert, Badge, Button, Card, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, Skeleton, Textarea, useConfirm, useToast } from '../components/ui';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Field,
+  IconButton,
+  Input,
+  Modal,
+  PageHeader,
+  Select,
+  Skeleton,
+  Textarea,
+  useConfirm,
+  useToast,
+} from '../components/ui';
 import { importLegacyPrompts, RatePromptModal, SavePromptModal, ScoreBadge } from '../components/promptLibrary';
 import { PromptRulesCard } from '../components/promptRules';
 import { api, errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { cn, formatDate, timeAgo } from '../lib/format';
+import { t } from '../lib/i18n';
 
 type Sort = 'score' | 'updated' | 'name';
 
@@ -29,7 +60,11 @@ export default function PromptsPage() {
     importLegacyPrompts().then(
       (n) => {
         if (n) {
-          toast.success(`${n} prompt${n === 1 ? '' : 's'} saved in this browser moved to the library`);
+          toast.success(
+            n === 1
+              ? t('{n} prompt saved in this browser moved to the library', { n })
+              : t('{n} prompts saved in this browser moved to the library', { n }),
+          );
           void lib.reload();
         }
       },
@@ -46,7 +81,10 @@ export default function PromptsPage() {
     const list = prompts.filter(
       (p) =>
         (useCase === null || (useCase === '' ? !p.useCase : p.useCase === useCase)) &&
-        (!q || p.name.toLowerCase().includes(q) || p.prompt.toLowerCase().includes(q) || p.ratings.some((r) => r.model.toLowerCase().includes(q))),
+        (!q ||
+          p.name.toLowerCase().includes(q) ||
+          p.prompt.toLowerCase().includes(q) ||
+          p.ratings.some((r) => r.model.toLowerCase().includes(q))),
     );
     const by: Record<Sort, (a: LibraryPrompt, b: LibraryPrompt) => number> = {
       score: (a, b) => (b.score ?? -1) - (a.score ?? -1) || b.ratings.length - a.ratings.length,
@@ -57,10 +95,17 @@ export default function PromptsPage() {
   }, [prompts, useCase, query, sort]);
 
   const activate = async (p: LibraryPrompt) => {
-    if (!(await confirm({ title: `Use “${p.name}”?`, message: 'It replaces the system prompt used for automatic processing.', confirmLabel: 'Use prompt' }))) return;
+    if (
+      !(await confirm({
+        title: t('Use “{name}”?', { name: p.name }),
+        message: t('It replaces the system prompt used for automatic processing.'),
+        confirmLabel: t('Use prompt'),
+      }))
+    )
+      return;
     try {
       await post(`/api/prompts/${p.id}/activate`);
-      toast.success(`“${p.name}” is now used for new documents`);
+      toast.success(t('“{name}” is now used for new documents', { name: p.name }));
       await lib.reload();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -68,7 +113,15 @@ export default function PromptsPage() {
   };
 
   const remove = async (p: LibraryPrompt) => {
-    if (!(await confirm({ title: `Delete “${p.name}”?`, message: 'The prompt and its ratings are removed from the library. The system prompt in use is not changed.', confirmLabel: 'Delete', danger: true }))) return;
+    if (
+      !(await confirm({
+        title: t('Delete “{name}”?', { name: p.name }),
+        message: t('The prompt and its ratings are removed from the library. The system prompt in use is not changed.'),
+        confirmLabel: t('Delete'),
+        danger: true,
+      }))
+    )
+      return;
     try {
       await api(`/api/prompts/${p.id}`, { method: 'DELETE' });
       lib.setData((l) => l && { ...l, prompts: l.prompts.filter((x) => x.id !== p.id) });
@@ -88,8 +141,8 @@ export default function PromptsPage() {
   const saveCurrent = async () => {
     setSavingCurrent(true);
     try {
-      await post('/api/prompts', { name: `Current prompt ${formatDate(Date.now())}`, current: true });
-      toast.success('Current system prompt saved in the library');
+      await post('/api/prompts', { name: t('Current prompt {date}', { date: formatDate(Date.now()) }), current: true });
+      toast.success(t('Current system prompt saved in the library'));
       await lib.reload();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -101,20 +154,20 @@ export default function PromptsPage() {
   return (
     <Page wide>
       <PageHeader
-        title="Prompt library"
-        description="Prompts you have tested, with ratings per model. Use one for automatic processing with a single click."
+        title={t('Prompt library')}
+        description={t('Prompts you have tested, with ratings per model. Use one for automatic processing with a single click.')}
         actions={
           <>
             {lib.data?.currentMissing && (
               <Button icon={<BookMarked className="size-4" />} loading={savingCurrent} onClick={saveCurrent}>
-                Save current prompt
+                {t('Save current prompt')}
               </Button>
             )}
             <Button icon={<FlaskConical className="size-4" />} onClick={() => navigate('/playground')}>
-              Playground
+              {t('Playground')}
             </Button>
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
-              New prompt
+              {t('New prompt')}
             </Button>
           </>
         }
@@ -122,7 +175,9 @@ export default function PromptsPage() {
       {lib.error && <Alert tone="danger">{lib.error}</Alert>}
       {lib.data?.locked && (
         <Alert tone="warn" className="mb-4">
-          The system prompt is set by the environment variable SYSTEM_PROMPT – prompts can be kept and rated here, but not activated.
+          {t(
+            'The system prompt is set by the environment variable SYSTEM_PROMPT – prompts can be kept and rated here, but not activated.',
+          )}
         </Alert>
       )}
       {lib.data && <PromptRulesCard prompts={prompts} onChanged={() => void lib.reload()} />}
@@ -137,59 +192,84 @@ export default function PromptsPage() {
         <Card>
           <EmptyState
             icon={<BookMarked className="size-6" />}
-            title="No prompts in the library yet"
+            title={t('No prompts in the library yet')}
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <Button icon={<FlaskConical className="size-4" />} onClick={() => navigate('/playground')}>
-                  Test a prompt in the playground
+                  {t('Test a prompt in the playground')}
                 </Button>
                 <Button icon={<Wand2 className="size-4" />} onClick={() => navigate('/prompt-wizard')}>
-                  Create one with the wizard
+                  {t('Create one with the wizard')}
                 </Button>
               </div>
             }
           >
-            Test prompts in the playground on real documents and keep the good ones here – rated per model, sorted by use case.
+            {t(
+              'Test prompts in the playground on real documents and keep the good ones here – rated per model, sorted by use case.',
+            )}
           </EmptyState>
         </Card>
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-2">
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Use case">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('Use case')}>
               {[null, ...usedCases, ...(prompts.some((p) => !p.useCase) && usedCases.length ? [''] : [])].map((u) => (
                 <button
                   key={u ?? '*'}
-                  className={cn('rounded-full border px-3 py-1 text-[13px] transition', useCase === u ? 'border-accent bg-accent-soft text-accent-text' : 'border-border text-muted hover:text-fg')}
+                  className={cn(
+                    'rounded-full border px-3 py-1 text-[13px] transition',
+                    useCase === u ? 'border-accent bg-accent-soft text-accent-text' : 'border-border text-muted hover:text-fg',
+                  )}
                   aria-pressed={useCase === u}
                   onClick={() => setUseCase(u)}
                 >
-                  {u === null ? `All (${prompts.length})` : `${u || 'No use case'} (${prompts.filter((p) => p.useCase === u).length})`}
+                  {u === null
+                    ? t('All ({n})', { n: prompts.length })
+                    : `${u || t('No use case')} (${prompts.filter((p) => p.useCase === u).length})`}
                 </button>
               ))}
             </div>
             <div className="ml-auto flex items-center gap-2">
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-                <Input className="h-8 w-48 py-1 pl-8 text-xs" placeholder="Search name, text, model…" aria-label="Search prompts" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <Input
+                  className="h-8 w-48 py-1 pl-8 text-xs"
+                  placeholder={t('Search name, text, model…')}
+                  aria-label={t('Search prompts')}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
               </div>
-              <Select className="h-8 py-1 text-xs" aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-                <option value="score">Best rated</option>
-                <option value="updated">Recently changed</option>
-                <option value="name">Name</option>
+              <Select
+                className="h-8 py-1 text-xs"
+                aria-label={t('Sort')}
+                value={sort}
+                onChange={(e) => setSort(e.target.value as Sort)}
+              >
+                <option value="score">{t('Best rated')}</option>
+                <option value="updated">{t('Recently changed')}</option>
+                <option value="name">{t('Name')}</option>
               </Select>
             </div>
           </div>
 
           {!shown.length ? (
             <Card>
-              <EmptyState title="No prompt matches" />
+              <EmptyState title={t('No prompt matches')} />
             </Card>
           ) : (
             <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
               {shown.map((p) => {
                 const expanded = open.has(p.id);
                 return (
-                  <section key={p.id} className={cn('flex flex-col rounded-2xl border bg-surface p-4 shadow-card', p.active ? 'border-success/50' : 'border-border')} aria-label={p.name}>
+                  <section
+                    key={p.id}
+                    className={cn(
+                      'flex flex-col rounded-2xl border bg-surface p-4 shadow-card',
+                      p.active ? 'border-success/50' : 'border-border',
+                    )}
+                    aria-label={p.name}
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <h2 className="truncate text-[15px] font-semibold" title={p.name}>
@@ -198,44 +278,45 @@ export default function PromptsPage() {
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           {p.active && (
                             <Badge tone="success">
-                              <Check className="size-3" /> In use
+                              <Check className="size-3" /> {t('In use')}
                             </Badge>
                           )}
                           {p.useCase && <Badge tone="accent">{p.useCase}</Badge>}
                           {p.fromWizard && (
                             <Badge tone="info">
-                              <Wand2 className="size-3" /> Wizard
+                              <Wand2 className="size-3" /> {t('Wizard')}
                             </Badge>
                           )}
                           <ScoreBadge score={p.score} count={p.ratings.length} />
                           {p.rules.map((r) => (
-                            <Badge key={r} tone="info" title="Used by this prompt rule">
+                            <Badge key={r} tone="info" title={t('Used by this prompt rule')}>
                               <Split className="size-3" /> {r}
                             </Badge>
                           ))}
                           {p.documents > 0 && (
-                            <Badge title="Documents processed with this prompt through a prompt rule">
-                              <FileText className="size-3" /> {p.documents} document{p.documents === 1 ? '' : 's'}
+                            <Badge title={t('Documents processed with this prompt through a prompt rule')}>
+                              <FileText className="size-3" />{' '}
+                              {p.documents === 1 ? t('{n} document', { n: p.documents }) : t('{n} documents', { n: p.documents })}
                             </Badge>
                           )}
                         </div>
                       </div>
                       <div className="flex shrink-0 gap-0.5">
-                        <IconButton label="Edit" onClick={() => setEditing(p)}>
+                        <IconButton label={t('Edit')} onClick={() => setEditing(p)}>
                           <Pencil className="size-3.5" />
                         </IconButton>
-                        <IconButton label="Delete" onClick={() => remove(p)}>
+                        <IconButton label={t('Delete')} onClick={() => remove(p)}>
                           <Trash2 className="size-3.5" />
                         </IconButton>
                       </div>
                     </div>
 
                     {p.models.length > 0 && (
-                      <ul className="mt-3 space-y-1 text-xs" aria-label="Ratings per model">
+                      <ul className="mt-3 space-y-1 text-xs" aria-label={t('Ratings per model')}>
                         {p.models.slice(0, 3).map((m) => (
                           <li key={`${m.provider}/${m.model}`} className="flex items-center justify-between gap-2">
                             <span className="truncate text-muted" title={m.provider ? `${m.provider} · ${m.model}` : m.model}>
-                              {m.model || 'model not recorded'}
+                              {m.model || t('model not recorded')}
                             </span>
                             <span className="shrink-0 tabular-nums">
                               <Star className="mr-0.5 inline size-3 fill-warn text-warn" />
@@ -247,7 +328,9 @@ export default function PromptsPage() {
                       </ul>
                     )}
 
-                    <pre className="mt-3 line-clamp-5 rounded-lg border border-border bg-surface-2 p-2.5 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap text-muted">{p.prompt}</pre>
+                    <pre className="mt-3 line-clamp-5 rounded-lg border border-border bg-surface-2 p-2.5 font-mono text-[11px] leading-relaxed break-words whitespace-pre-wrap text-muted">
+                      {p.prompt}
+                    </pre>
 
                     {p.ratings.length > 0 && (
                       <div className="mt-2">
@@ -264,7 +347,9 @@ export default function PromptsPage() {
                           }
                         >
                           <ChevronDown className={cn('size-3.5 transition', expanded && 'rotate-180')} />
-                          {p.ratings.length} rating{p.ratings.length === 1 ? '' : 's'}
+                          {p.ratings.length === 1
+                            ? t('{n} rating', { n: p.ratings.length })
+                            : t('{n} ratings', { n: p.ratings.length })}
                         </button>
                         {expanded && (
                           <ul className="mt-2 space-y-2">
@@ -275,17 +360,19 @@ export default function PromptsPage() {
                                     <Badge tone="warn">
                                       <Star className="size-3 fill-current" /> {r.score}
                                     </Badge>
-                                    <span className="truncate text-muted">{r.model || 'model not recorded'}</span>
+                                    <span className="truncate text-muted">{r.model || t('model not recorded')}</span>
                                   </span>
                                   <span className="flex shrink-0 items-center gap-1 text-faint">
                                     {timeAgo(r.createdAt)}
-                                    <IconButton label="Delete rating" onClick={() => removeRating(p, r.id)}>
+                                    <IconButton label={t('Delete rating')} onClick={() => removeRating(p, r.id)}>
                                       <Trash2 className="size-3" />
                                     </IconButton>
                                   </span>
                                 </div>
                                 {r.note && <p className="mt-1 text-fg">{r.note}</p>}
-                                {r.documents.length > 0 && <p className="mt-1 text-faint">Tested on #{r.documents.join(', #')}</p>}
+                                {r.documents.length > 0 && (
+                                  <p className="mt-1 text-faint">{t('Tested on #{ids}', { ids: r.documents.join(', #') })}</p>
+                                )}
                               </li>
                             ))}
                           </ul>
@@ -301,13 +388,17 @@ export default function PromptsPage() {
                         disabled={p.active || lib.data?.locked}
                         onClick={() => activate(p)}
                       >
-                        {p.active ? 'In use' : 'Use for processing'}
+                        {p.active ? t('In use') : t('Use for processing')}
                       </Button>
-                      <Button size="sm" icon={<FlaskConical className="size-3.5" />} onClick={() => navigate(`/playground?prompt=${p.id}`)}>
-                        Test
+                      <Button
+                        size="sm"
+                        icon={<FlaskConical className="size-3.5" />}
+                        onClick={() => navigate(`/playground?prompt=${p.id}`)}
+                      >
+                        {t('Test')}
                       </Button>
                       <Button size="sm" variant="ghost" icon={<Star className="size-3.5" />} onClick={() => setRating(p)}>
-                        Rate
+                        {t('Rate')}
                       </Button>
                     </div>
                   </section>
@@ -363,8 +454,11 @@ function EditPromptModal({
     if (!existing) return;
     setSaving(true);
     try {
-      await api(`/api/prompts/${existing.id}`, { method: 'PATCH', body: { name: form.name.trim() || existing.name, useCase: form.useCase, prompt: form.prompt } });
-      toast.success('Prompt updated');
+      await api(`/api/prompts/${existing.id}`, {
+        method: 'PATCH',
+        body: { name: form.name.trim() || existing.name, useCase: form.useCase, prompt: form.prompt },
+      });
+      toast.success(t('Prompt updated'));
       onSaved();
       onClose();
     } catch (err) {
@@ -380,16 +474,24 @@ function EditPromptModal({
         <Modal
           open={step === 'write'}
           onClose={onClose}
-          title="New prompt"
+          title={t('New prompt')}
           size="lg"
           footer={
             <Button variant="primary" disabled={!form.prompt.trim()} onClick={() => setStep('save')}>
-              Next
+              {t('Next')}
             </Button>
           }
         >
-          <Field label="Prompt" hint="The output format (JSON fields, custom fields) is added automatically during processing.">
-            <Textarea rows={16} className="font-mono text-xs" value={form.prompt} onChange={(e) => setForm((f) => ({ ...f, prompt: e.target.value }))} />
+          <Field
+            label={t('Prompt')}
+            hint={t('The output format (JSON fields, custom fields) is added automatically during processing.')}
+          >
+            <Textarea
+              rows={16}
+              className="font-mono text-xs"
+              value={form.prompt}
+              onChange={(e) => setForm((f) => ({ ...f, prompt: e.target.value }))}
+            />
           </Field>
         </Modal>
         <SavePromptModal
@@ -408,21 +510,26 @@ function EditPromptModal({
     <Modal
       open={Boolean(existing)}
       onClose={onClose}
-      title="Edit prompt"
+      title={t('Edit prompt')}
       size="lg"
       footer={
         <Button variant="primary" loading={saving} onClick={save} disabled={!form.prompt.trim()}>
-          Save
+          {t('Save')}
         </Button>
       }
     >
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Name">
+          <Field label={t('Name')}>
             <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} maxLength={120} />
           </Field>
-          <Field label="Use case">
-            <Input list="prompt-use-cases-edit" value={form.useCase} onChange={(e) => setForm((f) => ({ ...f, useCase: e.target.value }))} maxLength={60} />
+          <Field label={t('Use case')}>
+            <Input
+              list="prompt-use-cases-edit"
+              value={form.useCase}
+              onChange={(e) => setForm((f) => ({ ...f, useCase: e.target.value }))}
+              maxLength={60}
+            />
             <datalist id="prompt-use-cases-edit">
               {useCases.map((u) => (
                 <option key={u} value={u} />
@@ -430,10 +537,26 @@ function EditPromptModal({
             </datalist>
           </Field>
         </div>
-        <Field label="Prompt" hint={existing?.ratings.length ? 'The ratings stay – they keep their date, so you can tell which version they belong to.' : undefined}>
-          <Textarea rows={14} className="font-mono text-xs" value={form.prompt} onChange={(e) => setForm((f) => ({ ...f, prompt: e.target.value }))} />
+        <Field
+          label={t('Prompt')}
+          hint={
+            existing?.ratings.length
+              ? t('The ratings stay – they keep their date, so you can tell which version they belong to.')
+              : undefined
+          }
+        >
+          <Textarea
+            rows={14}
+            className="font-mono text-xs"
+            value={form.prompt}
+            onChange={(e) => setForm((f) => ({ ...f, prompt: e.target.value }))}
+          />
         </Field>
-        {existing?.active && <Alert tone="info">This prompt is in use – changes here do not change the system prompt until you use it again.</Alert>}
+        {existing?.active && (
+          <Alert tone="info">
+            {t('This prompt is in use – changes here do not change the system prompt until you use it again.')}
+          </Alert>
+        )}
       </div>
     </Modal>
   );

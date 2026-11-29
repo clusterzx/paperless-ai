@@ -93,12 +93,58 @@ cd /data/coolify/applications/<app id> && rmdir scans && ln -s /srv/scans scans
 
 *Libraries → library → E-mail* (administrators set accounts up): server, port, security, user name and password (stored encrypted), *Test connection*, then the folders (e.g. `INBOX`).
 
+- **Sign-in:** a password (stored encrypted) – or **Microsoft** (Outlook.com, Hotmail, Microsoft 365) or **Google** (Gmail, Google Workspace). Outlook.com and Microsoft 365 take no passwords over IMAP any more; Gmail only app passwords. With Microsoft or Google you click *Sign in with …*, sign in at the provider and come back: the mailbox is the account you signed in with, Paperless-AI keeps no password, only an encrypted refresh token, and renews the access token itself. This needs an app registered once for the instance – see [below](#e-mail-sign-in-with-microsoft-or-google). If the sign-in ends (password changed, access revoked, an unused refresh token expired), the account shows it: *Connect again*.
+
 - **What is stored:** attachments that are documents – PDFs, images, text files, attached e-mails and, with the [Office converter](built-in-archive.md#office-documents), Office documents (without it they are left out). Logos, icons and pictures embedded in the text are left out (decided by their size); photos sent from a phone stay.
 - **The e-mail itself:** a rule can also store the message as a document (`.eml`, title = subject, date = the day it was sent): *the attachments – or the e-mail when it has none* (e.g. bank statements sent as text) or *the attachments and the e-mail itself*. With the Office converter the e-mail is kept as a PDF as well.
-- **Afterwards:** *Mark as read*, *Move to a folder* or *Delete*. Only the processed message is ever changed, and only when all its attachments were stored: an attachment that failed is tried again with the next check; a refused one (too large) leaves the message untouched and the account shows why. On servers without UIDPLUS a deletion only flags the message, a move falls back to marking it read.
+- **Afterwards:** *Mark as read*, *Leave untouched (keep unread)*, *Move to a folder* or *Delete*. *Leave untouched* opens the folders read-only (IMAP `EXAMINE`): messages stay unread where they are and your mail app still announces them; Paperless-AI remembers the last message it read, so none is imported twice. Only the processed message is ever changed, and only when all its attachments were stored: an attachment that failed is tried again with the next check; a refused one (too large) leaves the message untouched and the account shows why. On servers without UIDPLUS a deletion only flags the message, a move falls back to marking it read.
 - **Only e-mails that arrive from now on:** the first check skips the messages already in the folders. Without it, all of them are imported – read or not – and then marked, moved or deleted. Use *Mark as read* while trying it out.
 - **Rules** (the first match applies; empty sender and subject match every message): sender / subject contains → tags, *store only* (no analysis), *ignore*, **into another library** – one mailbox for several libraries – and whether the e-mail itself is stored. One account per mailbox.
 - Checked every 5 minutes (*Settings → Archive*, `PAPERLESS_AI_MAIL_POLL`) or with *Check now*.
+
+### E-mail sign-in with Microsoft or Google
+
+Once per instance, an administrator registers Paperless-AI as an app at the provider and enters it under *Settings → Archive → E-mail sign-in* (or the environment variables below). The card shows the **redirect URI** to register – `https://<your address>/api/intake/mail/oauth/callback`. Behind a reverse proxy set the public address (*Settings → Sign-in → Public address of Paperless-AI*, `PAPERLESS_AI_URL`), so it is the address your browser uses. Google accepts only `https://` addresses (or `http://localhost`); Microsoft also `http://localhost`.
+
+**Microsoft** (Outlook.com, Microsoft 365):
+
+1. [Microsoft Entra admin center](https://entra.microsoft.com) → *App registrations* → *New registration*. Supported account types: *Accounts in any organizational directory and personal Microsoft accounts* (or only your directory). Redirect URI: platform *Web*, the address from the card.
+2. *Certificates & secrets* → *New client secret* – copy the **value**.
+3. *API permissions* → *Add a permission* → *APIs my organization uses* → **Office 365 Exchange Online** → *Delegated* → `IMAP.AccessAsUser.All`. From Microsoft Graph: `offline_access`, `openid`, `email` (usually there already). In a company directory an administrator may have to *Grant admin consent*.
+4. Enter the *Application (client) ID*, the secret and the tenant: `common` (any account), `consumers` (only Outlook.com / Hotmail), `organizations` or your *Directory (tenant) ID*.
+
+In Microsoft 365, IMAP has to be allowed for the mailbox (*Exchange admin center → Mailboxes → Manage email apps → IMAP*).
+
+**Google** (Gmail, Google Workspace):
+
+1. [Google Cloud console](https://console.cloud.google.com) → a project → *APIs & Services* → *OAuth consent screen*: user type *External* (or *Internal* in Workspace), add the scope `https://mail.google.com/`. While the app is *in testing*, add the Gmail addresses as test users – the refresh tokens of apps in testing end after 7 days, so publish the app (*In production*; for your own use Google shows an "unverified app" notice you can accept) to keep the sign-in.
+2. *Credentials* → *Create credentials* → *OAuth client ID* → *Web application*, authorized redirect URI: the address from the card.
+3. Enter the client ID and secret.
+
+| Variable | Meaning |
+| --- | --- |
+| `PAPERLESS_AI_MAIL_OAUTH_MICROSOFT_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT` | the app at Microsoft (tenant default `common`) |
+| `PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | the app at Google |
+
+## Barcodes
+
+*Settings → Archive → Barcodes* (off by default) reads barcodes on scanned PDFs and photos, whatever way they come in (upload, watch folders, e-mail, WebDAV, the apps). Code 128, 39, 93, EAN, ITF, Codabar, QR codes, Data Matrix, PDF417 and Aztec are read. It works like Paperless-ngx – the same sheets and labels keep working after moving over:
+
+- **Separator pages:** scan a whole stack at once and put a sheet with the barcode `PATCHT` (another text can be set) between two documents – each sheet starts the next document. The sheets are removed, or kept as the first page of the next document. Print sheets with a generator for Code 128 or QR codes, or use the patch code sheets of Paperless-ngx.
+- **Archive serial numbers:** a label `ASN00042` (prefix adjustable) sets the archive serial number 42. With splitting on, a page with an ASN label also starts a new document – stick a label on the first page of each document and scan the stack without separator sheets. An ASN that another document of the library has already is not used; a note on the document says so.
+- **Tags:** a barcode `TAG:Invoice` adds the tag *Invoice* (prefix adjustable). Barcodes on a separator sheet belong to the document after it.
+- The pages are read in the background (about 240 dpi); *Pages to read* limits it to the first pages when the codes are always there. The same scanned file again is recognised as a duplicate as a whole. Versions, split or merged documents and imports from Paperless-ngx are never split.
+
+The answer of an upload lists every document made of a file (`documentIds`).
+
+| Variable | Meaning |
+| --- | --- |
+| `PAPERLESS_AI_BARCODE_SPLIT` (or `PAPERLESS_CONSUMER_ENABLE_BARCODES`) | split at separator pages |
+| `PAPERLESS_AI_BARCODE_SEPARATOR` (or `PAPERLESS_CONSUMER_BARCODE_STRING`) | text of the separator barcode (default `PATCHT`) |
+| `PAPERLESS_CONSUMER_BARCODE_RETAIN_SPLIT_PAGES` | keep the separator pages |
+| `PAPERLESS_AI_BARCODE_ASN` (or `PAPERLESS_CONSUMER_ENABLE_ASN_BARCODE`), `PAPERLESS_CONSUMER_ASN_BARCODE_PREFIX` | ASN barcodes and their prefix (default `ASN`) |
+| `PAPERLESS_AI_BARCODE_TAGS` (or `PAPERLESS_CONSUMER_ENABLE_TAG_BARCODE`) | TAG barcodes (prefix `TAG:`) |
+| `PAPERLESS_CONSUMER_BARCODE_MAX_PAGES` | pages to read (default `0`: all) |
 
 ## Phone
 

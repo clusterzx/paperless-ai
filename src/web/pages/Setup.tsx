@@ -3,11 +3,20 @@ import { Archive, ArrowLeft, ArrowRight, Bot, Check, Plug, Rocket, Sparkles, Wor
 import type { ConnectionTestResult, SessionInfo } from '@shared/api';
 import { AuthShell, OrDivider } from './Login';
 import { SsoButton } from '../components/singleSignOn';
-import { AiSection, ConnectionSection, FunctionsSection, modelOf, ProcessingSection, type Config, type Locked } from '../components/settingsForms';
+import {
+  AiSection,
+  ConnectionSection,
+  FunctionsSection,
+  modelOf,
+  ProcessingSection,
+  type Config,
+  type Locked,
+} from '../components/settingsForms';
 import { Alert, Button, Field, IconChip, Input, Spinner } from '../components/ui';
 import { ApiError, currentSetupCode, errorMessage, get, post, setSetupCode } from '../lib/api';
 import { useDraft } from '../lib/draft';
 import { cn } from '../lib/format';
+import { t, tr } from '../lib/i18n';
 import { useSession } from '../lib/session';
 
 interface Defaults {
@@ -19,7 +28,21 @@ interface Defaults {
   archive?: { defaultStorageDir: string; networkWarning: string | null };
 }
 
-function ModeCard({ active, onClick, icon, title, children, disabled }: { active: boolean; onClick: () => void; icon: React.ReactNode; title: string; children: React.ReactNode; disabled?: boolean }) {
+function ModeCard({
+  active,
+  onClick,
+  icon,
+  title,
+  children,
+  disabled,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+  disabled?: boolean;
+}) {
   return (
     <button
       type="button"
@@ -49,7 +72,7 @@ function passwordScore(pw: string): { score: number; label: string } {
   if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score++;
   if (/\d/.test(pw)) score++;
   if (/[^A-Za-z0-9]/.test(pw)) score++;
-  const labels = ['Too short', 'Weak', 'Fair', 'Good', 'Strong', 'Very strong'];
+  const labels = [t('Too short'), t('Weak'), t('Fair'), t('Good'), t('Strong'), t('Very strong')];
   return { score, label: pw.length < 8 ? labels[0] : labels[score] };
 }
 
@@ -67,7 +90,7 @@ export default function SetupPage() {
       .catch((err) => {
         // Credentials were configured before the first account: the setup asks for the code from the log.
         if (err instanceof ApiError && err.body?.code === 'setup_code_required') {
-          if (currentSetupCode()) setLoadError('This setup code is not right – copy it from the log again.');
+          if (currentSetupCode()) setLoadError(t('This setup code is not right – copy it from the log again.'));
           setNeedsCode(true);
           return;
         }
@@ -77,10 +100,11 @@ export default function SetupPage() {
     void load();
   }, []);
 
-  if (needsCode) return <SetupCodeForm error={loadError} onCode={(code) => (setLoadError(null), setSetupCode(code), void load())} />;
+  if (needsCode)
+    return <SetupCodeForm error={loadError} onCode={(code) => (setLoadError(null), setSetupCode(code), void load())} />;
   if (loadError) {
     return (
-      <AuthShell title="Setup">
+      <AuthShell title={t('Setup')}>
         <Alert tone="danger">{loadError}</Alert>
       </AuthShell>
     );
@@ -99,7 +123,7 @@ export default function SetupPage() {
 function SetupCodeForm({ error, onCode }: { error: string | null; onCode: (code: string) => void }) {
   const [code, setCode] = useState('');
   return (
-    <AuthShell title="Setup code">
+    <AuthShell title={t('Setup code')}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -108,16 +132,27 @@ function SetupCodeForm({ error, onCode }: { error: string | null; onCode: (code:
         }}
       >
         <p className="text-sm text-muted">
-          Paperless-AI was already given credentials (e.g. the Paperless-ngx token) before its first account. To make sure that only you create the administrator who gets
-          them, enter the setup code. It is in the log of Paperless-AI – <code className="kbd">docker logs paperless-ai</code> – and in the file{' '}
-          <code className="kbd">data/setup-code</code>.
+          {tr(
+            'Paperless-AI was already given credentials (e.g. the Paperless-ngx token) before its first account. To make sure that only you create the administrator who gets them, enter the setup code. It is in the log of Paperless-AI – {command} – and in the file {file}.',
+            {
+              command: <code className="kbd">docker logs paperless-ai</code>,
+              file: <code className="kbd">data/setup-code</code>,
+            },
+          )}
         </p>
         {error && <Alert tone="danger">{error}</Alert>}
-        <Field label="Setup code">
-          <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="XXXX-XXXX-XXXX" autoFocus autoComplete="off" spellCheck={false} />
+        <Field label={t('Setup code')}>
+          <Input
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="XXXX-XXXX-XXXX"
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+          />
         </Field>
         <Button type="submit" variant="primary" className="w-full" disabled={!code.trim()}>
-          Continue
+          {t('Continue')}
         </Button>
       </form>
     </AuthShell>
@@ -126,19 +161,27 @@ function SetupCodeForm({ error, onCode }: { error: string | null; onCode: (code:
 
 type StepId = 'account' | 'archive' | 'paperless' | 'ai' | 'processing' | 'finish';
 
-function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: SessionInfo['login']; onDone: () => Promise<unknown> }) {
+function Wizard({
+  defaults,
+  login,
+  onDone,
+}: {
+  defaults: Defaults;
+  login: SessionInfo['login'];
+  onDone: () => Promise<unknown>;
+}) {
   const [draft, set] = useDraft<Config>(defaults.config);
   const locked = defaults.locked;
   const builtin = draft.archive.mode === 'builtin';
-  const [libraryName, setLibraryName] = useState('Archive');
+  const [libraryName, setLibraryName] = useState(t('Archive'));
   const steps = useMemo<{ id: StepId; label: string }[]>(
     () => [
-      ...(defaults.needsUser ? [{ id: 'account' as const, label: 'Account' }] : []),
-      { id: 'archive', label: 'Archive' },
+      ...(defaults.needsUser ? [{ id: 'account' as const, label: t('Account') }] : []),
+      { id: 'archive', label: t('Archive') },
       ...(builtin ? [] : [{ id: 'paperless' as const, label: 'Paperless-ngx' }]),
-      { id: 'ai', label: 'AI provider' },
-      { id: 'processing', label: 'Processing' },
-      { id: 'finish', label: 'Finish' },
+      { id: 'ai', label: t('AI provider') },
+      { id: 'processing', label: t('Processing') },
+      { id: 'finish', label: t('Finish') },
     ],
     [defaults.needsUser, builtin],
   );
@@ -158,14 +201,17 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
   const next = async () => {
     setError(null);
     if (step === 'account') {
-      if (!username.trim()) return setError('Please choose a username');
-      if (password.length < 8) return setError('The password must be at least 8 characters long');
-      if (password !== confirm) return setError('The passwords do not match');
+      if (!username.trim()) return setError(t('Please choose a username'));
+      if (password.length < 8) return setError(t('The password must be at least 8 characters long'));
+      if (password !== confirm) return setError(t('The passwords do not match'));
     }
     if (step === 'paperless') {
       setBusy(true);
       try {
-        const res = await post<ConnectionTestResult>('/api/setup/test-paperless', { url: draft.paperless.url, token: draft.paperless.token });
+        const res = await post<ConnectionTestResult>('/api/setup/test-paperless', {
+          url: draft.paperless.url,
+          token: draft.paperless.token,
+        });
         if (!res.ok) return setError(res.message);
       } catch (err) {
         return setError(errorMessage(err));
@@ -185,7 +231,9 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
         password: defaults.needsUser ? password : undefined,
         config: {
           archive: draft.archive,
-          ...(builtin ? { libraryName, ocr: locked['ocr.enabled'] ? {} : { enabled: true, mode: draft.ocr.mode } } : { paperless: draft.paperless }),
+          ...(builtin
+            ? { libraryName, ocr: locked['ocr.enabled'] ? {} : { enabled: true, mode: draft.ocr.mode } }
+            : { paperless: draft.paperless }),
           ai: draft.ai,
           processing: draft.processing,
           rag: draft.rag,
@@ -202,35 +250,43 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
   };
 
   const titles: Record<StepId, string> = {
-    account: 'Create your account',
-    archive: 'Where do your documents live?',
-    paperless: 'Connect Paperless-ngx',
-    ai: 'Choose your AI provider',
-    processing: 'Processing',
-    finish: 'Ready to go',
+    account: t('Create your account'),
+    archive: t('Where do your documents live?'),
+    paperless: t('Connect Paperless-ngx'),
+    ai: t('Choose your AI provider'),
+    processing: t('Processing'),
+    finish: t('Ready to go'),
   };
   const descriptions: Record<StepId, string> = {
-    account: 'Protects the web interface',
-    archive: 'Paperless-ngx or the built-in archive',
-    paperless: 'URL and API token',
-    ai: 'Cloud, compatible API or local',
-    processing: 'What the AI may change',
-    finish: 'Review and start',
+    account: t('Protects the web interface'),
+    archive: t('Paperless-ngx or the built-in archive'),
+    paperless: t('URL and API token'),
+    ai: t('Cloud, compatible API or local'),
+    processing: t('What the AI may change'),
+    finish: t('Review and start'),
   };
   const stepper = (
     <div className="max-w-sm">
       <h2 className="text-[30px] leading-[1.1] font-semibold tracking-[-0.035em] text-fg">
-        Let&apos;s get you <span className="text-gradient">set up.</span>
+        {tr("Let's get you {setUp}", { setUp: <span className="text-gradient">{t('set up.')}</span> })}
       </h2>
-      <p className="mt-3 text-[15px] text-muted">A few steps and Paperless-AI starts organising your documents – no restart needed.</p>
+      <p className="mt-3 text-[15px] text-muted">
+        {t('A few steps and Paperless-AI starts organising your documents – no restart needed.')}
+      </p>
       <ol className="mt-10">
         {steps.map((s, i) => (
           <li key={s.id} className="relative flex gap-4 pb-7 last:pb-0">
-            {i < steps.length - 1 && <span className={cn('absolute top-8 bottom-1 left-[13px] w-px', i < index ? 'bg-accent' : 'bg-white/12')} />}
+            {i < steps.length - 1 && (
+              <span className={cn('absolute top-8 bottom-1 left-[13px] w-px', i < index ? 'bg-accent' : 'bg-white/12')} />
+            )}
             <span
               className={cn(
                 'relative flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ring-1 transition',
-                i < index ? 'bg-accent text-on-accent ring-accent' : i === index ? 'bg-accent-soft text-accent-text ring-accent/60' : 'text-faint ring-white/15',
+                i < index
+                  ? 'bg-accent text-on-accent ring-accent'
+                  : i === index
+                    ? 'bg-accent-soft text-accent-text ring-accent/60'
+                    : 'text-faint ring-white/15',
               )}
             >
               {i < index ? <Check className="size-3.5" strokeWidth={3} /> : i + 1}
@@ -246,9 +302,17 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
   );
 
   return (
-    <AuthShell title={titles[step]} subtitle={`Step ${index + 1} of ${steps.length} · ${descriptions[step]}`} wide aside={stepper}>
+    <AuthShell
+      title={titles[step]}
+      subtitle={t('Step {n} of {total} · {description}', { n: index + 1, total: steps.length, description: descriptions[step] })}
+      wide
+      aside={stepper}
+    >
       <div className="mb-8 h-1 overflow-hidden rounded-full bg-surface-3 lg:hidden">
-        <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
+        <div
+          className="h-full rounded-full bg-accent transition-all"
+          style={{ width: `${((index + 1) / steps.length) * 100}%` }}
+        />
       </div>
 
       <div>
@@ -256,8 +320,10 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
           <div className="max-w-md">
             <p className="mb-4 text-sm text-muted">
               {ssoOnly
-                ? 'Sign in with your single sign-on account – it becomes the first Paperless-AI account. You come back here afterwards.'
-                : 'Sign in with your single sign-on account – or create a local account with a password below.'}
+                ? t(
+                    'Sign in with your single sign-on account – it becomes the first Paperless-AI account. You come back here afterwards.',
+                  )
+                : t('Sign in with your single sign-on account – or create a local account with a password below.')}
             </p>
             <SsoButton label={login.sso} next="/setup" primary={ssoOnly} setupCode={currentSetupCode()} />
             {!ssoOnly && <OrDivider />}
@@ -265,45 +331,97 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
         )}
         {step === 'account' && !ssoOnly && (
           <div className="max-w-md space-y-4">
-            <Field label="Username">
+            <Field label={t('Username')}>
               <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus />
             </Field>
-            <Field label="Password" hint={password ? `Strength: ${pw.label}` : 'At least 8 characters'}>
+            <Field
+              label={t('Password')}
+              hint={password ? t('Strength: {label}', { label: pw.label }) : t('At least 8 characters')}
+            >
               <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
               <div className="mt-2 flex gap-1">
                 {[0, 1, 2, 3, 4].map((i) => (
-                  <span key={i} className={cn('h-1 flex-1 rounded-full', i < pw.score ? (pw.score >= 3 ? 'bg-accent' : 'bg-warn') : 'bg-surface-3')} />
+                  <span
+                    key={i}
+                    className={cn(
+                      'h-1 flex-1 rounded-full',
+                      i < pw.score ? (pw.score >= 3 ? 'bg-accent' : 'bg-warn') : 'bg-surface-3',
+                    )}
+                  />
                 ))}
               </div>
             </Field>
-            <Field label="Confirm password" error={confirm && confirm !== password ? 'The passwords do not match' : null}>
+            <Field label={t('Confirm password')} error={confirm && confirm !== password ? t('The passwords do not match') : null}>
               <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" />
             </Field>
           </div>
         )}
         {step === 'archive' && (
           <div className="space-y-6">
-            <div role="radiogroup" aria-label="Archive" className="grid gap-4 sm:grid-cols-2">
-              <ModeCard active={!builtin} onClick={() => set('archive.mode', 'paperless')} icon={<Plug />} title="With Paperless-ngx" disabled={Boolean(locked['archive.mode'])}>
-                Paperless-AI runs next to your Paperless-ngx: it analyses, enriches and searches the documents there. Nothing changes in how you use Paperless-ngx.
+            <div role="radiogroup" aria-label={t('Archive')} className="grid gap-4 sm:grid-cols-2">
+              <ModeCard
+                active={!builtin}
+                onClick={() => set('archive.mode', 'paperless')}
+                icon={<Plug />}
+                title={t('With Paperless-ngx')}
+                disabled={Boolean(locked['archive.mode'])}
+              >
+                {t(
+                  'Paperless-AI runs next to your Paperless-ngx: it analyses, enriches and searches the documents there. Nothing changes in how you use Paperless-ngx.',
+                )}
               </ModeCard>
-              <ModeCard active={builtin} onClick={() => set('archive.mode', 'builtin')} icon={<Archive />} title="Built-in archive" disabled={Boolean(locked['archive.mode'])}>
-                Paperless-AI is the archive: upload, watch folder, e-mail and WebDAV, versions, libraries for several users, workflows. No Paperless-ngx, Redis or Postgres needed.
+              <ModeCard
+                active={builtin}
+                onClick={() => set('archive.mode', 'builtin')}
+                icon={<Archive />}
+                title={t('Built-in archive')}
+                disabled={Boolean(locked['archive.mode'])}
+              >
+                {t(
+                  'Paperless-AI is the archive: upload, watch folder, e-mail and WebDAV, versions, libraries for several users, workflows. No Paperless-ngx, Redis or Postgres needed.',
+                )}
               </ModeCard>
             </div>
             {builtin && (
               <div className="space-y-4">
                 {defaults.archive?.networkWarning && <Alert tone="warn">{defaults.archive.networkWarning}</Alert>}
-                <Field label="Name of the first library" hint="More libraries (e.g. per family member) can be added later.">
+                <Field
+                  label={t('Name of the first library')}
+                  hint={t('More libraries (e.g. per family member) can be added later.')}
+                >
                   <Input value={libraryName} onChange={(e) => setLibraryName(e.target.value)} />
                 </Field>
-                <Field label="File storage" hint={`Where the files are kept. Empty: ${defaults.archive?.defaultStorageDir ?? 'data/library'}`} locked={locked['archive.builtin.storageDir']}>
-                  <Input value={draft.archive.builtin.storageDir} onChange={(e) => set('archive.builtin.storageDir', e.target.value)} placeholder={defaults.archive?.defaultStorageDir} disabled={Boolean(locked['archive.builtin.storageDir'])} />
+                <Field
+                  label={t('File storage')}
+                  hint={t('Where the files are kept. Empty: {dir}', {
+                    dir: defaults.archive?.defaultStorageDir ?? 'data/library',
+                  })}
+                  locked={locked['archive.builtin.storageDir']}
+                >
+                  <Input
+                    value={draft.archive.builtin.storageDir}
+                    onChange={(e) => set('archive.builtin.storageDir', e.target.value)}
+                    placeholder={defaults.archive?.defaultStorageDir}
+                    disabled={Boolean(locked['archive.builtin.storageDir'])}
+                  />
                 </Field>
-                <Field label="Watch folder (optional)" hint="Files dropped here (e.g. by a scanner) are imported and removed from the folder." locked={locked['archive.builtin.consumeDir']}>
-                  <Input value={draft.archive.builtin.consumeDir} onChange={(e) => set('archive.builtin.consumeDir', e.target.value)} placeholder="/consume" disabled={Boolean(locked['archive.builtin.consumeDir'])} />
+                <Field
+                  label={t('Watch folder (optional)')}
+                  hint={t('Files dropped here (e.g. by a scanner) are imported and removed from the folder.')}
+                  locked={locked['archive.builtin.consumeDir']}
+                >
+                  <Input
+                    value={draft.archive.builtin.consumeDir}
+                    onChange={(e) => set('archive.builtin.consumeDir', e.target.value)}
+                    placeholder="/consume"
+                    disabled={Boolean(locked['archive.builtin.consumeDir'])}
+                  />
                 </Field>
-                <p className="text-xs text-muted">OCR is switched on for the built-in archive: scans are read with PaddleOCR, digital PDFs keep their own text.</p>
+                <p className="text-xs text-muted">
+                  {t(
+                    'OCR is switched on for the built-in archive: scans are read with PaddleOCR, digital PDFs keep their own text.',
+                  )}
+                </p>
               </div>
             )}
           </div>
@@ -311,7 +429,11 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
         {step === 'paperless' && (
           <div className="space-y-4">
             <div>
-              <p className="text-sm text-muted">Works with Paperless-ngx 2.x and 3.x. The API user needs permission to view and change documents, tags, correspondents, document types and custom fields.</p>
+              <p className="text-sm text-muted">
+                {t(
+                  'Works with Paperless-ngx 2.x and 3.x. The API user needs permission to view and change documents, tags, correspondents, document types and custom fields.',
+                )}
+              </p>
             </div>
             <ConnectionSection draft={draft} set={set} locked={locked} apiBase="setup" />
           </div>
@@ -319,7 +441,9 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
         {step === 'ai' && (
           <div className="space-y-4">
             <div>
-              <p className="text-sm text-muted">Use a local model with Ollama for full privacy, or any OpenAI-compatible service.</p>
+              <p className="text-sm text-muted">
+                {t('Use a local model with Ollama for full privacy, or any OpenAI-compatible service.')}
+              </p>
             </div>
             <AiSection draft={draft} set={set} locked={locked} apiBase="setup" />
           </div>
@@ -327,11 +451,15 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
         {step === 'processing' && (
           <div className="space-y-6">
             <div>
-              <p className="text-sm text-muted">Decide which documents are analyzed and what the AI may change. You can refine everything later in the settings.</p>
+              <p className="text-sm text-muted">
+                {t(
+                  'Decide which documents are analyzed and what the AI may change. You can refine everything later in the settings.',
+                )}
+              </p>
             </div>
             <ProcessingSection draft={draft} set={set} locked={locked} />
             <div className="border-t border-border pt-6">
-              <h3 className="mb-4 text-sm font-semibold">What should the AI fill in?</h3>
+              <h3 className="mb-4 text-sm font-semibold">{t('What should the AI fill in?')}</h3>
               <FunctionsSection draft={draft} set={set} locked={locked} />
             </div>
           </div>
@@ -341,21 +469,41 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
             <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface shadow-card">
               {[
                 builtin
-                  ? { icon: <Archive />, label: 'Archive', value: `Built-in · library “${libraryName}”${draft.archive.builtin.consumeDir ? ` · watch folder ${draft.archive.builtin.consumeDir}` : ''}` }
+                  ? {
+                      icon: <Archive />,
+                      label: t('Archive'),
+                      value: draft.archive.builtin.consumeDir
+                        ? t('Built-in · library “{name}” · watch folder {dir}', {
+                            name: libraryName,
+                            dir: draft.archive.builtin.consumeDir,
+                          })
+                        : t('Built-in · library “{name}”', { name: libraryName }),
+                    }
                   : { icon: <Plug />, label: 'Paperless-ngx', value: draft.paperless.url },
                 {
                   icon: <Bot />,
-                  label: 'AI provider',
+                  label: t('AI provider'),
                   value: `${draft.ai.provider} · ${modelOf(draft.ai)}`,
                 },
                 {
                   icon: <Workflow />,
-                  label: 'Automatic processing',
+                  label: t('Automatic processing'),
                   value: draft.processing.automatic
-                    ? `On (${draft.processing.scanInterval})${draft.processing.onlyTagged ? ` · only documents tagged ${draft.processing.tags.join(', ') || '–'}` : ' · all documents'}`
-                    : 'Off',
+                    ? draft.processing.onlyTagged
+                      ? t('On ({interval}) · only documents tagged {tags}', {
+                          interval: draft.processing.scanInterval,
+                          tags: draft.processing.tags.join(', ') || '–',
+                        })
+                      : t('On ({interval}) · all documents', { interval: draft.processing.scanInterval })
+                    : t('Off'),
                 },
-                { icon: <Sparkles />, label: 'Ask your archive', value: draft.rag.enabled ? `On · embeddings: ${draft.rag.embeddingProvider}` : 'Off' },
+                {
+                  icon: <Sparkles />,
+                  label: t('Ask your archive'),
+                  value: draft.rag.enabled
+                    ? t('On · embeddings: {provider}', { provider: draft.rag.embeddingProvider })
+                    : t('Off'),
+                },
               ].map((r) => (
                 <li key={r.label} className="flex items-center gap-3.5 px-4 py-3.5">
                   <IconChip tone="accent">{r.icon}</IconChip>
@@ -366,7 +514,7 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
                 </li>
               ))}
             </ul>
-            <p className="text-sm text-muted">No restart required – processing and indexing start right after saving.</p>
+            <p className="text-sm text-muted">{t('No restart required – processing and indexing start right after saving.')}</p>
           </div>
         )}
 
@@ -377,23 +525,34 @@ function Wizard({ defaults, login, onDone }: { defaults: Defaults; login: Sessio
         )}
 
         <div className="mt-8 flex items-center justify-between gap-3 border-t border-border pt-6">
-          <Button variant="ghost" icon={<ArrowLeft className="size-4" />} disabled={index === 0 || busy} onClick={() => setIndex((i) => i - 1)}>
-            Back
+          <Button
+            variant="ghost"
+            icon={<ArrowLeft className="size-4" />}
+            disabled={index === 0 || busy}
+            onClick={() => setIndex((i) => i - 1)}
+          >
+            {t('Back')}
           </Button>
           {step === 'finish' ? (
             <div className="flex gap-2">
               {canForce && (
                 <Button variant="ghost" onClick={() => finish(true)} disabled={busy}>
-                  Save anyway
+                  {t('Save anyway')}
                 </Button>
               )}
-              <Button variant="primary" size="lg" icon={<Rocket className="size-4" />} loading={busy} onClick={() => finish(false)}>
-                Finish setup
+              <Button
+                variant="primary"
+                size="lg"
+                icon={<Rocket className="size-4" />}
+                loading={busy}
+                onClick={() => finish(false)}
+              >
+                {t('Finish setup')}
               </Button>
             </div>
           ) : step === 'account' && ssoOnly ? null : (
             <Button variant="primary" size="lg" loading={busy} onClick={next}>
-              Continue <ArrowRight className="size-4" />
+              {t('Continue')} <ArrowRight className="size-4" />
             </Button>
           )}
         </div>

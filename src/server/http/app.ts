@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Fastify, { LogController, type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from 'fastify';
+import Fastify, {
+  LogController,
+  type FastifyBaseLogger,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from 'fastify';
 import multipart from '@fastify/multipart';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
@@ -37,13 +44,20 @@ import { promptRuleRoutes } from '../routes/promptRules.js';
 import { twoFactorRoutes } from '../routes/twoFactor.js';
 import { appTokenRoutes } from '../routes/appToken.js';
 import { avatarRoutes } from '../routes/avatars.js';
+import { pdfEditRoutes } from '../routes/pdfEdit.js';
+import { shareLinkRoutes } from '../routes/shareLinks.js';
 import { archiveRoutes } from '../routes/archive.js';
 import { workflowRoutes } from '../routes/workflows.js';
 import { DAV_METHODS, davRoutes } from '../routes/dav.js';
 import { ngxRoutes } from '../ngx/routes.js';
 import { mcpRoutes } from '../mcp/routes.js';
 import { KeyRateLimiter } from './keyRateLimit.js';
-import { MAX_API_VERSION as NGX_MAX_API_VERSION, MIN_API_VERSION as NGX_MIN_API_VERSION, NGX_VERSION, requestedVersion as ngxRequestedVersion } from '../ngx/format.js';
+import {
+  MAX_API_VERSION as NGX_MAX_API_VERSION,
+  MIN_API_VERSION as NGX_MIN_API_VERSION,
+  NGX_VERSION,
+  requestedVersion as ngxRequestedVersion,
+} from '../ngx/format.js';
 import { migrationRoutes } from '../routes/migration.js';
 import { metadataRoutes } from '../routes/metadata.js';
 import { accessRoutes } from '../routes/access.js';
@@ -89,7 +103,10 @@ export function parseTrustProxy(value: string | undefined): FastifyServerOptions
     const hops = Number(v);
     return (_address: string, hop: number) => hop < hops;
   }
-  return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return v
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 /** Whether the request is for the setup wizard. A preflight has no route of its own and is matched by its path. */
@@ -152,7 +169,8 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
   for (const m of DAV_METHODS) app.addHttpMethod(m, { hasBody: true });
   app.decorate('registeredRoutes', [] as FastifyInstance['registeredRoutes']);
   app.addHook('onRoute', (r) => {
-    for (const method of [r.method].flat()) app.registeredRoutes.push({ method: String(method), url: r.url, auth: r.config?.auth });
+    for (const method of [r.method].flat())
+      app.registeredRoutes.push({ method: String(method), url: r.url, auth: r.config?.auth });
   });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
@@ -165,7 +183,8 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
     openapi: {
       info: {
         title: 'Paperless-AI API',
-        description: 'REST API of Paperless-AI. Authenticate with the `x-api-key` header (Settings → API key) or a session cookie.',
+        description:
+          'REST API of Paperless-AI. Authenticate with the `x-api-key` header (Settings → API key) or a session cookie.',
         version: ctx.version,
       },
       components: { securitySchemes: { apiKey: { type: 'apiKey', in: 'header', name: 'x-api-key' } } },
@@ -201,7 +220,11 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
     reply.header('Access-Control-Allow-Private-Network', 'true');
     if (req.method === 'OPTIONS') {
       // WebDAV clients ask what the inbox can do.
-      if (req.url.startsWith('/dav/')) reply.header('DAV', '1, 2').header('MS-Author-Via', 'DAV').header('Allow', `OPTIONS, GET, HEAD, PUT, DELETE, ${DAV_METHODS.join(', ')}`);
+      if (req.url.startsWith('/dav/'))
+        reply
+          .header('DAV', '1, 2')
+          .header('MS-Author-Via', 'DAV')
+          .header('Allow', `OPTIONS, GET, HEAD, PUT, DELETE, ${DAV_METHODS.join(', ')}`);
       return reply.code(204).send();
     }
   });
@@ -215,7 +238,8 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
     if (reply.sent) return;
     // API routes require authentication unless they opt out; static assets and docs are public.
     const url = req.routeOptions.url ?? '';
-    let level: AuthLevel = req.routeOptions.config?.auth ?? (url.startsWith('/api/') || url.startsWith('/chat/') ? 'user' : 'public');
+    let level: AuthLevel =
+      req.routeOptions.config?.auth ?? (url.startsWith('/api/') || url.startsWith('/chat/') ? 'user' : 'public');
     const resolved = await resolveAccess(ctx, req);
     req.principal = resolved.principal;
     req.access = resolved.access;
@@ -227,12 +251,17 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
       // An API version this server does not speak: 406 before anything else, as Paperless-ngx (apps
       // step down from the newest version they know).
       const v = ngxRequestedVersion(req);
-      if (v !== null && (v < NGX_MIN_API_VERSION || v > NGX_MAX_API_VERSION)) return reply.code(406).send({ detail: 'Invalid version in "Accept" header.' });
+      if (v !== null && (v < NGX_MIN_API_VERSION || v > NGX_MAX_API_VERSION))
+        return reply.code(406).send({ detail: 'Invalid version in "Accept" header.' });
     }
     // The OCR API server speaks the error format of Azure Document Intelligence there (its SDK shows the message).
     const azure = url.startsWith('/documentintelligence/');
     const deny = (code: number, error: string, extra: Record<string, unknown> = {}) =>
-      reply.code(code).send(ngx ? { detail: error } : azure ? { error: { code: String(extra.code ?? code), message: error } } : { error, ...extra });
+      reply
+        .code(code)
+        .send(
+          ngx ? { detail: error } : azure ? { error: { code: String(extra.code ?? code), message: error } } : { error, ...extra },
+        );
     if (level === 'public') return;
     if (level === 'setup') {
       // Open only on a fresh installation (nobody could log in yet); afterwards a logged-in user is
@@ -241,7 +270,9 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
         // Credentials configured before the first account (environment, data/.env): only the one who
         // runs the server – who can read the log – may create the administrator who gets them.
         if (!setupCodeAccepted(ctx, req.headers['x-setup-code'])) {
-          return deny(403, 'Enter the setup code: it is in the log of Paperless-AI (docker logs) and in data/setup-code', { code: 'setup_code_required' });
+          return deny(403, 'Enter the setup code: it is in the log of Paperless-AI (docker logs) and in data/setup-code', {
+            code: 'setup_code_required',
+          });
         }
         return;
       }
@@ -257,7 +288,8 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
         const detail = req.headers.authorization ? 'Invalid token.' : 'Authentication credentials were not provided.';
         return reply.code(401).header('WWW-Authenticate', 'Token').send({ detail });
       }
-      if (azure) return deny(401, 'Access denied – the API key of Paperless-AI (with the permission "OCR API") is missing or wrong');
+      if (azure)
+        return deny(401, 'Access denied – the API key of Paperless-AI (with the permission "OCR API") is missing or wrong');
       return deny(401, 'Authentication required');
     }
     // The requests per minute of the API key (when it has a limit).
@@ -265,7 +297,11 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
       const r = keyLimiter.take(resolved.key.id, resolved.key.rate_limit);
       if (!r.ok) {
         reply.header('Retry-After', String(r.retryAfter));
-        return deny(429, `Too many requests for this API key (${resolved.key.rate_limit} per minute) – try again in ${r.retryAfter} s`, { code: 'rate_limited' });
+        return deny(
+          429,
+          `Too many requests for this API key (${resolved.key.rate_limit} per minute) – try again in ${r.retryAfter} s`,
+          { code: 'rate_limited' },
+        );
       }
     }
     if (level === 'session' && !(req.principal.kind === 'user' && req.principal.via === 'session')) {
@@ -288,9 +324,17 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
     if (err instanceof HttpProblem) return reply.code(err.statusCode).send({ error: err.message, details: err.details });
     // Never echo thousands of issues (a large invalid array): the first ones say enough.
     if (err instanceof ZodError) {
-      return reply.code(400).send({ error: 'Invalid input', details: err.issues.slice(0, 20).map((i) => ({ path: i.path.join('.'), message: i.message.slice(0, 300) })) });
+      return reply
+        .code(400)
+        .send({
+          error: 'Invalid input',
+          details: err.issues.slice(0, 20).map((i) => ({ path: i.path.join('.'), message: i.message.slice(0, 300) })),
+        });
     }
-    if (err.validation) return reply.code(400).send({ error: `Invalid request: ${err.message.length > 1000 ? `${err.message.slice(0, 1000)} …` : err.message}` });
+    if (err.validation)
+      return reply
+        .code(400)
+        .send({ error: `Invalid request: ${err.message.length > 1000 ? `${err.message.slice(0, 1000)} …` : err.message}` });
     if (err instanceof NotConfiguredError) return reply.code(409).send({ error: err.message, code: 'not_configured' });
     if (err instanceof PaperlessError) {
       // Paperless "not found" is a 404 for our client too; everything else is an upstream problem.
@@ -319,6 +363,8 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
   await app.register(twoFactorRoutes(services));
   await app.register(appTokenRoutes(services));
   await app.register(avatarRoutes(services));
+  await app.register(pdfEditRoutes(services));
+  await app.register(shareLinkRoutes(services));
   await app.register(calendarRoutes(services));
   await app.register(accessRoutes(services));
   await app.register(metadataRoutes(services));

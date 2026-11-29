@@ -10,6 +10,47 @@ What it brings: upload, watch folders, e-mail (IMAP), a WebDAV inbox and sharing
 
 Files are stored content-addressed in `data/library` – or on another disk with `PAPERLESS_AI_STORAGE_DIR`; the database stays in `data/` (keep it on a local disk). *Settings → Archive* shows the storage, runs the maintenance (integrity check, cleanup) and sets the defaults (largest file, days in the trash).
 
+## Notes
+
+*Notes* on the document page: short remarks with author and time (“paid on 2 April”, “cancellation period 3 months”). Editors of the library add them; the author, owners of the library and administrators delete them. Notes are found by the search, shown in the apps for Paperless-ngx (`/ngx/api/documents/:id/notes/`) and taken over when moving from Paperless-ngx.
+
+## Share links
+
+*Share* on the document page (editors of the library) gives a document to someone without an account: a secret address `https://<your address>/share/<random>` that opens the file – the PDF as shown, or the original file. The link ends after 1, 7, 30 days or a year, or stays valid until it is revoked. The dialog lists the links of the document with how often each was opened; *Revoke* stops one at once.
+
+- A link works only while the document exists (not in the trash) and *Settings → Archive → Share links* is on – switching it off stops every link (`PAPERLESS_AI_SHARE_LINKS=false`).
+- Whoever has the address can open the document: send it only to the person it is meant for. The address cannot be guessed (32 random bytes); requests are limited to 60 per minute and address. Creating and revoking are recorded in the audit log.
+- Behind a reverse proxy, set the public address (*Settings → Sign-in*, `PAPERLESS_AI_URL`) so the links carry it; and `/share/` must be reachable from where the people you share with are.
+- API: `GET/POST /api/documents/:id/share-links`, `DELETE /api/share-links/:id`; the apps for Paperless-ngx use `/ngx/api/share_links/` (their links point to `/ngx/share/<slug>`, which works too).
+
+## Editing PDFs
+
+On the document page (editors of the library):
+
+- **Edit pages:** turn pages, remove them, put them in another order. The result is a **new version** – the one before stays under *Versions* and can be made current again. The text stays: turned pages keep the text the OCR read; after removing or reordering, a scan without a text layer is read again.
+- **Split:** e.g. `1-2, 3, 4-6` – each comma starts a new document with the title (numbered), correspondent, type, tags and fields of this one; optionally the original goes to the trash.
+- **Merge:** tick documents in the list → *Merge*: one new document with the pages in the order of the list, the metadata of the first and the tags of all (same library).
+
+PDFs are edited as they are (text layer, fonts and images untouched); Office documents and e-mails by their archived PDF. Encrypted PDFs cannot be edited. API: `POST /api/documents/:id/pages`, `/split`, `POST /api/documents/merge`.
+
+## Folder view
+
+The archive keeps each file once, named by its checksum – safe and free of duplicates, but not readable without Paperless-AI. The **folder view** (*Settings → Archive → Folder view*) adds readable folders next to it, like the storage paths of Paperless-ngx:
+
+```
+data/folders/Family/Stadtwerke/2024/Electricity bill March.pdf
+data/folders/Family/none/2024/Termination gym.pdf
+data/folders/Taxes/2024/Tax office – Assessment 2023.pdf
+```
+
+- **Template:** as `PAPERLESS_FILENAME_FORMAT` of Paperless-ngx – `{{ library }}/{{ correspondent }}/{{ created_year }}/{{ title }}` by default. "/" makes folders, the extension is added; missing values are `none` (a document without a date has the day it was added). Placeholders: `title`, `correspondent`, `document_type`, `library`, `storage_path`, `tag_list`, `owner_username`, `original_name`, `asn`, `doc_pk`, `created`, `created_year`, `created_year_short`, `created_month`, `created_month_name`, `created_month_name_short`, `created_day` (the same with `added_`), and `{{ custom_fields | get_cf_value('Name', 'default') }}`. The old `{title}` works too. The settings show the paths of the newest documents while you type.
+- **Storage paths** give some documents a template of their own (e.g. `Taxes/{{ created_year }}/{{ correspondent }} – {{ title }}`): owners of a library add them in the same section; set them on the document page, with a workflow (*Set storage path*) or from the apps.
+- **Files:** *as shown* (the archived PDF of Office documents and e-mails) or the originals.
+- **No extra space:** the files are hardlinks to the stored ones – on the same disk. In another folder on another disk (e.g. a NAS share) they are copied. They are read-only: the stored file must never change.
+- **Kept up to date:** a new title, correspondent, version, the trash … move or remove the file at once; renamed correspondents, libraries or a new template update the whole view (*Update now* does it right away). Two documents with the same name get `(2)`, `(3)` …
+- **Your files stay yours:** only files the view put there itself are ever removed. Switched off, the view takes its files away again; the archive is not touched.
+- **Docker:** the default folder is `data/folders` – with `data` as a host folder (e.g. `/opt/paperless-ai/data`) you see it on the host right away. Another folder must be mounted into the container; it cannot be a watch folder or lie inside one.
+
 ## Environment variables
 
 | Variable | Meaning |
@@ -17,8 +58,13 @@ Files are stored content-addressed in `data/library` – or on another disk with
 | `PAPERLESS_AI_ARCHIVE` | `builtin` or `paperless` |
 | `PAPERLESS_AI_STORAGE_DIR` | where the files go (default `data/library`) |
 | `PAPERLESS_AI_CONSUME_DIR` | main watch folder (see [watch folders](intake.md#watch-folders)); not inside the data directory or the file storage |
+| `PAPERLESS_AI_FOLDER_VIEW`, `PAPERLESS_AI_FOLDER_VIEW_DIR` | [folder view](#folder-view) on/off and its folder (default `data/folders`) |
+| `PAPERLESS_AI_FOLDER_VIEW_TEMPLATE` (or `PAPERLESS_FILENAME_FORMAT`) | template of the folder view |
 | `PAPERLESS_AI_CONSUME_POLL` | seconds between two looks at the watch folders (default `10`) |
+| `PAPERLESS_AI_BARCODE_SPLIT`, `_SEPARATOR`, `_ASN`, `_TAGS` (or the `PAPERLESS_CONSUMER_*` barcode variables of Paperless-ngx) | [barcodes](intake.md#barcodes): separator pages, archive serial numbers, tags |
+| `PAPERLESS_AI_SHARE_LINKS` | `false`: no [share links](#share-links) (default `true`) |
 | `PAPERLESS_AI_MAIL_POLL` | minutes between two checks of the e-mail accounts (default `5`) |
+| `PAPERLESS_AI_MAIL_OAUTH_MICROSOFT_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT` / `PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | apps for the [e-mail sign-in with Microsoft or Google](intake.md#e-mail-sign-in-with-microsoft-or-google) |
 | `PAPERLESS_AI_MAX_UPLOAD_MB` | largest file (default `200`) |
 | `PAPERLESS_AI_OFFICE` | `true`: accept Office documents (downloads the [converter](#office-documents) on first start) |
 | `PAPERLESS_AI_OFFICE_IDLE_MINUTES` | minutes without a conversion before LibreOffice is unloaded (default `5`); `0` keeps it loaded |

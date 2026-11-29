@@ -64,6 +64,7 @@ import type { AccountInfo, LibraryInfo } from '@shared/api';
 import { ApiError, errorMessage, get, patch, post, put } from '../lib/api';
 import { changedPaths, useDraft } from '../lib/draft';
 import { useAsync, useUnsavedChanges } from '../lib/hooks';
+import { t, tr } from '../lib/i18n';
 import { useMetadata } from '../lib/metadata';
 import { useSession } from '../lib/session';
 
@@ -75,7 +76,24 @@ interface SettingsResponse {
   ocr: { available: boolean; cudaAvailable: boolean };
 }
 
-const TAB_IDS = ['archive', 'connection', 'ai', 'processing', 'prompt', 'fields', 'ocr', 'external', 'rag', 'signin', 'notifications', 'integrations', 'users', 'audit', 'keys', 'account'] as const;
+const TAB_IDS = [
+  'archive',
+  'connection',
+  'ai',
+  'processing',
+  'prompt',
+  'fields',
+  'ocr',
+  'external',
+  'rag',
+  'signin',
+  'notifications',
+  'integrations',
+  'users',
+  'audit',
+  'keys',
+  'account',
+] as const;
 /** Tabs members see (everything else is administration). */
 const MEMBER_TABS = ['account', 'keys'] as const;
 type TabId = (typeof TAB_IDS)[number];
@@ -92,7 +110,7 @@ function CopyField({ value, secret }: { value: string; secret?: boolean }) {
         onFocus={(e) => e.target.select()}
       />
       {secret && (
-        <Button variant="ghost" onClick={() => setVisible((v) => !v)} aria-label={visible ? 'Hide' : 'Show'}>
+        <Button variant="ghost" onClick={() => setVisible((v) => !v)} aria-label={visible ? t('Hide') : t('Show')}>
           {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
         </Button>
       )}
@@ -101,13 +119,13 @@ function CopyField({ value, secret }: { value: string; secret?: boolean }) {
         onClick={async () => {
           try {
             await navigator.clipboard.writeText(value);
-            toast.success('Copied to clipboard');
+            toast.success(t('Copied to clipboard'));
           } catch {
-            toast.error('Copying failed – select the text and copy it manually');
+            toast.error(t('Copying failed – select the text and copy it manually'));
           }
         }}
       >
-        Copy
+        {t('Copy')}
       </Button>
     </div>
   );
@@ -127,9 +145,11 @@ function IntegrationsTab({ locked }: { locked: Locked }) {
   return (
     <div className="space-y-6">
       <Card
-        title="Global API key"
+        title={t('Global API key')}
         icon={<KeyRound className="size-4" />}
-        description="The key of earlier versions: full administrator access. Prefer personal keys with limited permissions (Settings → API keys) – this one keeps the browser extension and existing webhooks working."
+        description={t(
+          'The key of earlier versions: full administrator access. Prefer personal keys with limited permissions (Settings → API keys) – this one keeps the browser extension and existing webhooks working.',
+        )}
       >
         {apiKey === null ? <Skeleton className="h-9" /> : <CopyField value={apiKey} secret />}
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -140,9 +160,9 @@ function IntegrationsTab({ locked }: { locked: Locked }) {
             onClick={async () => {
               if (
                 !(await confirm({
-                  title: 'Generate a new API key?',
-                  message: 'The current key stops working immediately. Update your webhooks and integrations afterwards.',
-                  confirmLabel: 'Generate',
+                  title: t('Generate a new API key?'),
+                  message: t('The current key stops working immediately. Update your webhooks and integrations afterwards.'),
+                  confirmLabel: t('Generate'),
                   danger: true,
                 }))
               )
@@ -150,7 +170,7 @@ function IntegrationsTab({ locked }: { locked: Locked }) {
               setBusy(true);
               try {
                 setApiKey((await post<{ apiKey: string }>('/api/settings/api-key/regenerate')).apiKey);
-                toast.success('New API key generated');
+                toast.success(t('New API key generated'));
               } catch (err) {
                 toast.error(errorMessage(err));
               } finally {
@@ -158,40 +178,50 @@ function IntegrationsTab({ locked }: { locked: Locked }) {
               }
             }}
           >
-            Regenerate
+            {t('Regenerate')}
           </Button>
           <a href="/api-docs" target="_blank" rel="noreferrer" className="text-sm text-accent-text hover:underline">
-            API documentation →
+            {t('API documentation →')}
           </a>
         </div>
       </Card>
-      <Card title="Process documents instantly with a Paperless workflow" icon={<Workflow className="size-4" />}>
+      <Card title={t('Process documents instantly with a Paperless workflow')} icon={<Workflow className="size-4" />}>
         <ol className="list-decimal space-y-2 pl-5 text-sm text-muted">
           <li>
-            In Paperless-ngx open <b className="text-fg">Workflows</b> → <b className="text-fg">Add workflow</b>, trigger{' '}
-            <b className="text-fg">Document Added</b>.
+            {tr('In Paperless-ngx open {workflows} → {add}, trigger {trigger}.', {
+              workflows: <b className="text-fg">Workflows</b>,
+              add: <b className="text-fg">Add workflow</b>,
+              trigger: <b className="text-fg">Document Added</b>,
+            })}
           </li>
-          <li>
-            Add the action <b className="text-fg">Webhook</b> with this URL:
-          </li>
+          <li>{tr('Add the action {webhook} with this URL:', { webhook: <b className="text-fg">Webhook</b> })}</li>
         </ol>
         <div className="my-3">
           <CopyField value={`${origin}/api/webhook/document`} />
         </div>
         <ol start={3} className="list-decimal space-y-2 pl-5 text-sm text-muted">
           <li>
-            Enable <b className="text-fg">Use parameters for webhook body</b> and add the parameter{' '}
-            <code className="kbd">url</code> = <code className="kbd">{'{{ doc_url }}'}</code> – or send JSON{' '}
-            <code className="kbd">{'{"url": "{{ doc_url }}"}'}</code>. Older Paperless-ngx versions write the placeholder with single braces:{' '}
-            <code className="kbd">{'{doc_url}'}</code>.
+            {tr(
+              'Enable {option} and add the parameter {param} = {value} – or send JSON {json}. Older Paperless-ngx versions write the placeholder with single braces: {old}.',
+              {
+                option: <b className="text-fg">Use parameters for webhook body</b>,
+                param: <code className="kbd">url</code>,
+                value: <code className="kbd">{'{{ doc_url }}'}</code>,
+                json: <code className="kbd">{'{"url": "{{ doc_url }}"}'}</code>,
+                old: <code className="kbd">{'{doc_url}'}</code>,
+              },
+            )}
           </li>
-          <li>
-            Add the header <code className="kbd">x-api-key</code> with the API key above.
-          </li>
+          <li>{tr('Add the header {header} with the API key above.', { header: <code className="kbd">x-api-key</code> })}</li>
         </ol>
         <p className="mt-3 text-xs text-muted">
-          Optional body fields: <code className="kbd">prompt</code> (custom prompt for this document) and{' '}
-          <code className="kbd">force</code> (process even if already processed).
+          {tr(
+            'Optional body fields: {prompt} (custom prompt for this document) and {force} (process even if already processed).',
+            {
+              prompt: <code className="kbd">prompt</code>,
+              force: <code className="kbd">force</code>,
+            },
+          )}
         </p>
       </Card>
     </div>
@@ -209,7 +239,7 @@ function PasswordCard() {
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
     setError(null);
-    if (next && next !== confirmPw) return setError('The new passwords do not match');
+    if (next && next !== confirmPw) return setError(t('The new passwords do not match'));
     setBusy(true);
     try {
       await post('/api/account/password', {
@@ -217,7 +247,7 @@ function PasswordCard() {
         newPassword: next,
         username: username.trim() || undefined,
       });
-      toast.success('Account updated');
+      toast.success(t('Account updated'));
       setCurrent('');
       setNext('');
       setConfirmPw('');
@@ -229,25 +259,28 @@ function PasswordCard() {
     }
   };
   return (
-    <Card title="Your account" icon={<UserCog className="size-4" />} className="max-w-xl">
+    <Card title={t('Your account')} icon={<UserCog className="size-4" />} className="max-w-xl">
       <div className="space-y-4">
         {error && <Alert tone="danger">{error}</Alert>}
-        <Field label="Username">
+        <Field label={t('Username')}>
           <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
         </Field>
-        <Field label="New password" hint="Leave empty to keep the current password. Changing it signs out all other sessions.">
+        <Field
+          label={t('New password')}
+          hint={t('Leave empty to keep the current password. Changing it signs out all other sessions.')}
+        >
           <Input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" />
         </Field>
         {next && (
-          <Field label="Confirm new password">
+          <Field label={t('Confirm new password')}>
             <Input type="password" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} autoComplete="new-password" />
           </Field>
         )}
-        <Field label="Current password" hint="Required to confirm the change.">
+        <Field label={t('Current password')} hint={t('Required to confirm the change.')}>
           <Input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" />
         </Field>
         <Button variant="primary" loading={busy} disabled={!current} onClick={submit}>
-          Update account
+          {t('Update account')}
         </Button>
       </div>
     </Card>
@@ -264,7 +297,7 @@ function UploadsCard({ account, onChange }: { account: AccountInfo; onChange: ()
     setBusy(true);
     try {
       await patch('/api/account/profile', { defaultLibraryId: value ? Number(value) : null });
-      toast.success('Default library saved');
+      toast.success(t('Default library saved'));
       onChange();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -274,13 +307,23 @@ function UploadsCard({ account, onChange }: { account: AccountInfo; onChange: ()
   };
   if (libraries.data && writable.length < 2) return null;
   return (
-    <Card title="Uploads" icon={<InboxIcon className="size-4" />} className="max-w-xl">
+    <Card title={t('Uploads')} icon={<InboxIcon className="size-4" />} className="max-w-xl">
       <Field
-        label="Default library"
-        hint="Where your documents go when no library is chosen: sharing from the phone, the WebDAV inbox root, scanner apps and API uploads without a library. An API key limited to libraries uses its own."
+        label={t('Default library')}
+        hint={t(
+          'Where your documents go when no library is chosen: sharing from the phone, the WebDAV inbox root, scanner apps and API uploads without a library. An API key limited to libraries uses its own.',
+        )}
       >
-        <Select value={account.defaultLibraryId ?? ''} disabled={busy || !libraries.data} onChange={(e) => void save(e.target.value)}>
-          <option value="">{writable[0] ? `The oldest one I can add to (${writable[0].name})` : 'The oldest one I can add to'}</option>
+        <Select
+          value={account.defaultLibraryId ?? ''}
+          disabled={busy || !libraries.data}
+          onChange={(e) => void save(e.target.value)}
+        >
+          <option value="">
+            {writable[0]
+              ? t('The oldest one I can add to ({name})', { name: writable[0].name })
+              : t('The oldest one I can add to')}
+          </option>
           {writable.map((l) => (
             <option key={l.id} value={l.id}>
               {l.name}
@@ -303,7 +346,7 @@ function AccountTab() {
   const [ssoError] = useState(() => new URLSearchParams(search).get('sso_error'));
   useEffect(() => {
     const params = new URLSearchParams(search);
-    if (params.get('sso') === 'linked') toast.success('Your account is now linked with single sign-on');
+    if (params.get('sso') === 'linked') toast.success(t('Your account is now linked with single sign-on'));
     if (params.has('sso') || params.has('sso_error')) navigate('/settings?tab=account', { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -313,7 +356,7 @@ function AccountTab() {
   return (
     <div className="space-y-6">
       {a.user && (
-        <Card title="Profile picture" icon={<ImageIcon className="size-4" />} className="max-w-xl">
+        <Card title={t('Profile picture')} icon={<ImageIcon className="size-4" />} className="max-w-xl">
           <AvatarEditor
             name={a.user.displayName || a.user.username}
             url={a.user.avatarUrl}
@@ -323,21 +366,27 @@ function AccountTab() {
               void refresh();
             }}
           />
-          <p className="mt-3 text-xs text-muted">PNG, JPEG or WebP up to 2 MB. Everyone signed in to Paperless-AI can see it.</p>
+          <p className="mt-3 text-xs text-muted">
+            {t('PNG, JPEG or WebP up to 2 MB. Everyone signed in to Paperless-AI can see it.')}
+          </p>
         </Card>
       )}
       {a.hasPassword ? (
         <PasswordCard />
       ) : (
-        <Card title="Your account" icon={<UserCog className="size-4" />} className="max-w-xl">
-          <p className="text-sm">
-            Signed in as <strong>{a.user?.username}</strong>.
+        <Card title={t('Your account')} icon={<UserCog className="size-4" />} className="max-w-xl">
+          <p className="text-sm">{tr('Signed in as {name}.', { name: <strong>{a.user?.username}</strong> })}</p>
+          <p className="mt-1 text-sm text-muted">
+            {t(
+              'This account was created by single sign-on – it has no password; the provider takes care of it (including multi-factor authentication).',
+            )}
           </p>
-          <p className="mt-1 text-sm text-muted">This account was created by single sign-on – it has no password; the provider takes care of it (including multi-factor authentication).</p>
         </Card>
       )}
       {session?.archive?.capabilities.libraries && <UploadsCard account={a} onChange={() => void account.reload()} />}
-      {(a.sso.available || a.sso.linked || ssoError) && <SingleSignOnCard account={a} error={ssoError} onChange={() => void account.reload()} />}
+      {(a.sso.available || a.sso.linked || ssoError) && (
+        <SingleSignOnCard account={a} error={ssoError} onChange={() => void account.reload()} />
+      )}
       {a.hasPassword && <TwoFactorCard />}
     </div>
   );
@@ -348,20 +397,20 @@ function MemberSettings() {
   const search = useSearch();
   const [, navigate] = useLocation();
   const requested = new URLSearchParams(search).get('tab');
-  const tab = MEMBER_TABS.find((t) => t === requested) ?? 'account';
+  const tab = MEMBER_TABS.find((id) => id === requested) ?? 'account';
   return (
     <Page>
-      <PageHeader title="Settings" description="Your account and your API keys." />
+      <PageHeader title={t('Settings')} description={t('Your account and your API keys.')} />
       <div className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
         <div className="lg:sticky lg:top-6 lg:self-start">
           <Tabs
             id="settings"
             vertical
             value={tab}
-            onChange={(t) => navigate(`/settings?tab=${t}`, { replace: true })}
+            onChange={(id) => navigate(`/settings?tab=${id}`, { replace: true })}
             tabs={[
-              { id: 'account', label: 'Account', icon: <UserCog className="size-4" /> },
-              { id: 'keys', label: 'API keys', icon: <KeyRound className="size-4" /> },
+              { id: 'account', label: t('Account'), icon: <UserCog className="size-4" /> },
+              { id: 'keys', label: t('API keys'), icon: <KeyRound className="size-4" /> },
             ]}
           />
         </div>
@@ -390,13 +439,17 @@ function AdminSettings() {
   // Unknown tabs (old links, typos) show the first tab instead of an empty page.
   const { session } = useSession();
   const builtin = session?.archive?.mode === 'builtin';
-  const tab: TabId = TAB_IDS.find((t) => t === requested && (t !== 'archive' || builtin)) ?? (builtin ? 'archive' : 'connection');
+  const tab: TabId =
+    TAB_IDS.find((id) => id === requested && (id !== 'archive' || builtin)) ?? (builtin ? 'archive' : 'connection');
   const [loaded, setLoaded] = useState<SettingsResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, set, setDraft] = useDraft<Config | null>(null);
   const [saving, setSaving] = useState(false);
   // Whether the signed-in account is linked with single sign-on (needed to switch off the password login).
-  const account = useAsync((signal) => (tab === 'signin' ? get<AccountInfo>('/api/account', signal) : Promise.resolve(null)), [tab]);
+  const account = useAsync(
+    (signal) => (tab === 'signin' ? get<AccountInfo>('/api/account', signal) : Promise.resolve(null)),
+    [tab],
+  );
 
   useEffect(() => {
     get<SettingsResponse>('/api/settings')
@@ -417,7 +470,7 @@ function AdminSettings() {
       const res = await put<{ config: Config; locked: Locked; warnings: string[] }>('/api/settings', { config: draft, force });
       setLoaded({ ...loaded, config: res.config, locked: res.locked });
       setDraft(res.config);
-      toast.success('Settings saved – changes are active immediately');
+      toast.success(t('Settings saved – changes are active immediately'));
       for (const w of res.warnings) toast.error(w);
       await refresh();
       meta.reload();
@@ -426,17 +479,17 @@ function AdminSettings() {
         const ok = await confirm({
           title:
             err.body.step === 'paperless'
-              ? 'Paperless-ngx connection failed'
+              ? t('Paperless-ngx connection failed')
               : err.body.step === 'oidc'
-                ? 'Sign-in provider not reachable'
-                : 'AI connection failed',
+                ? t('Sign-in provider not reachable')
+                : t('AI connection failed'),
           message: (
             <>
               <span className="block text-danger">{err.message}</span>
-              <span className="mt-2 block">Save the settings anyway?</span>
+              <span className="mt-2 block">{t('Save the settings anyway?')}</span>
             </>
           ),
-          confirmLabel: 'Save anyway',
+          confirmLabel: t('Save anyway'),
           danger: true,
         });
         // Awaited, so `finally` below does not reset `saving` while the forced save runs.
@@ -461,99 +514,111 @@ function AdminSettings() {
     );
 
   const locked = loaded.locked;
-  const tagNames = meta.tags.map((t) => t.name);
+  const tagNames = meta.tags.map((tag) => tag.name);
   const tabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
-    ...(builtin ? [{ id: 'archive' as const, label: 'Archive', icon: <ArchiveIcon className="size-4" /> }] : []),
-    { id: 'connection', label: builtin ? 'Paperless-ngx (import)' : 'Paperless', icon: <Link2 className="size-4" /> },
-    { id: 'ai', label: 'AI provider', icon: <Bot className="size-4" /> },
-    { id: 'processing', label: 'Processing', icon: <ListChecks className="size-4" /> },
-    { id: 'prompt', label: 'Prompt', icon: <MessageSquareQuote className="size-4" /> },
-    { id: 'fields', label: 'Custom fields', icon: <FileCog className="size-4" /> },
+    ...(builtin ? [{ id: 'archive' as const, label: t('Archive'), icon: <ArchiveIcon className="size-4" /> }] : []),
+    { id: 'connection', label: builtin ? t('Paperless-ngx (import)') : 'Paperless', icon: <Link2 className="size-4" /> },
+    { id: 'ai', label: t('AI provider'), icon: <Bot className="size-4" /> },
+    { id: 'processing', label: t('Processing'), icon: <ListChecks className="size-4" /> },
+    { id: 'prompt', label: t('Prompt'), icon: <MessageSquareQuote className="size-4" /> },
+    { id: 'fields', label: t('Custom fields'), icon: <FileCog className="size-4" /> },
     { id: 'ocr', label: 'OCR', icon: <ScanText className="size-4" /> },
-    { id: 'external', label: 'External data', icon: <Braces className="size-4" /> },
-    { id: 'rag', label: 'Ask your archive', icon: <Sparkles className="size-4" /> },
-    { id: 'signin', label: 'Sign-in', icon: <LogIn className="size-4" /> },
-    { id: 'notifications', label: 'Notifications', icon: <Mail className="size-4" /> },
-    { id: 'integrations', label: 'API & webhooks', icon: <Webhook className="size-4" /> },
-    { id: 'users', label: 'Users & groups', icon: <Users className="size-4" /> },
-    { id: 'audit', label: 'Audit log', icon: <ScrollText className="size-4" /> },
-    { id: 'keys', label: 'API keys', icon: <KeyRound className="size-4" /> },
-    { id: 'account', label: 'Account', icon: <UserCog className="size-4" /> },
+    { id: 'external', label: t('External data'), icon: <Braces className="size-4" /> },
+    { id: 'rag', label: t('Ask your archive'), icon: <Sparkles className="size-4" /> },
+    { id: 'signin', label: t('Sign-in'), icon: <LogIn className="size-4" /> },
+    { id: 'notifications', label: t('Notifications'), icon: <Mail className="size-4" /> },
+    { id: 'integrations', label: t('API & webhooks'), icon: <Webhook className="size-4" /> },
+    { id: 'users', label: t('Users & groups'), icon: <Users className="size-4" /> },
+    { id: 'audit', label: t('Audit log'), icon: <ScrollText className="size-4" /> },
+    { id: 'keys', label: t('API keys'), icon: <KeyRound className="size-4" /> },
+    { id: 'account', label: t('Account'), icon: <UserCog className="size-4" /> },
   ];
   const props = { draft, set, locked };
   const formTab = !['integrations', 'users', 'audit', 'keys', 'account'].includes(tab);
 
   return (
     <Page>
-      <PageHeader title="Settings" description="All changes take effect immediately after saving – no restart required." />
+      <PageHeader
+        title={t('Settings')}
+        description={t('All changes take effect immediately after saving – no restart required.')}
+      />
       <div className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
         <div className="lg:sticky lg:top-6 lg:self-start">
           <Tabs
             id="settings"
             vertical
             value={tab}
-            onChange={(t) => navigate(`/settings?tab=${t}`, { replace: true })}
+            onChange={(id) => navigate(`/settings?tab=${id}`, { replace: true })}
             tabs={tabs}
           />
         </div>
         <div className="mt-6 min-w-0 pb-24 lg:mt-0" {...tabPanelProps('settings', tab)}>
           {Object.keys(locked).length > 0 && formTab && (
             <Alert tone="warn" className="mb-6">
-              Some settings are defined by environment variables (marked with a lock) and cannot be changed here.
+              {t('Some settings are defined by environment variables (marked with a lock) and cannot be changed here.')}
             </Alert>
           )}
-          {tab === 'archive' && <ArchiveSection draft={draft} set={set} locked={locked} />}
+          {tab === 'archive' && <ArchiveSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'notifications' && <NotificationsSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'connection' && (
             <Card
-              title="Paperless-ngx connection"
-              description="Compatible with Paperless-ngx 2.x and 3.x (API version is detected automatically)."
+              title={t('Paperless-ngx connection')}
+              description={t('Compatible with Paperless-ngx 2.x and 3.x (API version is detected automatically).')}
             >
               <ConnectionSection {...props} apiBase="settings" />
             </Card>
           )}
           {tab === 'ai' && (
-            <Card title="AI provider" description="Used for document analysis and both chats.">
+            <Card title={t('AI provider')} description={t('Used for document analysis and both chats.')}>
               <AiSection {...props} apiBase="settings" />
             </Card>
           )}
           {tab === 'processing' && (
             <div className="space-y-6">
-              <Card title="Automatic processing">
+              <Card title={t('Automatic processing')}>
                 <ProcessingSection {...props} tagSuggestions={tagNames} />
               </Card>
-              <Card title="What the AI may change">
+              <Card title={t('What the AI may change')}>
                 <FunctionsSection {...props} />
               </Card>
             </div>
           )}
           {tab === 'prompt' && (
-            <Card title="Prompt">
+            <Card title={t('Prompt')}>
               <PromptSection {...props} defaultPrompt={loaded.defaults.systemPrompt} tagSuggestions={tagNames} />
             </Card>
           )}
           {tab === 'fields' && (
-            <Card title="Custom fields" description="Values the AI should extract into Paperless custom fields.">
+            <Card title={t('Custom fields')} description={t('Values the AI should extract into Paperless custom fields.')}>
               <CustomFieldsSection {...props} />
             </Card>
           )}
           {tab === 'ocr' && (
-            <Card title="OCR (PaddleOCR)" description="Text recognition for scans and photos – runs locally on CPU or NVIDIA GPU.">
+            <Card
+              title="OCR (PaddleOCR)"
+              description={t('Text recognition for scans and photos – runs locally on CPU or NVIDIA GPU.')}
+            >
               <OcrSection {...props} available={loaded.ocr.available} cudaAvailable={loaded.ocr.cudaAvailable} />
             </Card>
           )}
           {tab === 'external' && (
-            <Card title="External data">
+            <Card title={t('External data')}>
               <ExternalApiSection {...props} />
             </Card>
           )}
           {tab === 'rag' && (
-            <Card title="Ask your archive (RAG)" description="Semantic search and question answering over all documents.">
+            <Card
+              title={t('Ask your archive (RAG)')}
+              description={t('Semantic search and question answering over all documents.')}
+            >
               <RagSection {...props} localEmbeddings={loaded.localEmbeddings} />
             </Card>
           )}
           {tab === 'signin' && (
-            <Card title="Sign-in" description="How you sign in to Paperless-AI: user name and password, single sign-on (OpenID Connect) or both.">
+            <Card
+              title={t('Sign-in')}
+              description={t('How you sign in to Paperless-AI: user name and password, single sign-on (OpenID Connect) or both.')}
+            >
               <SignInSection {...props} linked={Boolean(account.data?.sso.linked)} />
             </Card>
           )}
@@ -573,11 +638,11 @@ function AdminSettings() {
             aria-hidden={!dirty}
           >
             <span className="flex items-center gap-2 text-sm text-muted">
-              <span className="status-dot live bg-warn" /> You have unsaved changes
+              <span className="status-dot live bg-warn" /> {t('You have unsaved changes')}
             </span>
             <div className="flex gap-2">
               <Button variant="ghost" disabled={!dirty || saving} onClick={() => setDraft(loaded.config)}>
-                Discard
+                {t('Discard')}
               </Button>
               <Button
                 variant="primary"
@@ -586,7 +651,7 @@ function AdminSettings() {
                 disabled={!dirty}
                 onClick={() => save()}
               >
-                Save changes
+                {t('Save changes')}
               </Button>
             </div>
           </div>

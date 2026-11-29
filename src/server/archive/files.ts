@@ -112,25 +112,7 @@ export async function renderThumbnail(bytes: Uint8Array, mime: string): Promise<
   const s = await sharp();
   if (!s) return null;
   try {
-    if (mime === 'application/pdf') {
-      const lib = await pdfiumLibrary();
-      if (!lib) return null;
-      const doc = await lib.loadDocument(bytes);
-      try {
-        if (!doc.getPageCount()) return null;
-        const page = doc.getPage(0);
-        const { originalWidth, originalHeight } = page.getOriginalSize();
-        const scale = Math.min(3, THUMB_WIDTH / Math.max(originalWidth, 1), THUMB_MAX_HEIGHT / Math.max(originalHeight, 1));
-        const r = await page.render({ scale, render: 'bitmap' } as Parameters<typeof page.render>[0]);
-        const channels = r.data.length / (r.width * r.height);
-        return await s(Buffer.from(r.data.buffer, r.data.byteOffset, r.data.byteLength), { raw: { width: r.width, height: r.height, channels: channels as 1 | 3 | 4 } })
-          .flatten({ background: '#ffffff' })
-          .webp({ quality: 78 })
-          .toBuffer();
-      } finally {
-        doc.destroy();
-      }
-    }
+    if (mime === 'application/pdf') return await renderPdfPage(bytes, 0, THUMB_WIDTH);
     return await s(bytes, { page: 0, limitInputPixels: 30_000 * 30_000 })
       .rotate()
       .resize({ width: THUMB_WIDTH, withoutEnlargement: true })
@@ -140,6 +122,34 @@ export async function renderThumbnail(bytes: Uint8Array, mime: string): Promise<
   } catch (err) {
     log.debug(`No thumbnail: ${err instanceof Error ? err.message : String(err)}`);
     if (mime === 'application/pdf') afterPdfiumError(err);
+    return null;
+  }
+}
+
+/** One page of a PDF as a small WebP (`index` 0 = first page), or null (no such page, no PDFium/sharp). */
+export async function renderPdfPage(bytes: Uint8Array, index: number, width: number): Promise<Buffer | null> {
+  const s = await sharp();
+  const lib = await pdfiumLibrary();
+  if (!s || !lib) return null;
+  try {
+    const doc = await lib.loadDocument(bytes);
+    try {
+      if (index < 0 || index >= doc.getPageCount()) return null;
+      const page = doc.getPage(index);
+      const { originalWidth, originalHeight } = page.getOriginalSize();
+      const scale = Math.min(3, width / Math.max(originalWidth, 1), THUMB_MAX_HEIGHT / Math.max(originalHeight, 1));
+      const r = await page.render({ scale, render: 'bitmap' } as Parameters<typeof page.render>[0]);
+      const channels = r.data.length / (r.width * r.height);
+      return await s(Buffer.from(r.data.buffer, r.data.byteOffset, r.data.byteLength), { raw: { width: r.width, height: r.height, channels: channels as 1 | 3 | 4 } })
+        .flatten({ background: '#ffffff' })
+        .webp({ quality: 78 })
+        .toBuffer();
+    } finally {
+      doc.destroy();
+    }
+  } catch (err) {
+    log.debug(`No page image: ${err instanceof Error ? err.message : String(err)}`);
+    afterPdfiumError(err);
     return null;
   }
 }

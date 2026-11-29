@@ -22,11 +22,24 @@ import {
 import type { DashboardData, HistoryPage, ProcessingStatus } from '@shared/api';
 import { Page } from '../components/Layout';
 import { AreaChart, HBars, SegmentBar, Sparkline, type Slice } from '../components/charts';
-import { Alert, Badge, Button, buttonClass, Card, EmptyState, Modal, Segmented, Skeleton, Stat, useToast } from '../components/ui';
+import {
+  Alert,
+  Badge,
+  Button,
+  buttonClass,
+  Card,
+  EmptyState,
+  Modal,
+  Segmented,
+  Skeleton,
+  Stat,
+  useToast,
+} from '../components/ui';
 import { errorMessage, get, post, qs } from '../lib/api';
 import { useAsync, useInterval } from '../lib/hooks';
 import { cn, compactNumber, duration, formatDate, formatNumber, timeAgo } from '../lib/format';
 import { useSession } from '../lib/session';
+import { locale, t, tr } from '../lib/i18n';
 
 interface Problem {
   documentId: number;
@@ -40,13 +53,16 @@ interface Problem {
 
 function ProblemsModal({ status, onClose }: { status: 'failed' | 'skipped' | null; onClose: () => void }) {
   const toast = useToast();
-  const list = useAsync(() => (status ? get<Problem[]>(`/api/processing/problems?status=${status}`) : Promise.resolve([])), [status]);
+  const list = useAsync(
+    () => (status ? get<Problem[]>(`/api/processing/problems?status=${status}`) : Promise.resolve([])),
+    [status],
+  );
   const [busy, setBusy] = useState(false);
   const retry = async (ids?: number[]) => {
     setBusy(true);
     try {
       const res = await post<{ queued: number }>('/api/processing/retry', { ids });
-      toast.success(`${res.queued} document(s) queued again`);
+      toast.success(t('{n} document(s) queued again', { n: res.queued }));
       await list.reload();
     } catch (err) {
       toast.error(errorMessage(err));
@@ -59,11 +75,11 @@ function ProblemsModal({ status, onClose }: { status: 'failed' | 'skipped' | nul
       open={status !== null}
       onClose={onClose}
       size="lg"
-      title={status === 'failed' ? 'Failed documents' : 'Skipped documents'}
+      title={status === 'failed' ? t('Failed documents') : t('Skipped documents')}
       footer={
         status === 'failed' && list.data?.length ? (
           <Button variant="primary" icon={<RefreshCw className="size-4" />} loading={busy} onClick={() => retry()}>
-            Retry all
+            {t('Retry all')}
           </Button>
         ) : undefined
       }
@@ -71,7 +87,7 @@ function ProblemsModal({ status, onClose }: { status: 'failed' | 'skipped' | nul
       {list.loading ? (
         <Skeleton className="h-24" />
       ) : !list.data?.length ? (
-        <EmptyState icon={<CircleCheck className="size-5" />} title="Nothing here" />
+        <EmptyState icon={<CircleCheck className="size-5" />} title={t('Nothing here')} />
       ) : (
         <ul className="divide-y divide-border">
           {list.data.map((p) => (
@@ -83,11 +99,11 @@ function ProblemsModal({ status, onClose }: { status: 'failed' | 'skipped' | nul
                 <div className="mt-0.5 text-xs break-words text-muted">{p.reason}</div>
                 <div className="mt-1 text-[11px] text-faint">
                   {timeAgo(p.updatedAt)}
-                  {p.status === 'failed' && ` · ${p.attempts} attempt(s)`}
+                  {p.status === 'failed' && ` · ${t('{n} attempt(s)', { n: p.attempts })}`}
                 </div>
               </div>
               <Button size="sm" onClick={() => retry([p.documentId])} disabled={busy}>
-                Process again
+                {t('Process again')}
               </Button>
             </li>
           ))}
@@ -102,7 +118,10 @@ type MetaKind = 'tags' | 'correspondents' | 'documentTypes';
 function MetadataModal({ initial, onClose }: { initial: MetaKind | null; onClose: () => void }) {
   const open = initial !== null;
   const data = useAsync(
-    () => (open ? get<Record<MetaKind, { id: number; name: string; document_count: number }[]>>('/api/metadata/counts') : Promise.resolve(undefined)),
+    () =>
+      open
+        ? get<Record<MetaKind, { id: number; name: string; document_count: number }[]>>('/api/metadata/counts')
+        : Promise.resolve(undefined),
     [open],
   );
   const [kind, setKind] = useState<MetaKind>('tags');
@@ -113,20 +132,26 @@ function MetadataModal({ initial, onClose }: { initial: MetaKind | null; onClose
   const items = data.data?.[kind] ?? [];
   const shown = items.filter((i) => i.name.toLowerCase().includes(filter.toLowerCase()));
   return (
-    <Modal open={open} onClose={onClose} title="Archive metadata" size="md">
+    <Modal open={open} onClose={onClose} title={t('Archive metadata')} size="md">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Segmented
-          label="Metadata type"
+          label={t('Metadata type')}
           value={kind}
           onChange={setKind}
           options={[
-            { value: 'tags', label: `Tags (${data.data?.tags.length ?? '…'})` },
-            { value: 'correspondents', label: `Correspondents (${data.data?.correspondents.length ?? '…'})` },
-            { value: 'documentTypes', label: `Types (${data.data?.documentTypes.length ?? '…'})` },
+            { value: 'tags', label: t('Tags ({n})', { n: data.data?.tags.length ?? '…' }) },
+            { value: 'correspondents', label: t('Correspondents ({n})', { n: data.data?.correspondents.length ?? '…' }) },
+            { value: 'documentTypes', label: t('Types ({n})', { n: data.data?.documentTypes.length ?? '…' }) },
           ]}
         />
       </div>
-      <input className="input mb-3" placeholder="Filter…" aria-label="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <input
+        className="input mb-3"
+        placeholder={t('Filter…')}
+        aria-label={t('Filter')}
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+      />
       {data.loading ? (
         <Skeleton className="h-40" />
       ) : (
@@ -134,7 +159,7 @@ function MetadataModal({ initial, onClose }: { initial: MetaKind | null; onClose
           {shown.map((i) => (
             <li key={i.id} className="flex items-center justify-between gap-3 py-2 text-sm">
               <span className="truncate">{i.name}</span>
-              <Badge>{formatNumber(i.document_count)} docs</Badge>
+              <Badge>{t('{n} docs', { n: formatNumber(i.document_count) })}</Badge>
             </li>
           ))}
         </ul>
@@ -155,14 +180,14 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
   const busy = status.running || status.scanning || status.current.length > 0;
   const rateLimited = status.rateLimitedUntil !== null && status.current.length === 0;
   const state = status.paused
-    ? 'Paused'
+    ? t('Paused')
     : status.current.length
-      ? 'Analysing documents'
+      ? t('Analysing documents')
       : rateLimited
-        ? 'Waiting for the AI provider'
+        ? t('Waiting for the AI provider')
         : status.scanning
-          ? 'Scanning the archive'
-          : 'All caught up';
+          ? t('Scanning the archive')
+          : t('All caught up');
   return (
     <section className="relative flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-surface p-5 shadow-card">
       <div className="flex items-start justify-between gap-3">
@@ -170,7 +195,11 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
           <span
             className={cn(
               'relative flex size-10 items-center justify-center rounded-xl',
-              status.paused || rateLimited ? 'bg-warn-soft text-warn' : busy ? 'bg-accent-soft text-accent-text' : 'bg-success-soft text-success',
+              status.paused || rateLimited
+                ? 'bg-warn-soft text-warn'
+                : busy
+                  ? 'bg-accent-soft text-accent-text'
+                  : 'bg-success-soft text-success',
             )}
           >
             {status.paused ? (
@@ -184,12 +213,17 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
             )}
           </span>
           <div>
-            <div className="text-[13px] font-medium text-muted">Processing</div>
+            <div className="text-[13px] font-medium text-muted">{t('Processing')}</div>
             <div className="text-[17px] font-semibold tracking-tight text-fg">{state}</div>
           </div>
         </div>
-        <Button size="sm" variant="ghost" icon={status.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />} onClick={togglePause}>
-          {status.paused ? 'Resume' : 'Pause'}
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={status.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+          onClick={togglePause}
+        >
+          {status.paused ? t('Resume') : t('Pause')}
         </Button>
       </div>
 
@@ -199,12 +233,20 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
             <>
               <FileText className="size-4 shrink-0 text-faint" />
               <span className="min-w-0 flex-1 truncate text-muted">
-                Last analysed: <span className="font-medium text-fg">{status.lastProcessed.title ?? `Document ${status.lastProcessed.documentId}`}</span>
+                {tr('Last analysed: {title}', {
+                  title: (
+                    <span className="font-medium text-fg">
+                      {status.lastProcessed.title ?? t('Document {id}', { id: status.lastProcessed.documentId })}
+                    </span>
+                  ),
+                })}
               </span>
               <span className="shrink-0 text-xs text-faint">{timeAgo(status.lastProcessed.processedAt)}</span>
             </>
           ) : (
-            <span className="text-muted">{status.paused ? 'Processing is paused – new documents wait in the queue.' : 'Waiting for new documents.'}</span>
+            <span className="text-muted">
+              {status.paused ? t('Processing is paused – new documents wait in the queue.') : t('Waiting for new documents.')}
+            </span>
           )}
         </div>
       )}
@@ -212,7 +254,10 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
       {status.current.length > 0 && (
         <ul className="mt-4 space-y-2">
           {status.current.map((j) => (
-            <li key={j.documentId} className="flex items-center gap-3 rounded-xl border border-accent/20 bg-accent-soft/50 px-3 py-2.5">
+            <li
+              key={j.documentId}
+              className="flex items-center gap-3 rounded-xl border border-accent/20 bg-accent-soft/50 px-3 py-2.5"
+            >
               <span className="status-dot live bg-accent" />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium">
@@ -230,10 +275,13 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
 
       <dl className="mt-auto grid grid-cols-2 gap-x-4 gap-y-3 pt-5 sm:grid-cols-4">
         {[
-          ['Queue', String(status.queued)],
-          ['Today', String(status.processedToday)],
-          ['Last scan', timeAgo(status.lastScanAt)],
-          [status.automatic ? 'Next scan' : 'Schedule', status.automatic ? (status.nextScanAt ? timeAgo(status.nextScanAt) : '–') : 'Manual'],
+          [t('Queue'), String(status.queued)],
+          [t('Today'), String(status.processedToday)],
+          [t('Last scan'), timeAgo(status.lastScanAt)],
+          [
+            status.automatic ? t('Next scan') : t('Schedule'),
+            status.automatic ? (status.nextScanAt ? timeAgo(status.nextScanAt) : '–') : t('Manual'),
+          ],
         ].map(([l, v]) => (
           <div key={l}>
             <dt className="text-xs text-faint">{l}</dt>
@@ -243,8 +291,13 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
       </dl>
       {status.rateLimitedUntil !== null && (
         <Alert tone="warn" className="mt-4">
-          The AI provider is rate-limiting requests. Processing continues automatically at{' '}
-          {new Date(status.rateLimitedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })} – no attempts are lost.
+          {t('The AI provider is rate-limiting requests. Processing continues automatically at {time} – no attempts are lost.', {
+            time: new Date(status.rateLimitedUntil).toLocaleTimeString(locale, {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+          })}
         </Alert>
       )}
       {status.lastError && (
@@ -262,12 +315,12 @@ function RecentChanges() {
   const items = recent.data?.items ?? [];
   return (
     <Card
-      title="Recent changes"
-      description="What the AI changed in your documents"
+      title={t('Recent changes')}
+      description={t('What the AI changed in your documents')}
       icon={<History />}
       actions={
         <Link href="/history" className={buttonClass({ size: 'sm', variant: 'ghost' })}>
-          View all <ArrowRight className="size-3.5" />
+          {t('View all')} <ArrowRight className="size-3.5" />
         </Link>
       }
       bodyClassName="px-2 pt-3 pb-2"
@@ -279,25 +332,30 @@ function RecentChanges() {
           ))}
         </div>
       ) : !items.length ? (
-        <EmptyState icon={<Sparkles />} title="No changes yet">
-          Processed documents show up here – with their new title, tags and correspondent.
+        <EmptyState icon={<Sparkles />} title={t('No changes yet')}>
+          {t('Processed documents show up here – with their new title, tags and correspondent.')}
         </EmptyState>
       ) : (
         <ul>
           {items.map((i) => (
             <li key={i.id}>
-              <Link href={`/history?search=${encodeURIComponent(String(i.documentId))}`} className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-surface-2">
+              <Link
+                href={`/history?search=${encodeURIComponent(String(i.documentId))}`}
+                className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition hover:bg-surface-2"
+              >
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-surface-2 text-muted ring-1 ring-border">
                   <FileText className="size-4" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className={cn('truncate text-sm font-medium text-fg', i.revertedAt && 'line-through decoration-faint')}>{i.title ?? `Document ${i.documentId}`}</div>
+                  <div className={cn('truncate text-sm font-medium text-fg', i.revertedAt && 'line-through decoration-faint')}>
+                    {i.title ?? t('Document {id}', { id: i.documentId })}
+                  </div>
                   <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted">
                     {i.correspondent && <span className="truncate">{i.correspondent}</span>}
                     {i.correspondent && i.tagNames.length > 0 && <span className="text-faint">·</span>}
-                    {i.tagNames.slice(0, 3).map((t) => (
-                      <Badge key={t} className="px-1.5 py-0 text-[11px]">
-                        {t}
+                    {i.tagNames.slice(0, 3).map((tag) => (
+                      <Badge key={tag} className="px-1.5 py-0 text-[11px]">
+                        {tag}
                       </Badge>
                     ))}
                     {i.tagNames.length > 3 && <span className="text-faint">+{i.tagNames.length - 3}</span>}
@@ -315,7 +373,7 @@ function RecentChanges() {
 
 function greeting(): string {
   const h = new Date().getHours();
-  return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  return h < 5 ? t('Good night') : h < 12 ? t('Good morning') : h < 18 ? t('Good afternoon') : t('Good evening');
 }
 
 export default function DashboardPage() {
@@ -324,7 +382,10 @@ export default function DashboardPage() {
   const toast = useToast();
   // tzOffset: the activity timeline is grouped by the viewer's local days.
   const dash = useAsync(() => get<DashboardData>(`/api/dashboard${qs({ tzOffset: new Date().getTimezoneOffset() })}`), []);
-  const update = useAsync(() => get<{ updateAvailable: boolean; latest: string | null; url: string | null }>('/api/update-check'), []);
+  const update = useAsync(
+    () => get<{ updateAvailable: boolean; latest: string | null; url: string | null }>('/api/update-check'),
+    [],
+  );
   const [status, setStatus] = useState<ProcessingStatus | null>(null);
   const [meta, setMeta] = useState<MetaKind | null>(null);
   const [problems, setProblems] = useState<'failed' | 'skipped' | null>(null);
@@ -353,7 +414,9 @@ export default function DashboardPage() {
     setScanning(true);
     try {
       const res = await post<{ queued: number }>('/api/processing/scan');
-      toast.success(res.queued ? `${res.queued} new document(s) queued for analysis` : 'Scan finished – no new documents');
+      toast.success(
+        res.queued ? t('{n} new document(s) queued for analysis', { n: res.queued }) : t('Scan finished – no new documents'),
+      );
       setStatus(await get<ProcessingStatus>('/api/processing/status'));
     } catch (err) {
       toast.error(errorMessage(err));
@@ -371,16 +434,16 @@ export default function DashboardPage() {
     const { processed, failed, skipped } = live.counts;
     const open = Math.max(0, d.archive.documents - processed - failed - skipped);
     return [
-      { label: 'Processed by AI', value: processed, color: 'var(--accent)' },
-      { label: 'Not processed yet', value: open, color: 'var(--border-strong)' },
-      { label: 'Skipped', value: skipped, color: '#e9a23b' },
-      { label: 'Failed', value: failed, color: 'var(--danger)' },
+      { label: t('Processed by AI'), value: processed, color: 'var(--accent)' },
+      { label: t('Not processed yet'), value: open, color: 'var(--border-strong)' },
+      { label: t('Skipped'), value: skipped, color: '#e9a23b' },
+      { label: t('Failed'), value: failed, color: 'var(--danger)' },
     ];
   }, [d, live]);
 
   const timeline = useMemo(() => {
     if (!d) return [];
-    const map = new Map(d.timeline.map((t) => [t.date, t.count]));
+    const map = new Map(d.timeline.map((e) => [e.date, e.count]));
     const out: { label: string; value: number }[] = [];
     const today = new Date();
     for (let i = 29; i >= 0; i--) {
@@ -391,13 +454,15 @@ export default function DashboardPage() {
     }
     return out;
   }, [d]);
-  const last30 = timeline.reduce((s, t) => s + t.value, 0);
+  const last30 = timeline.reduce((s, p) => s + p.value, 0);
 
   return (
     <Page>
       <header className="mb-8 flex flex-wrap items-end justify-between gap-5">
         <div className="min-w-0">
-          <div className="mb-1.5 text-[13px] font-medium text-faint">{new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+          <div className="mb-1.5 text-[13px] font-medium text-faint">
+            {new Date().toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })}
+          </div>
           <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.03em] text-fg sm:text-[32px]">
             {greeting()}
             {session?.user ? `, ${session.user.displayName || session.user.username}` : ''}
@@ -407,7 +472,9 @@ export default function DashboardPage() {
               <>
                 <span className="inline-flex items-center gap-1.5">
                   <span className={cn('size-1.5 rounded-full', d.archive.connected ? 'bg-success' : 'bg-danger')} />
-                  {d.archive.connected ? `${d.archive.label} ${d.archive.version ?? ''}` : `${d.archive.label} unreachable`}
+                  {d.archive.connected
+                    ? `${d.archive.label} ${d.archive.version ?? ''}`
+                    : t('{label} unreachable', { label: d.archive.label })}
                 </span>
                 <span className="text-faint">·</span>
                 <span>
@@ -423,17 +490,22 @@ export default function DashboardPage() {
           {update.data?.updateAvailable && (
             <a href={update.data.url ?? 'https://github.com/clusterzx/paperless-ai/releases'} target="_blank" rel="noreferrer">
               <Badge tone="info" className="px-2.5 py-1">
-                Update available: v{update.data.latest} <ArrowUpRight className="size-3" />
+                {t('Update available: v{version}', { version: update.data.latest })} <ArrowUpRight className="size-3" />
               </Badge>
             </a>
           )}
           {d?.rag.enabled && (
             <Link href="/ask" className={buttonClass({ variant: 'secondary' })}>
-              <Sparkles className="size-4 text-accent" /> Ask your archive
+              <Sparkles className="size-4 text-accent" /> {t('Ask your archive')}
             </Link>
           )}
-          <Button variant="primary" icon={<ScanSearch className="size-4" />} loading={scanning || Boolean(live?.scanning)} onClick={scan}>
-            Scan now
+          <Button
+            variant="primary"
+            icon={<ScanSearch className="size-4" />}
+            loading={scanning || Boolean(live?.scanning)}
+            onClick={scan}
+          >
+            {t('Scan now')}
           </Button>
         </div>
       </header>
@@ -444,12 +516,15 @@ export default function DashboardPage() {
         </Alert>
       )}
       {d && !d.archive.connected && (
-        <Alert tone="danger" className="mb-6" title={`${d.archive.label} is not reachable`}>
-          {d.archive.error} – check the{' '}
-          <Link href="/settings" className="underline">
-            connection settings
-          </Link>
-          .
+        <Alert tone="danger" className="mb-6" title={t('{label} is not reachable', { label: d.archive.label })}>
+          {tr('{error} – check the {link}.', {
+            error: d.archive.error,
+            link: (
+              <Link href="/settings" className="underline">
+                {t('connection settings')}
+              </Link>
+            ),
+          })}
         </Alert>
       )}
 
@@ -459,18 +534,23 @@ export default function DashboardPage() {
           <div className="aurora pointer-events-none absolute inset-0 opacity-60" />
           <div className="relative">
             <div className="flex items-center gap-2 text-[13px] font-medium text-muted">
-              <Bot className="size-4 text-accent" /> Organised by AI
+              <Bot className="size-4 text-accent" /> {t('Organised by AI')}
             </div>
             {d ? (
               <>
                 <div className="mt-3 flex items-end gap-3">
-                  <span className="text-gradient text-[56px] leading-none font-semibold tracking-[-0.04em] tabular-nums">{pct}%</span>
+                  <span className="text-gradient text-[56px] leading-none font-semibold tracking-[-0.04em] tabular-nums">
+                    {pct}%
+                  </span>
                   <span className="mb-1.5 text-sm text-muted">
-                    {formatNumber(processed)} of {formatNumber(total)} documents
+                    {t('{processed} of {total} documents', { processed: formatNumber(processed), total: formatNumber(total) })}
                   </span>
                 </div>
                 <div className="mt-6">
-                  <SegmentBar slices={coverage} onSelect={(l) => setProblems(l === 'Failed' ? 'failed' : l === 'Skipped' ? 'skipped' : null)} />
+                  <SegmentBar
+                    slices={coverage}
+                    onSelect={(l) => setProblems(l === t('Failed') ? 'failed' : l === t('Skipped') ? 'skipped' : null)}
+                  />
                 </div>
               </>
             ) : (
@@ -480,31 +560,48 @@ export default function DashboardPage() {
         </section>
 
         {/* Live processing */}
-        <div className="lg:col-span-7">{live ? <LiveStatus status={live} onChange={setStatus} /> : <Skeleton className="h-full min-h-56 rounded-2xl" />}</div>
+        <div className="lg:col-span-7">
+          {live ? <LiveStatus status={live} onChange={setStatus} /> : <Skeleton className="h-full min-h-56 rounded-2xl" />}
+        </div>
 
         {/* KPIs */}
         <div className="grid grid-cols-2 gap-4 lg:col-span-12 lg:grid-cols-4">
           {d ? (
             <>
-              <Stat label="Documents" value={formatNumber(d.archive.documents)} icon={<FileText />} hint={d.archive.apiVersion ? `API v${d.archive.apiVersion}` : undefined} />
-              <Stat label="Processed (30 days)" value={formatNumber(last30)} icon={<Activity />}>
-                <Sparkline values={timeline.map((t) => t.value)} className="mt-3" />
+              <Stat
+                label={t('Documents')}
+                value={formatNumber(d.archive.documents)}
+                icon={<FileText />}
+                hint={d.archive.apiVersion ? `API v${d.archive.apiVersion}` : undefined}
+              />
+              <Stat label={t('Processed (30 days)')} value={formatNumber(last30)} icon={<Activity />}>
+                <Sparkline values={timeline.map((p) => p.value)} className="mt-3" />
               </Stat>
               <Stat
-                label="Tags · Correspondents"
+                label={t('Tags · Correspondents')}
                 value={
                   <span>
                     {formatNumber(d.archive.tags)} <span className="text-faint">·</span> {formatNumber(d.archive.correspondents)}
                   </span>
                 }
                 icon={<Tags />}
-                hint="Click for details"
+                hint={t('Click for details')}
                 onClick={() => setMeta('tags')}
               />
               {admin ? (
-                <Stat label="Tokens used" value={compactNumber(d.usage.totalTokens)} icon={<Coins />} hint={`${formatNumber(d.usage.calls)} AI requests`} />
+                <Stat
+                  label={t('Tokens used')}
+                  value={compactNumber(d.usage.totalTokens)}
+                  icon={<Coins />}
+                  hint={t('{n} AI requests', { n: formatNumber(d.usage.calls) })}
+                />
               ) : (
-                <Stat label="Processed today" value={formatNumber(d.processing.processedToday)} icon={<Clock />} hint="in your libraries" />
+                <Stat
+                  label={t('Processed today')}
+                  value={formatNumber(d.processing.processedToday)}
+                  icon={<Clock />}
+                  hint={t('in your libraries')}
+                />
               )}
             </>
           ) : (
@@ -515,8 +612,10 @@ export default function DashboardPage() {
         {/* Activity */}
         <Card
           className={admin ? 'lg:col-span-8' : 'lg:col-span-12'}
-          title="Activity"
-          description={d ? `${formatNumber(last30)} documents processed in the last 30 days` : 'Documents processed per day'}
+          title={t('Activity')}
+          description={
+            d ? t('{n} documents processed in the last 30 days', { n: formatNumber(last30) }) : t('Documents processed per day')
+          }
           icon={<Clock />}
         >
           {d ? <AreaChart data={timeline} height={210} formatLabel={(l) => formatDate(l)} /> : <Skeleton className="h-52" />}
@@ -524,31 +623,37 @@ export default function DashboardPage() {
 
         {/* Token usage (instance-wide: administrators only) */}
         {admin && (
-          <Card className="lg:col-span-4" title="Token usage" icon={<Coins />} description="Per analysed document">
-          {d ? (
-            d.usage.analyses ? (
-              <div className="space-y-5">
-                <dl className="grid grid-cols-3 gap-2">
-                  {[
-                    ['Prompt', d.usage.avgPromptTokens],
-                    ['Answer', d.usage.avgCompletionTokens],
-                    ['Total', d.usage.avgTotalTokens],
-                  ].map(([l, v]) => (
-                    <div key={l as string} className="rounded-xl bg-surface-2 px-3 py-2.5 ring-1 ring-border">
-                      <dd className="text-[17px] font-semibold tracking-tight tabular-nums">{formatNumber(v as number)}</dd>
-                      <dt className="text-[11px] text-muted">avg. {l}</dt>
-                    </div>
-                  ))}
-                </dl>
-                <HBars data={d.usage.distribution.map((x) => ({ label: `${x.range} tokens`, value: x.count }))} />
-                {d.usage.avgDurationMs > 0 && <p className="text-xs text-muted">Average analysis time: {duration(d.usage.avgDurationMs)}</p>}
-              </div>
+          <Card className="lg:col-span-4" title={t('Token usage')} icon={<Coins />} description={t('Per analysed document')}>
+            {d ? (
+              d.usage.analyses ? (
+                <div className="space-y-5">
+                  <dl className="grid grid-cols-3 gap-2">
+                    {[
+                      [t('Prompt'), d.usage.avgPromptTokens],
+                      [t('Answer'), d.usage.avgCompletionTokens],
+                      [t('Total'), d.usage.avgTotalTokens],
+                    ].map(([l, v]) => (
+                      <div key={l as string} className="rounded-xl bg-surface-2 px-3 py-2.5 ring-1 ring-border">
+                        <dd className="text-[17px] font-semibold tracking-tight tabular-nums">{formatNumber(v as number)}</dd>
+                        <dt className="text-[11px] text-muted">{t('avg. {label}', { label: l })}</dt>
+                      </div>
+                    ))}
+                  </dl>
+                  <HBars
+                    data={d.usage.distribution.map((x) => ({ label: t('{range} tokens', { range: x.range }), value: x.count }))}
+                  />
+                  {d.usage.avgDurationMs > 0 && (
+                    <p className="text-xs text-muted">
+                      {t('Average analysis time: {time}', { time: duration(d.usage.avgDurationMs) })}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <EmptyState icon={<Coins />} title={t('No analyses yet')} />
+              )
             ) : (
-              <EmptyState icon={<Coins />} title="No analyses yet" />
-            )
-          ) : (
-            <Skeleton className="h-36" />
-          )}
+              <Skeleton className="h-36" />
+            )}
           </Card>
         )}
 
@@ -558,16 +663,20 @@ export default function DashboardPage() {
 
         <Card
           className="lg:col-span-4"
-          title="Document types"
-          description="Assigned by the AI"
+          title={t('Document types')}
+          description={t('Assigned by the AI')}
           icon={<FileText />}
           actions={
             <Button size="sm" variant="ghost" onClick={() => setMeta('documentTypes')}>
-              All
+              {t('All')}
             </Button>
           }
         >
-          {d?.documentTypes.length ? <HBars data={d.documentTypes.map((t) => ({ label: t.name, value: t.count }))} color="var(--accent-2)" /> : <EmptyState icon={<FileText />} title="No data yet" />}
+          {d?.documentTypes.length ? (
+            <HBars data={d.documentTypes.map((dt) => ({ label: dt.name, value: dt.count }))} color="var(--accent-2)" />
+          ) : (
+            <EmptyState icon={<FileText />} title={t('No data yet')} />
+          )}
         </Card>
       </div>
       <ProblemsModal status={problems} onClose={() => setProblems(null)} />

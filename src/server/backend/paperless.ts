@@ -108,7 +108,7 @@ export class PaperlessBackend implements DocumentBackend {
     const snippets: Record<number, string> = {};
     for (const d of res.results) {
       const h = d.__search_hit__?.highlights;
-      if (h) snippets[d.id] = h.replace(/<\/?span[^>]*>/g, (m) => (m.startsWith('</') ? '</mark>' : '<mark>'));
+      if (h) snippets[d.id] = h.replace(/<\/?span\b[^<>]*>/g, (m) => (m.startsWith('</') ? '</mark>' : '<mark>'));
       delete d.__search_hit__;
     }
     return { results: res.results, nextCursor: res.next ? `p${page + 1}` : null, count: res.count, snippets };
@@ -265,6 +265,7 @@ export class PaperlessBackend implements DocumentBackend {
     if (f.documentTypes?.length) q.document_type__id__in = list(f.documentTypes);
     if (f.storagePath === null) q.storage_path__isnull = true;
     else if (f.storagePath !== undefined) q.storage_path__id = f.storagePath;
+    else if (f.storagePaths?.length) q.storage_path__id__in = f.storagePaths.join(',');
     if (f.owner === null) q.owner__isnull = true;
     else if (f.owner !== undefined) q.owner__id = f.owner;
     const v = this.client.negotiatedVersion ?? 9;

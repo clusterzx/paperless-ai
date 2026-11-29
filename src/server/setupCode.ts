@@ -25,6 +25,8 @@ const CREDENTIAL_PATHS = [
   'ai.azure.apiKey',
   'auth.oidc.clientSecret',
   'notifications.smtp.password',
+  'archive.builtin.mailOAuth.microsoft.clientSecret',
+  'archive.builtin.mailOAuth.google.clientSecret',
 ] as const;
 
 /** No 0/O, 1/I/L: the code is read from a log and typed in. */

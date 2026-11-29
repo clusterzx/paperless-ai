@@ -1,33 +1,68 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'wouter';
 import { ExternalLink, Eye, Gauge, RefreshCw, Save, ScanText, Search, Settings2, Undo2, Wand2 } from 'lucide-react';
-import type { OcrDocumentItem, OcrDocumentText, OcrFilter, OcrListResponse, OcrStatus, TextQuality, TextQualityLevel } from '@shared/api';
+import type {
+  OcrDocumentItem,
+  OcrDocumentText,
+  OcrFilter,
+  OcrListResponse,
+  OcrStatus,
+  TextQuality,
+  TextQualityLevel,
+} from '@shared/api';
 import { Page } from '../components/Layout';
-import { Alert, Badge, Button, Card, EmptyState, Input, LinkButton, Modal, PageHeader, Pagination, Select, Skeleton, Tabs, useConfirm, useToast } from '../components/ui';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Input,
+  LinkButton,
+  Modal,
+  PageHeader,
+  Pagination,
+  Select,
+  Skeleton,
+  Tabs,
+  useConfirm,
+  useToast,
+} from '../components/ui';
 import { errorMessage, get, post, qs } from '../lib/api';
 import { useAsync, useDebounced, useInterval } from '../lib/hooks';
 import { cn, duration, formatDate, formatNumber, timeAgo } from '../lib/format';
+import { t, tr } from '../lib/i18n';
 
-const LEVEL_TONE: Record<TextQualityLevel, 'danger' | 'warn' | 'info' | 'success'> = { missing: 'danger', poor: 'danger', fair: 'warn', good: 'success' };
-const LEVEL_LABEL: Record<TextQualityLevel, string> = { missing: 'No text', poor: 'Poor', fair: 'Fair', good: 'Good' };
+const LEVEL_TONE: Record<TextQualityLevel, 'danger' | 'warn' | 'info' | 'success'> = {
+  missing: 'danger',
+  poor: 'danger',
+  fair: 'warn',
+  good: 'success',
+};
+const LEVEL_LABEL: Record<TextQualityLevel, string> = {
+  missing: t('No text'),
+  poor: t('Poor'),
+  fair: t('Fair'),
+  good: t('Good'),
+};
 const BAR: Record<TextQualityLevel, string> = { missing: 'bg-danger', poor: 'bg-danger', fair: 'bg-warn', good: 'bg-success' };
 
 const FILTER_TABS: { id: OcrFilter; label: string }[] = [
-  { id: 'needs', label: 'Needs OCR' },
-  { id: 'missing', label: 'No text' },
-  { id: 'poor', label: 'Poor' },
-  { id: 'fair', label: 'Fair' },
-  { id: 'good', label: 'Good' },
-  { id: 'done', label: 'OCR done' },
-  { id: 'failed', label: 'Failed' },
-  { id: 'all', label: 'All' },
+  { id: 'needs', label: t('Needs OCR') },
+  { id: 'missing', label: t('No text') },
+  { id: 'poor', label: t('Poor') },
+  { id: 'fair', label: t('Fair') },
+  { id: 'good', label: t('Good') },
+  { id: 'done', label: t('OCR done') },
+  { id: 'failed', label: t('Failed') },
+  { id: 'all', label: t('All') },
 ];
 
 const MODE_LABEL: Record<string, string> = {
-  manual: 'manual only',
-  missing: 'automatic for documents without text',
-  poor: 'automatic for documents without or with poor text',
-  always: 'automatic for every document',
+  manual: t('manual only'),
+  missing: t('automatic for documents without text'),
+  poor: t('automatic for documents without or with poor text'),
+  always: t('automatic for every document'),
 };
 
 function QualityCell({ item }: { item: OcrDocumentItem }) {
@@ -51,17 +86,21 @@ function OcrCell({ item }: { item: OcrDocumentItem }) {
     return (
       <Badge tone="info">
         <RefreshCw className="size-3 animate-spin" />
-        {item.job.reading ? `Reading${item.job.pages ? ` page ${item.job.page}/${item.job.pages}` : '…'}` : 'AI analysis…'}
+        {item.job.reading
+          ? item.job.pages
+            ? t('Reading page {page}/{pages}', { page: item.job.page, pages: item.job.pages })
+            : t('Reading…')
+          : t('AI analysis…')}
       </Badge>
     );
   }
-  if (item.job?.state === 'queued') return <Badge tone="info">Queued</Badge>;
+  if (item.job?.state === 'queued') return <Badge tone="info">{t('Queued')}</Badge>;
   const r = item.ocr;
   if (!r) return <span className="text-faint">–</span>;
   if (r.status === 'failed') {
     return (
       <div className="max-w-[16rem]">
-        <Badge tone="danger">Failed</Badge>
+        <Badge tone="danger">{t('Failed')}</Badge>
         <div className="mt-1 truncate text-[11px] text-danger" title={r.error ?? undefined}>
           {r.error}
         </div>
@@ -72,35 +111,48 @@ function OcrCell({ item }: { item: OcrDocumentItem }) {
     <div className="text-xs">
       <div className="flex flex-wrap items-center gap-1">
         {r.revertedAt ? (
-          <Badge tone="warn">Reverted</Badge>
+          <Badge tone="warn">{t('Reverted')}</Badge>
         ) : r.keptOriginal ? (
-          <Badge tone="warn" title="The OCR text did not score better than the existing text – the existing text is kept">
-            Original kept
+          <Badge tone="warn" title={t('The OCR text did not score better than the existing text – the existing text is kept')}>
+            {t('Original kept')}
           </Badge>
         ) : (
-          <Badge tone="success">{r.writtenBack ? 'Saved' : 'Done'}</Badge>
+          <Badge tone="success">{r.writtenBack ? t('Saved') : t('Done')}</Badge>
         )}
         {r.provider && <Badge>{r.provider.toUpperCase()}</Badge>}
         {r.pdf && !r.revertedAt && (
-          <Badge tone="info" title={r.pdf === 'version' ? 'The OCR text was laid into the PDF and uploaded to Paperless-ngx as a new version' : 'The OCR text was laid into the archive PDF'}>
-            Searchable PDF
+          <Badge
+            tone="info"
+            title={
+              r.pdf === 'version'
+                ? t('The OCR text was laid into the PDF and uploaded to Paperless-ngx as a new version')
+                : t('The OCR text was laid into the archive PDF')
+            }
+          >
+            {t('Searchable PDF')}
           </Badge>
         )}
         {r.pdfError && (
           <Badge tone="warn" title={r.pdfError}>
-            No searchable PDF
+            {t('No searchable PDF')}
           </Badge>
         )}
         {r.scoreBefore !== null && r.scoreAfter !== null && (
-          <span className={cn('tabular-nums', r.scoreAfter > r.scoreBefore ? 'text-success' : 'text-faint')} title="Text quality before → after OCR">
+          <span
+            className={cn('tabular-nums', r.scoreAfter > r.scoreBefore ? 'text-success' : 'text-faint')}
+            title={t('Text quality before → after OCR')}
+          >
             {r.scoreBefore} → {r.scoreAfter}
           </span>
         )}
       </div>
       <div className="mt-1 text-faint" title={formatDate(r.at, true)}>
-        {formatNumber(r.chars)} chars · {r.meanScore !== null ? `${Math.round(r.meanScore * 100)} % conf.` : ''}
+        {t('{n} chars', { n: formatNumber(r.chars) })} ·{' '}
+        {r.meanScore !== null ? t('{n} % conf.', { n: Math.round(r.meanScore * 100) }) : ''}
         {r.durationMs !== null ? ` · ${duration(r.durationMs)}` : ''} · {timeAgo(r.at)}
-        {r.totalPages && r.pages && r.totalPages > r.pages ? ` · first ${r.pages}/${r.totalPages} pages` : ''}
+        {r.totalPages && r.pages && r.totalPages > r.pages
+          ? ` · ${t('first {pages}/{total} pages', { pages: r.pages, total: r.totalPages })}`
+          : ''}
       </div>
     </div>
   );
@@ -122,7 +174,10 @@ function TextModal({
   onRevert: (id: number) => void;
   onApply: (id: number) => void;
 }) {
-  const data = useAsync((signal) => (id ? get<OcrDocumentText>(`/api/ocr/documents/${id}`, signal) : Promise.resolve(null)), [id]);
+  const data = useAsync(
+    (signal) => (id ? get<OcrDocumentText>(`/api/ocr/documents/${id}`, signal) : Promise.resolve(null)),
+    [id],
+  );
   const d = data.data;
   const done = d?.ocr?.status === 'done' && d.ocrText !== null;
   return (
@@ -130,16 +185,16 @@ function TextModal({
       open={id !== null}
       onClose={onClose}
       size="xl"
-      title={d ? `#${d.id} ${d.title}` : 'Document text'}
+      title={d ? `#${d.id} ${d.title}` : t('Document text')}
       footer={
         d && done ? (
           d.inPaperless ? (
             <Button variant="danger" icon={<Undo2 className="size-4" />} onClick={() => onRevert(d.id)}>
-              Restore the text before OCR
+              {t('Restore the text before OCR')}
             </Button>
           ) : (
             <Button variant="primary" icon={<Save className="size-4" />} onClick={() => onApply(d.id)}>
-              Save OCR text
+              {t('Save OCR text')}
             </Button>
           )
         ) : undefined
@@ -151,20 +206,22 @@ function TextModal({
       ) : (
         <div className="space-y-4">
           {d.ocr?.keptOriginal && !d.inPaperless && (
-            <Alert tone="warn" title="The existing text was kept">
-              The OCR result did not score better ({d.ocr.scoreAfter}/100) than the existing text ({d.ocr.scoreBefore}/100), so it was not saved and the AI
-              analysed the existing text. If the OCR text is better anyway, save it – the document is then analysed again.
+            <Alert tone="warn" title={t('The existing text was kept')}>
+              {t(
+                'The OCR result did not score better ({after}/100) than the existing text ({before}/100), so it was not saved and the AI analysed the existing text. If the OCR text is better anyway, save it – the document is then analysed again.',
+                { after: d.ocr.scoreAfter, before: d.ocr.scoreBefore },
+              )}
             </Alert>
           )}
           <div className="grid gap-4 md:grid-cols-2">
             {[
               {
-                label: d.inPaperless ? 'Before OCR' : 'Text of the document',
+                label: d.inPaperless ? t('Before OCR') : t('Text of the document'),
                 text: d.originalText,
                 extra: <QualityBadge quality={d.originalQuality} />,
               },
               {
-                label: d.inPaperless ? 'PaddleOCR result – now saved' : 'PaddleOCR result',
+                label: d.inPaperless ? t('PaddleOCR result – now saved') : t('PaddleOCR result'),
                 text: d.ocrText,
                 extra: <QualityBadge quality={d.ocrQuality} />,
               },
@@ -175,7 +232,7 @@ function TextModal({
                   {col.extra}
                 </div>
                 <pre className="max-h-[55vh] overflow-auto rounded-xl border border-border bg-surface-2 p-3 font-mono text-[12px] leading-relaxed break-words whitespace-pre-wrap">
-                  {col.text?.trim() ? col.text : <span className="text-faint">(no text)</span>}
+                  {col.text?.trim() ? col.text : <span className="text-faint">{t('(no text)')}</span>}
                 </pre>
               </div>
             ))}
@@ -199,7 +256,10 @@ export default function OcrPage() {
   const [busy, setBusy] = useState(false);
 
   const status = useAsync((signal) => get<OcrStatus>('/api/ocr/status', signal), []);
-  const list = useAsync((signal) => get<OcrListResponse>(`/api/ocr/documents${qs({ filter, search: q || undefined, page, pageSize })}`, signal), [filter, q, page, pageSize]);
+  const list = useAsync(
+    (signal) => get<OcrListResponse>(`/api/ocr/documents${qs({ filter, search: q || undefined, page, pageSize })}`, signal),
+    [filter, q, page, pageSize],
+  );
   const items = useMemo(() => list.data?.items ?? [], [list.data]);
   const allSelected = items.length > 0 && items.every((i) => selected.has(i.id));
   useEffect(() => setSelected(new Set()), [filter, q, page, pageSize]);
@@ -233,42 +293,51 @@ export default function OcrPage() {
     act(async () => {
       const writeBack = s?.writeBack ?? true;
       const ok = await confirm({
-        title: `Read ${count} document(s) with OCR?`,
-        message: `PaddleOCR reads the documents${writeBack ? ' and replace their text (can be reverted)' : ''}. Afterwards they run through the AI analysis again (title, tags, correspondent, …).`,
-        confirmLabel: 'Start OCR',
+        title: t('Read {n} document(s) with OCR?', { n: count }),
+        message: writeBack
+          ? t(
+              'PaddleOCR reads the documents and replace their text (can be reverted). Afterwards they run through the AI analysis again (title, tags, correspondent, …).',
+            )
+          : t(
+              'PaddleOCR reads the documents. Afterwards they run through the AI analysis again (title, tags, correspondent, …).',
+            ),
+        confirmLabel: t('Start OCR'),
       });
       if (!ok) return;
       const res = await post<{ queued: number }>('/api/ocr/run', body);
       setSelected(new Set());
-      toast.success(`${res.queued} document(s) queued for OCR`);
+      toast.success(t('{n} document(s) queued for OCR', { n: res.queued }));
     });
 
   const apply = (id: number) =>
     act(async () => {
       const ok = await confirm({
-        title: 'Save the OCR text?',
-        message: 'The text of the document is replaced with the OCR result (the current text is kept for undo), and the AI analyses the document again.',
-        confirmLabel: 'Save OCR text',
+        title: t('Save the OCR text?'),
+        message: t(
+          'The text of the document is replaced with the OCR result (the current text is kept for undo), and the AI analyses the document again.',
+        ),
+        confirmLabel: t('Save OCR text'),
       });
       if (!ok) return;
       await post(`/api/ocr/documents/${id}/apply`);
       setDetail(null);
-      toast.success('OCR text saved – the document is analysed again');
+      toast.success(t('OCR text saved – the document is analysed again'));
     });
 
   const revert = (id: number) =>
     act(async () => {
       const ok = await confirm({
-        title: 'Restore the text before OCR?',
-        message:
+        title: t('Restore the text before OCR?'),
+        message: t(
           'The text from before the OCR is restored and a searchable PDF made of it is removed (the archive PDF, or the version in Paperless-ngx). Title, tags etc. set by the AI stay – undo them in the history if needed.',
-        confirmLabel: 'Revert',
+        ),
+        confirmLabel: t('Revert'),
         danger: true,
       });
       if (!ok) return;
       await post(`/api/ocr/documents/${id}/revert`);
       setDetail(null);
-      toast.success('OCR text reverted');
+      toast.success(t('OCR text reverted'));
     });
 
   const counts = list.data?.counts;
@@ -278,11 +347,18 @@ export default function OcrPage() {
     <Page wide>
       <PageHeader
         title="OCR"
-        description="Find documents whose text is missing or garbled and read them again with PaddleOCR – locally, on CPU or GPU. Afterwards the AI names and tags them."
+        description={t(
+          'Find documents whose text is missing or garbled and read them again with PaddleOCR – locally, on CPU or GPU. Afterwards the AI names and tags them.',
+        )}
         actions={
           <>
-            <Button variant="ghost" icon={<RefreshCw className={cn('size-4', s?.analysis.running && 'animate-spin')} />} onClick={() => act(() => post('/api/ocr/assess', { full: true }).then(() => undefined))} disabled={busy || s?.analysis.running}>
-              Re-check text quality
+            <Button
+              variant="ghost"
+              icon={<RefreshCw className={cn('size-4', s?.analysis.running && 'animate-spin')} />}
+              onClick={() => act(() => post('/api/ocr/assess', { full: true }).then(() => undefined))}
+              disabled={busy || s?.analysis.running}
+            >
+              {t('Re-check text quality')}
             </Button>
             <Button
               variant="primary"
@@ -290,79 +366,90 @@ export default function OcrPage() {
               disabled={busy || disabled || !counts?.needs}
               onClick={() => run({ filter: 'needs' }, counts?.needs ?? 0)}
             >
-              OCR all that need it{counts?.needs ? ` (${formatNumber(counts.needs)})` : ''}
+              {t('OCR all that need it')}
+              {counts?.needs ? ` (${formatNumber(counts.needs)})` : ''}
             </Button>
           </>
         }
       />
 
       {s && !s.available && (
-        <Alert tone="danger" className="mb-4" title="OCR is not available">
-          The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.
+        <Alert tone="danger" className="mb-4" title={t('OCR is not available')}>
+          {t('The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.')}
         </Alert>
       )}
       {disabled && (
         <Alert
           tone="warn"
           className="mb-4"
-          title="OCR is disabled"
+          title={t('OCR is disabled')}
           action={
             <Link href="/settings?tab=ocr" className="self-center text-sm font-medium text-accent-text hover:underline">
-              Enable in settings
+              {t('Enable in settings')}
             </Link>
           }
         >
-          The text quality is still checked, but no document is read until OCR is enabled.
+          {t('The text quality is still checked, but no document is read until OCR is enabled.')}
         </Alert>
       )}
 
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <Card className="sm:col-span-2" bodyClassName="flex h-full flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4 text-sm">
           <span className="flex items-center gap-2">
-            <Settings2 className="size-4 text-faint" /> Mode: <b className="font-medium">{s ? MODE_LABEL[s.mode] ?? s.mode : '…'}</b>
+            <Settings2 className="size-4 text-faint" />{' '}
+            {tr('Mode: {mode}', { mode: <b className="font-medium">{s ? (MODE_LABEL[s.mode] ?? s.mode) : '…'}</b> })}
           </span>
           <span>
-            Text of the document: <b className="font-medium">{s?.writeBack ? 'replaced (with undo)' : 'unchanged'}</b>
+            {tr('Text of the document: {value}', {
+              value: <b className="font-medium">{s?.writeBack ? t('replaced (with undo)') : t('unchanged')}</b>,
+            })}
           </span>
           <span>
-            Searchable PDF: <b className="font-medium">{s?.searchablePdf ? 'yes' : 'no'}</b>
+            {tr('Searchable PDF: {value}', { value: <b className="font-medium">{s?.searchablePdf ? t('yes') : t('no')}</b> })}
           </span>
           {s?.api.enabled && (
-            <span title="Files other applications (Paperless-ngx …) sent to the OCR API server">
-              OCR API: <b className="font-medium">{s.api.readToday} files in 24 h</b>
-              {s.api.lastAt ? <span className="text-faint"> · last {timeAgo(s.api.lastAt)}</span> : null}
+            <span title={t('Files other applications (Paperless-ngx …) sent to the OCR API server')}>
+              OCR API: <b className="font-medium">{t('{n} files in 24 h', { n: s.api.readToday })}</b>
+              {s.api.lastAt ? <span className="text-faint"> · {t('last {time}', { time: timeAgo(s.api.lastAt) })}</span> : null}
             </span>
           )}
           <span title={s?.model.note ?? undefined}>
-            Model: <b className="font-medium">{s ? s.model.label : '…'}</b>
-            {s?.model.note && <span className="text-warn"> (fallback)</span>}
+            {tr('Model: {model}', { model: <b className="font-medium">{s ? s.model.label : '…'}</b> })}
+            {s?.model.note && <span className="text-warn"> ({t('fallback')})</span>}
           </span>
           <span>
-            Device: <b className="font-medium">{s?.provider ? s.provider.toUpperCase() : 'loaded on first use'}</b>
+            {tr('Device: {device}', {
+              device: <b className="font-medium">{s?.provider ? s.provider.toUpperCase() : t('loaded on first use')}</b>,
+            })}
           </span>
           <Link href="/settings?tab=ocr" className="ml-auto text-xs text-accent-text hover:underline">
-            OCR settings
+            {t('OCR settings')}
           </Link>
         </Card>
         <Card bodyClassName="flex h-full items-center px-5 py-4 text-sm">
           {s?.active ? (
             <div>
               <div className="flex items-center gap-2 font-medium">
-                <ScanText className="size-4 animate-pulse text-accent" /> {s.active.documentId === null ? 'Reading for the OCR API' : `Reading #${s.active.documentId}`}
-                {s.active.pages ? ` – page ${s.active.page}/${s.active.pages}` : ''}
+                <ScanText className="size-4 animate-pulse text-accent" />{' '}
+                {s.active.documentId === null ? t('Reading for the OCR API') : t('Reading #{id}', { id: s.active.documentId })}
+                {s.active.pages ? ` – ${t('page {page}/{pages}', { page: s.active.page, pages: s.active.pages })}` : ''}
               </div>
               <div className="mt-0.5 truncate text-xs text-muted">{s.active.title}</div>
-              {s.queue > 0 && <div className="mt-1 text-xs text-faint">{s.queue} more queued</div>}
+              {s.queue > 0 && <div className="mt-1 text-xs text-faint">{t('{n} more queued', { n: s.queue })}</div>}
             </div>
           ) : s?.analysis.running ? (
             <div className="flex items-center gap-2">
-              <Gauge className="size-4 text-accent" /> Checking text quality {s.analysis.total ? `${s.analysis.done}/${s.analysis.total}` : '…'}
+              <Gauge className="size-4 text-accent" />{' '}
+              {t('Checking text quality {progress}', {
+                progress: s.analysis.total ? `${s.analysis.done}/${s.analysis.total}` : '…',
+              })}
             </div>
           ) : s?.queue ? (
-            <div>{s.queue} document(s) queued (processing paused or busy)</div>
+            <div>{t('{n} document(s) queued (processing paused or busy)', { n: s.queue })}</div>
           ) : (
             <div className="text-muted">
-              Idle{s?.analysis.lastAt ? ` · quality checked ${timeAgo(s.analysis.lastAt)}` : ''}
+              {t('Idle')}
+              {s?.analysis.lastAt ? ` · ${t('quality checked {time}', { time: timeAgo(s.analysis.lastAt) })}` : ''}
               {s?.analysis.error && <div className="mt-1 text-xs text-danger">{s.analysis.error}</div>}
             </div>
           )}
@@ -375,27 +462,46 @@ export default function OcrPage() {
             id="ocr-filter"
             value={filter}
             onChange={(v) => (setFilter(v), setPage(1))}
-            tabs={FILTER_TABS.map((t) => ({ id: t.id, label: `${t.label}${counts ? ` ${formatNumber(counts[t.id])}` : ''}` }))}
+            tabs={FILTER_TABS.map((tab) => ({
+              id: tab.id,
+              label: `${tab.label}${counts ? ` ${formatNumber(counts[tab.id])}` : ''}`,
+            }))}
           />
           <div className="relative min-w-[14rem] flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
-            <Input className="pl-9" placeholder="Search title or ID…" value={search} onChange={(e) => (setSearch(e.target.value), setPage(1))} />
+            <Input
+              className="pl-9"
+              placeholder={t('Search title or ID…')}
+              value={search}
+              onChange={(e) => (setSearch(e.target.value), setPage(1))}
+            />
           </div>
         </div>
 
         {selected.size > 0 && (
           <div className="animate-pop fixed inset-x-0 bottom-5 z-30 mx-auto flex w-fit max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-full border border-border bg-surface/90 py-2 pr-2 pl-5 text-sm shadow-pop backdrop-blur-xl lg:ml-[calc(50%+126px)] lg:-translate-x-1/2">
-            <span className="mr-1 font-medium">{selected.size} document(s) selected</span>
-            <Button size="sm" variant="primary" icon={<ScanText className="size-3.5" />} onClick={() => run({ ids: [...selected] }, selected.size)} loading={busy} disabled={disabled}>
-              Run OCR
+            <span className="mr-1 font-medium">{t('{n} document(s) selected', { n: selected.size })}</span>
+            <Button
+              size="sm"
+              variant="primary"
+              icon={<ScanText className="size-3.5" />}
+              onClick={() => run({ ids: [...selected] }, selected.size)}
+              loading={busy}
+              disabled={disabled}
+            >
+              {t('Run OCR')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-              Clear selection
+              {t('Clear selection')}
             </Button>
           </div>
         )}
 
-        {list.error && <Alert tone="danger" className="m-3">{list.error}</Alert>}
+        {list.error && (
+          <Alert tone="danger" className="m-3">
+            {list.error}
+          </Alert>
+        )}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[56rem] text-sm">
             <thead className="border-y border-border bg-surface-2/70 text-left text-[11px] tracking-wide text-faint uppercase">
@@ -403,17 +509,17 @@ export default function OcrPage() {
                 <th className="w-10 px-3 py-2.5">
                   <input
                     type="checkbox"
-                    aria-label="Select all"
+                    aria-label={t('Select all')}
                     className="accent-[var(--accent)]"
                     checked={allSelected}
                     onChange={() => setSelected(allSelected ? new Set() : new Set(items.map((i) => i.id)))}
                   />
                 </th>
                 <th className="w-20 px-3 py-2.5 font-medium">ID</th>
-                <th className="px-3 py-2.5 font-medium">Title</th>
-                <th className="px-3 py-2.5 font-medium">Text quality</th>
+                <th className="px-3 py-2.5 font-medium">{t('Title')}</th>
+                <th className="px-3 py-2.5 font-medium">{t('Text quality')}</th>
                 <th className="px-3 py-2.5 font-medium">OCR</th>
-                <th className="w-36 px-3 py-2.5 text-right font-medium">Actions</th>
+                <th className="w-36 px-3 py-2.5 text-right font-medium">{t('Actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -426,12 +532,18 @@ export default function OcrPage() {
                     </tr>
                   ))
                 : items.map((i) => (
-                    <tr key={i.id} className={cn('group align-top transition hover:bg-surface-2/60', selected.has(i.id) && 'bg-accent-soft/40')}>
+                    <tr
+                      key={i.id}
+                      className={cn(
+                        'group align-top transition hover:bg-surface-2/60',
+                        selected.has(i.id) && 'bg-accent-soft/40',
+                      )}
+                    >
                       <td className="px-3 py-3.5">
                         <input
                           type="checkbox"
                           className="accent-[var(--accent)]"
-                          aria-label={`Select ${i.title}`}
+                          aria-label={t('Select {name}', { name: i.title })}
                           checked={selected.has(i.id)}
                           onChange={() =>
                             setSelected((cur) => {
@@ -448,7 +560,7 @@ export default function OcrPage() {
                         <div className="truncate font-medium text-fg">{i.title || '–'}</div>
                         <div className="mt-0.5 text-xs text-faint">
                           {i.created ? formatDate(i.created) : ''}
-                          {i.pages ? ` · ${i.pages} page${i.pages === 1 ? '' : 's'}` : ''}
+                          {i.pages ? ` · ${i.pages === 1 ? t('{n} page', { n: i.pages }) : t('{n} pages', { n: i.pages })}` : ''}
                         </div>
                       </td>
                       <td className="px-3 py-3.5">
@@ -459,13 +571,32 @@ export default function OcrPage() {
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="flex justify-end gap-0.5 opacity-70 transition group-focus-within:opacity-100 group-hover:opacity-100">
-                          <Button size="sm" variant="ghost" aria-label="Show text" title="Compare the texts" onClick={() => setDetail(i.id)}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('Show text')}
+                            title={t('Compare the texts')}
+                            onClick={() => setDetail(i.id)}
+                          >
                             <Eye className="size-4" />
                           </Button>
-                          <Button size="sm" variant="ghost" aria-label="Run OCR" title="Read with OCR" disabled={disabled || Boolean(i.job)} onClick={() => run({ ids: [i.id] }, 1)}>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('Run OCR')}
+                            title={t('Read with OCR')}
+                            disabled={disabled || Boolean(i.job)}
+                            onClick={() => run({ ids: [i.id] }, 1)}
+                          >
                             <ScanText className="size-4" />
                           </Button>
-                          <LinkButton href={i.url} size="sm" variant="ghost" aria-label="Open the document" title="Open the document">
+                          <LinkButton
+                            href={i.url}
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('Open the document')}
+                            title={t('Open the document')}
+                          >
                             <ExternalLink className="size-4" />
                           </LinkButton>
                         </div>
@@ -475,23 +606,31 @@ export default function OcrPage() {
             </tbody>
           </table>
           {list.data && !items.length && (
-            <EmptyState icon={<ScanText className="size-5" />} title={list.data.counts.all ? 'No documents in this view' : 'No documents checked yet'}>
+            <EmptyState
+              icon={<ScanText className="size-5" />}
+              title={list.data.counts.all ? t('No documents in this view') : t('No documents checked yet')}
+            >
               {list.data.counts.all
                 ? filter === 'needs'
-                  ? 'Every document has usable text. 🎉'
-                  : 'Try another filter.'
+                  ? t('Every document has usable text. 🎉')
+                  : t('Try another filter.')
                 : s?.analysis.running
-                  ? 'The text quality of your documents is being checked…'
-                  : 'Click “Re-check text quality” to look at all documents.'}
+                  ? t('The text quality of your documents is being checked…')
+                  : t('Click “Re-check text quality” to look at all documents.')}
             </EmptyState>
           )}
         </div>
         {list.data && list.data.total > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
-            <Select className="h-8 w-28 py-0 text-xs" value={pageSize} onChange={(e) => (setPageSize(Number(e.target.value)), setPage(1))} aria-label="Page size">
+            <Select
+              className="h-8 w-28 py-0 text-xs"
+              value={pageSize}
+              onChange={(e) => (setPageSize(Number(e.target.value)), setPage(1))}
+              aria-label={t('Page size')}
+            >
               {[25, 50, 100, 200].map((n) => (
                 <option key={n} value={n}>
-                  {n} / page
+                  {t('{n} / page', { n })}
                 </option>
               ))}
             </Select>

@@ -153,6 +153,8 @@ export interface DocumentDetail extends DocumentSummary {
   status?: DocumentStatus | null;
   /** Role of the caller in the document's library (built-in archive); null = full access (companion mode). */
   role?: LibraryRole | null;
+  /** Notes on the document (built-in archive). */
+  note_count?: number;
   /** SHA-256 of the current files, as in DocumentRow (built-in archive; null with Paperless-ngx). */
   original_sha256?: string | null;
   archive_sha256?: string | null;
@@ -214,7 +216,8 @@ export interface DocumentFacetsResponse {
   approximate?: boolean;
 }
 
-export type DocumentSortKey = 'created' | '-created' | 'added' | '-added' | 'title' | '-title' | 'modified' | '-modified' | 'relevance';
+export type DocumentSortKey =
+  'created' | '-created' | 'added' | '-added' | 'title' | '-title' | 'modified' | '-modified' | 'relevance';
 
 /** Query parameters of GET /api/documents and /api/documents/facets. */
 export interface DocumentFilterParams {
@@ -280,6 +283,8 @@ export interface UploadResult {
   /** queued: received, being stored in the background (`background=true`) – the outcome follows as an intake event. */
   status: 'stored' | 'duplicate' | 'rejected' | 'failed' | 'forwarded' | 'queued';
   documentId?: number;
+  /** Split at separator pages (barcodes): all documents made of the file (documentId is the first). */
+  documentIds?: number[];
   taskId?: string;
   intakeId?: number;
   reason?: string;
@@ -335,9 +340,26 @@ export interface SavedView {
 
 /** Live events for the UI (GET /api/events). */
 export type LiveEvent =
-  | { type: 'document.added' | 'document.updated' | 'document.deleted' | 'document.restored' | 'document.processed' | 'document.version_added' | 'document.purged'; id: number }
+  | {
+      type:
+        | 'document.added'
+        | 'document.updated'
+        | 'document.deleted'
+        | 'document.restored'
+        | 'document.processed'
+        | 'document.version_added'
+        | 'document.purged';
+      id: number;
+    }
   | { type: 'processing'; documentId: number; outcome: string }
-  | { type: 'intake'; intakeId: number; status: string; documentId?: number | null; filename?: string | null; reason?: string | null };
+  | {
+      type: 'intake';
+      intakeId: number;
+      status: string;
+      documentId?: number | null;
+      filename?: string | null;
+      reason?: string | null;
+    };
 
 export interface ProcessingJob {
   documentId: number;
@@ -460,6 +482,8 @@ export interface ArchiveInfo {
   trashUrl?: string | null;
   /** Office documents can be added (built-in archive: the Office converter is on; Paperless-ngx decides itself). */
   officeDocuments?: boolean;
+  /** Editors can share documents with a public link (built-in archive, Settings → Archive). */
+  shareLinks?: boolean;
 }
 
 export interface SessionInfo {
@@ -592,7 +616,14 @@ export interface NotificationInfo {
 }
 
 export interface AccountInfo {
-  user: { id: number; username: string; role: InstanceRole; displayName: string | null; email: string | null; avatarUrl: string | null } | null;
+  user: {
+    id: number;
+    username: string;
+    role: InstanceRole;
+    displayName: string | null;
+    email: string | null;
+    avatarUrl: string | null;
+  } | null;
   groups: { id: number; name: string }[];
   users: { id: number; username: string; createdAt: number }[];
   twoFactor: TwoFactorStatus | null;
@@ -846,6 +877,33 @@ export interface MailRuleInfo {
   storeMail?: 'never' | 'no_attachments' | 'always';
 }
 
+/** A share link: a secret, public address of one document (built-in archive). */
+export interface ShareLinkInfo {
+  id: number;
+  documentId: number;
+  /** The public address: absolute (with the public address of Paperless-AI, else the one of the request). */
+  url: string;
+  createdAt: number;
+  createdBy: string | null;
+  /** null: valid until revoked. */
+  expiresAt: number | null;
+  expired: boolean;
+  /** archive: the archived PDF where there is one; original: the file as it was added. */
+  fileVersion: 'archive' | 'original';
+  downloads: number;
+  lastAccessAt: number | null;
+}
+
+export type MailAuth = 'password' | 'microsoft' | 'google';
+
+/** Which OAuth sign-ins for e-mail accounts are set up (Settings → Archive → E-mail sign-in). */
+export interface MailOAuthInfo {
+  /** The address to register at the provider as redirect URI. */
+  redirectUri: string;
+  microsoft: boolean;
+  google: boolean;
+}
+
 export interface MailAccountInfo {
   id: number;
   libraryId: number;
@@ -853,10 +911,15 @@ export interface MailAccountInfo {
   host: string;
   port: number;
   security: 'tls' | 'starttls' | 'none';
+  /** How the account signs in: a password, or OAuth with Microsoft (365, Outlook.com) or Google. */
+  auth: MailAuth;
+  /** OAuth: whether the account is connected (signed in once; the refresh token is kept). */
+  connected: boolean;
   username: string;
   folders: string[];
   rules: MailRuleInfo[];
-  after: 'seen' | 'move' | 'delete';
+  /** What happens to a processed message: marked read, moved, deleted – or left untouched (unread). */
+  after: 'seen' | 'move' | 'delete' | 'leave';
   afterFolder: string | null;
   enabled: boolean;
   /** The first check skips the messages already in the folders. */
@@ -892,4 +955,44 @@ export interface OfficeStatus {
   failures: number;
   lastMs: number | null;
   dir: string;
+}
+
+/** Folder view of the built-in archive: the documents as files in readable folders. */
+export interface FolderViewStatus {
+  enabled: boolean;
+  dir: string;
+  files: number;
+  /** Copied instead of linked (the folder is on another file system). */
+  copies: number;
+  lastRun: number | null;
+  lastError: string | null;
+  problem: string | null;
+}
+
+export interface FolderViewPreview {
+  /** Why the folder cannot be used, or null. */
+  problem: string | null;
+  examples: { id: number; title: string; path: string }[];
+}
+
+/** A storage path: a folder template of its own for the documents it is set on. */
+export interface StoragePathInfo {
+  id: number;
+  libraryId: number;
+  name: string;
+  /** Empty: the template of the folder view. */
+  template: string;
+  documentCount: number;
+}
+
+/** A note on a document (built-in archive). */
+export interface DocumentNote {
+  id: number;
+  text: string;
+  createdAt: number;
+  user: { id: number; username: string; displayName: string | null } | null;
+  /** Name of the author (also when the account is gone). */
+  author: string;
+  /** The caller may delete it (own note, owners of the library, administrators). */
+  canDelete: boolean;
 }

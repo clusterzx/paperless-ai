@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from 'react';
 import type { UploadResult } from '@shared/api';
 import { APP_HEADER, get } from './api';
+import { t } from './i18n';
 
 export type UploadState = 'queued' | 'sending' | 'processing' | 'done' | 'error';
 
@@ -55,13 +56,14 @@ function send(it: UploadItem): Promise<UploadResult> {
     xhr.onload = () => {
       try {
         const body = JSON.parse(xhr.responseText) as { results?: UploadResult[]; error?: string };
-        if (xhr.status >= 400 || !body.results) reject(new Error(body.error ?? `Upload failed (HTTP ${xhr.status})`));
+        if (xhr.status >= 400 || !body.results)
+          reject(new Error(body.error ?? t('Upload failed (HTTP {status})', { status: xhr.status })));
         else resolve(body.results[0]);
       } catch {
-        reject(new Error(`Upload failed (HTTP ${xhr.status})`));
+        reject(new Error(t('Upload failed (HTTP {status})', { status: xhr.status })));
       }
     };
-    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.onerror = () => reject(new Error(t('Network error')));
     xhr.send(form);
   });
 }

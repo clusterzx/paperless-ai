@@ -203,7 +203,9 @@ CREATE TABLE intake_mail_accounts (
   port INTEGER NOT NULL DEFAULT 993,
   security TEXT NOT NULL DEFAULT 'tls' CHECK (security IN ('tls', 'starttls', 'none')),
   username TEXT NOT NULL,
-  password_enc TEXT NOT NULL,        -- AES-256-GCM, key derived from the JWT secret; never sent to the browser
+  password_enc TEXT NOT NULL,        -- AES-256-GCM, key derived from the JWT secret; never sent to the browser ('' with OAuth)
+  auth TEXT NOT NULL DEFAULT 'password', -- 'password' | 'microsoft' | 'google' (migration 25)
+  oauth_enc TEXT,                    -- OAuth: refresh token, access token, expiry, mailbox – sealed like the password
   folders TEXT NOT NULL DEFAULT '["INBOX"]',
   rules TEXT NOT NULL DEFAULT '[]',  -- JSON, evaluated in order
   after TEXT NOT NULL DEFAULT 'seen' CHECK (after IN ('seen', 'move', 'delete')),
@@ -228,7 +230,7 @@ Behaviour:
   `Message-ID` + attachment index.
 * Sender, subject and date go into the hints (`created` falls back to the mail date) and are given
   to the AI as context (external data, like `externalApi` today).
-* OAuth2 for Gmail / Microsoft 365 is a later addition (app passwords work for the first version).
+* OAuth2 for Gmail / Microsoft 365: see below (`auth` = `microsoft` / `google`).
 
 **Implemented (M6)** – `archive/mail.ts`, Libraries → E-mail:
 
@@ -264,6 +266,36 @@ Behaviour:
 * Accounts are set up by administrators (connections to hosts on the network); owners of the
   library see them, start a check and remove them. Passwords: AES-256-GCM (`util/secretBox.ts`),
   key derived from `security.jwtSecret` – a new instance secret means entering them again.
+* **OAuth (XOAUTH2)** for Outlook.com / Microsoft 365 and Gmail (`archive/mailOAuth.ts`): one app
+  registration per provider for the instance (`archive.builtin.mailOAuth`, Settings → Archive →
+  E-mail sign-in). Connecting an account: `POST /api/intake/mail/:id/oauth/start` (session of an
+  administrator) returns the authorize URL and sets a signed flow cookie (HS256, 10 minutes, path
+  `/api/intake/mail`) with account, provider, PKCE verifier, state, user and redirect URI. The
+  provider returns to `GET /api/intake/mail/oauth/callback`: cookie, state (constant-time compare)
+  and the same administrator's session are checked, the code is exchanged (PKCE S256 + client
+  secret), the mailbox comes from the ID token (`email` / `preferred_username`), one account per
+  mailbox still holds. The tokens are sealed like passwords (`oauth_enc`); the access token is
+  renewed when it ends within two minutes (one renewal per account at a time, a rotated refresh
+  token is kept). `invalid_grant` puts "connect the account again" on the account. Microsoft
+  scope: `https://outlook.office.com/IMAP.AccessAsUser.All offline_access openid email`; Google:
+  `https://mail.google.com/ openid email` with `access_type=offline&prompt=consent`.
+
+### Barcodes
+
+`archive/barcodes.ts` (plan), `archive/barcodeWorker.ts` (reading), settings `archive.builtin.barcodes`.
+Off by default; when on, every PDF and image of an intake – except new versions (`replaces`), the
+parts of split / merged documents (`noBarcodes`) and the `import` channel – is read before it is
+stored: PDFium renders each page (2000 px wide, ~240 dpi for A4) and ZXing (zxing-wasm, the
+WebAssembly build of zxing-cpp, loaded from the package, never from a CDN) reads it, in a worker
+thread (512 MB, 3 minutes). A failure means "no barcodes": the file is stored as it is.
+
+`planBarcodes(pages, found, settings)` turns the codes into parts: a separator page closes the
+current part (removed, or the first page of the next); with splitting on, an ASN page that is not
+the first page of a part starts one; codes on a removed separator page go to the next part. Each
+part is a PDF of its pages (`editPages(…, { stable: true })` – without dates, so the same pages give
+the same file) stored with `storeBytes` and the hints of the file plus its ASN and tags; the intake
+keeps the SHA-256 of the whole file, so the same stack again is a duplicate. An ASN in use in the
+library is dropped and a note (author "Barcodes") says why – the document is never lost.
 
 ## 7. WebDAV inbox
 

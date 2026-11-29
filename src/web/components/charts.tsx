@@ -8,7 +8,17 @@ export interface Slice {
 }
 
 /** Donut chart with a centred label. */
-export function Donut({ slices, size = 148, thickness = 18, center }: { slices: Slice[]; size?: number; thickness?: number; center?: React.ReactNode }) {
+export function Donut({
+  slices,
+  size = 148,
+  thickness = 18,
+  center,
+}: {
+  slices: Slice[];
+  size?: number;
+  thickness?: number;
+  center?: React.ReactNode;
+}) {
   const total = slices.reduce((s, x) => s + x.value, 0);
   const r = (size - thickness) / 2;
   const c = 2 * Math.PI * r;
@@ -54,7 +64,9 @@ export function Legend({ slices, total }: { slices: Slice[]; total?: number }) {
           <span className="size-2.5 shrink-0 rounded-full" style={{ background: s.color }} />
           <span className="flex-1 truncate text-muted">{s.label}</span>
           <span className="font-medium tabular-nums">{formatNumber(s.value)}</span>
-          {sum > 0 && <span className="w-12 text-right text-xs text-faint tabular-nums">{Math.round((s.value / sum) * 100)}%</span>}
+          {sum > 0 && (
+            <span className="w-12 text-right text-xs text-faint tabular-nums">{Math.round((s.value / sum) * 100)}%</span>
+          )}
         </li>
       ))}
     </ul>
@@ -62,7 +74,15 @@ export function Legend({ slices, total }: { slices: Slice[]; total?: number }) {
 }
 
 /** Vertical bar chart (e.g. activity per day). */
-export function Bars({ data, height = 140, formatLabel }: { data: { label: string; value: number }[]; height?: number; formatLabel?: (l: string) => string }) {
+export function Bars({
+  data,
+  height = 140,
+  formatLabel,
+}: {
+  data: { label: string; value: number }[];
+  height?: number;
+  formatLabel?: (l: string) => string;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...data.map((d) => d.value));
   return (
@@ -71,7 +91,10 @@ export function Bars({ data, height = 140, formatLabel }: { data: { label: strin
         {data.map((d, i) => (
           <div key={d.label} className="group relative flex h-full flex-1 items-end" onMouseEnter={() => setHover(i)}>
             <div
-              className={cn('w-full rounded-t-[3px] transition-colors', hover === i ? 'bg-accent' : d.value ? 'bg-accent/55' : 'bg-surface-3')}
+              className={cn(
+                'w-full rounded-t-[3px] transition-colors',
+                hover === i ? 'bg-accent' : d.value ? 'bg-accent/55' : 'bg-surface-3',
+              )}
               style={{ height: `${Math.max(d.value ? 4 : 2, (d.value / max) * 100)}%` }}
             />
           </div>
@@ -129,7 +152,9 @@ export function AreaChart({
   const H = 200;
   const pad = 6;
   const max = Math.max(1, ...data.map((d) => d.value));
-  const pts = data.map((d, i) => [data.length > 1 ? (i / (data.length - 1)) * W : W / 2, H - pad - (d.value / max) * (H - pad * 2)] as const);
+  const pts = data.map(
+    (d, i) => [data.length > 1 ? (i / (data.length - 1)) * W : W / 2, H - pad - (d.value / max) * (H - pad * 2)] as const,
+  );
   // Monotone-ish smoothing with horizontal control points.
   const line = pts.reduce((acc, [x, y], i) => {
     if (i === 0) return `M${x},${y}`;
@@ -160,10 +185,26 @@ export function AreaChart({
             </linearGradient>
           </defs>
           {[0.25, 0.5, 0.75].map((f) => (
-            <line key={f} x1="0" x2={W} y1={H * f} y2={H * f} stroke="var(--border)" strokeDasharray="3 5" vectorEffect="non-scaling-stroke" />
+            <line
+              key={f}
+              x1="0"
+              x2={W}
+              y1={H * f}
+              y2={H * f}
+              stroke="var(--border)"
+              strokeDasharray="3 5"
+              vectorEffect="non-scaling-stroke"
+            />
           ))}
           <path d={area} fill={`url(#${gradientId})`} />
-          <path d={line} fill="none" stroke="var(--accent)" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+          <path
+            d={line}
+            fill="none"
+            stroke="var(--accent)"
+            strokeWidth="2"
+            vectorEffect="non-scaling-stroke"
+            strokeLinejoin="round"
+          />
           {h && <line x1={h[0]} x2={h[0]} y1="0" y2={H} stroke="var(--border-strong)" vectorEffect="non-scaling-stroke" />}
         </svg>
         {h && hover !== null && (
@@ -176,7 +217,8 @@ export function AreaChart({
               className="pointer-events-none absolute -top-1 z-10 -translate-x-1/2 -translate-y-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs whitespace-nowrap shadow-pop"
               style={{ left: `${Math.min(92, Math.max(8, (h[0] / W) * 100))}%` }}
             >
-              <span className="text-muted">{fmt(data[hover].label)}</span> · <b className="tabular-nums">{formatNumber(data[hover].value)}</b>
+              <span className="text-muted">{fmt(data[hover].label)}</span> ·{' '}
+              <b className="tabular-nums">{formatNumber(data[hover].value)}</b>
             </div>
           </>
         )}
@@ -206,7 +248,14 @@ export function Sparkline({ values, className }: { values: number[]; className?:
         </linearGradient>
       </defs>
       <polygon points={`0,${H} ${pts.join(' ')} ${W},${H}`} fill={`url(#${id})`} />
-      <polyline points={pts.join(' ')} fill="none" stroke="var(--accent)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      <polyline
+        points={pts.join(' ')}
+        fill="none"
+        stroke="var(--accent)"
+        strokeWidth="1.5"
+        vectorEffect="non-scaling-stroke"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -220,14 +269,24 @@ export function SegmentBar({ slices, onSelect }: { slices: Slice[]; onSelect?: (
         {total > 0 &&
           slices
             .filter((s) => s.value > 0)
-            .map((s) => <div key={s.label} className="h-full first:rounded-l-full last:rounded-r-full" style={{ width: `${(s.value / total) * 100}%`, background: s.color }} title={`${s.label}: ${formatNumber(s.value)}`} />)}
+            .map((s) => (
+              <div
+                key={s.label}
+                className="h-full first:rounded-l-full last:rounded-r-full"
+                style={{ width: `${(s.value / total) * 100}%`, background: s.color }}
+                title={`${s.label}: ${formatNumber(s.value)}`}
+              />
+            ))}
       </div>
       <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 text-[13px]">
         {slices.map((s) => {
           const Comp = onSelect && s.value > 0 ? 'button' : 'div';
           return (
             <li key={s.label}>
-              <Comp onClick={onSelect ? () => onSelect(s.label) : undefined} className={cn('flex w-full items-center gap-2 text-left', Comp === 'button' && 'rounded-md hover:text-fg')}>
+              <Comp
+                onClick={onSelect ? () => onSelect(s.label) : undefined}
+                className={cn('flex w-full items-center gap-2 text-left', Comp === 'button' && 'rounded-md hover:text-fg')}
+              >
                 <span className="size-2 shrink-0 rounded-full" style={{ background: s.color }} />
                 <span className="min-w-0 flex-1 truncate text-muted">{s.label}</span>
                 <span className="font-medium text-fg tabular-nums">{formatNumber(s.value)}</span>
