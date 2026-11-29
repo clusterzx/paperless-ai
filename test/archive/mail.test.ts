@@ -18,7 +18,10 @@ interface FakeMessage {
 }
 
 class FakeImap {
-  folders = new Map<string, { uidValidity: number; messages: Map<number, FakeMessage> }>([['INBOX', { uidValidity: 7, messages: new Map() }], ['Archived', { uidValidity: 9, messages: new Map() }]]);
+  folders = new Map<string, { uidValidity: number; messages: Map<number, FakeMessage> }>([
+    ['INBOX', { uidValidity: 7, messages: new Map() }],
+    ['Archived', { uidValidity: 9, messages: new Map() }],
+  ]);
   logins: string[] = [];
   /** What the server announces; MOVE and UIDPLUS as most servers do. */
   caps = new Map<string, boolean | number>([
@@ -36,7 +39,10 @@ class FakeImap {
   /** How each folder was opened last (true: EXAMINE, read-only). */
   readOnly = new Map<string, boolean>();
 
-  client(password: string): MailClient {
+  /** Access tokens the server takes (XOAUTH2). */
+  tokens = new Set<string>();
+
+  client(login: { password?: string; accessToken?: string }): MailClient {
     let open = 'INBOX';
     let examined = false;
     const box = () => this.folders.get(open)!;
@@ -46,8 +52,13 @@ class FakeImap {
     };
     return {
       connect: async () => {
-        if (password !== 'imap-secret') throw new Error('Authentication failed');
-        this.logins.push(password);
+        if (login.accessToken !== undefined) {
+          if (!this.tokens.has(login.accessToken)) throw new Error('AUTHENTICATE failed');
+          this.logins.push(`token:${login.accessToken}`);
+          return;
+        }
+        if (login.password !== 'imap-secret') throw new Error('Authentication failed');
+        this.logins.push(login.password);
       },
       mailboxOpen: async (path, options) => {
         open = path;
@@ -79,7 +90,8 @@ class FakeImap {
       // every other message flagged \Deleted.
       messageDelete: async (uid) => {
         writable();
-        if (!this.caps.has('UIDPLUS')) for (const [u, m] of box().messages) if (m.flags.has('\\Deleted')) box().messages.delete(u);
+        if (!this.caps.has('UIDPLUS'))
+          for (const [u, m] of box().messages) if (m.flags.has('\\Deleted')) box().messages.delete(u);
         return box().messages.delete(Number(uid));
       },
       list: async () => [...this.folders.keys()].map((path) => ({ path })),
@@ -89,9 +101,16 @@ class FakeImap {
   }
 }
 
-const image = (width: number, height: number, format: 'png' | 'jpeg' | 'gif' = 'png') => sharp({ create: { width, height, channels: 3, background: '#f4f4f4' } }).toFormat(format).toBuffer();
+const image = (width: number, height: number, format: 'png' | 'jpeg' | 'gif' = 'png') =>
+  sharp({ create: { width, height, channels: 3, background: '#f4f4f4' } })
+    .toFormat(format)
+    .toBuffer();
 
-function message(opts: { from: string; subject: string; attachments: { name: string; data: Buffer; type: string; inline?: boolean }[] }): string {
+function message(opts: {
+  from: string;
+  subject: string;
+  attachments: { name: string; data: Buffer; type: string; inline?: boolean }[];
+}): string {
   const b = 'BOUNDARY42';
   const parts = [
     `From: ${opts.from}`,
@@ -126,7 +145,7 @@ beforeEach(async () => {
   h = await createHarness({ archive: 'builtin' });
   cookie = await h.login();
   imap = new FakeImap();
-  (h.ctx.archive() as LocalBackend).mail.clientFactory = (a) => imap.client(a.password);
+  (h.ctx.archive() as LocalBackend).mail.clientFactory = (a) => imap.client(a);
 });
 afterEach(() => h.close());
 
@@ -136,10 +155,34 @@ describe('e-mail intake', () => {
   it('stores the e-mail itself when a rule says so – always, or only without an attachment that is a document', async () => {
     const lib = local().ensureDefaultLibrary();
     imap.add(message({ from: 'bank@example.com', subject: 'Kontoauszug März', attachments: [] }));
-    imap.add(message({ from: 'bank@example.com', subject: 'Rechnung', attachments: [{ name: 'r.pdf', data: makePdf([['Rechnung der Bank']]), type: 'application/pdf' }] }));
-    imap.add(message({ from: 'verein@example.com', subject: 'Protokoll: Sitzung 3/2025', attachments: [{ name: 'p.pdf', data: makePdf([['Protokoll der Sitzung']]), type: 'application/pdf' }] }));
+    imap.add(
+      message({
+        from: 'bank@example.com',
+        subject: 'Rechnung',
+        attachments: [{ name: 'r.pdf', data: makePdf([['Rechnung der Bank']]), type: 'application/pdf' }],
+      }),
+    );
+    imap.add(
+      message({
+        from: 'verein@example.com',
+        subject: 'Protokoll: Sitzung 3/2025',
+        attachments: [{ name: 'p.pdf', data: makePdf([['Protokoll der Sitzung']]), type: 'application/pdf' }],
+      }),
+    );
     // An Office document without the converter is left out (not refused) – the e-mail is kept instead.
-    imap.add(message({ from: 'chef@example.com', subject: 'Vertrag', attachments: [{ name: 'vertrag.docx', data: makeDocx(['Vertrag']), type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }] }));
+    imap.add(
+      message({
+        from: 'chef@example.com',
+        subject: 'Vertrag',
+        attachments: [
+          {
+            name: 'vertrag.docx',
+            data: makeDocx(['Vertrag']),
+            type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          },
+        ],
+      }),
+    );
     const account = (
       await h.inject({
         method: 'POST',
@@ -161,7 +204,9 @@ describe('e-mail intake', () => {
     expect(account.rules[0].storeMail).toBe('no_attachments');
     const check = await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } });
     expect(check.json()).toMatchObject({ messages: 4, stored: 5, errors: [] });
-    const docs = h.ctx.db.prepare("SELECT id, title, original_filename, mime_type FROM lib_documents WHERE source = 'mail' ORDER BY id").all() as { id: number; title: string; original_filename: string; mime_type: string }[];
+    const docs = h.ctx.db
+      .prepare("SELECT id, title, original_filename, mime_type FROM lib_documents WHERE source = 'mail' ORDER BY id")
+      .all() as { id: number; title: string; original_filename: string; mime_type: string }[];
     expect(docs.map((d) => [d.original_filename, d.title, d.mime_type])).toEqual([
       ['Kontoauszug März.eml', 'Kontoauszug März', 'message/rfc822'],
       ['r.pdf', 'r', 'application/pdf'],
@@ -184,9 +229,27 @@ describe('e-mail intake', () => {
   it('stores attachments once, applies rules and marks or moves the messages', async () => {
     const lib = local().ensureDefaultLibrary();
     const invoice = makePdf([['Rechnung 2024-11 der Stadtwerke']]);
-    const u1 = imap.add(message({ from: 'Stadtwerke <rechnung@stadtwerke.example>', subject: 'Ihre Rechnung', attachments: [{ name: 'rechnung.pdf', data: invoice, type: 'application/pdf' }] }));
-    const u2 = imap.add(message({ from: 'newsletter@shop.example', subject: 'Angebote', attachments: [{ name: 'flyer.pdf', data: makePdf([['Angebote der Woche']]), type: 'application/pdf' }] }));
-    const u3 = imap.add(message({ from: 'Oma <oma@example.com>', subject: 'Fotos', attachments: [{ name: 'logo.png', data: Buffer.from('89504e470d0a1a0a0000', 'hex'), type: 'image/png', inline: true }] }));
+    const u1 = imap.add(
+      message({
+        from: 'Stadtwerke <rechnung@stadtwerke.example>',
+        subject: 'Ihre Rechnung',
+        attachments: [{ name: 'rechnung.pdf', data: invoice, type: 'application/pdf' }],
+      }),
+    );
+    const u2 = imap.add(
+      message({
+        from: 'newsletter@shop.example',
+        subject: 'Angebote',
+        attachments: [{ name: 'flyer.pdf', data: makePdf([['Angebote der Woche']]), type: 'application/pdf' }],
+      }),
+    );
+    const u3 = imap.add(
+      message({
+        from: 'Oma <oma@example.com>',
+        subject: 'Fotos',
+        attachments: [{ name: 'logo.png', data: Buffer.from('89504e470d0a1a0a0000', 'hex'), type: 'image/png', inline: true }],
+      }),
+    );
 
     const created = await h.inject({
       method: 'POST',
@@ -209,7 +272,9 @@ describe('e-mail intake', () => {
     const account = created.json() as MailAccountInfo;
     // The password is stored encrypted and never sent back.
     expect(created.body).not.toContain('imap-secret');
-    const stored = h.ctx.db.prepare('SELECT password_enc FROM intake_mail_accounts WHERE id = ?').get(account.id) as { password_enc: string };
+    const stored = h.ctx.db.prepare('SELECT password_enc FROM intake_mail_accounts WHERE id = ?').get(account.id) as {
+      password_enc: string;
+    };
     expect(stored.password_enc.startsWith('v1:')).toBe(true);
     expect(stored.password_enc).not.toContain('imap-secret');
 
@@ -218,7 +283,10 @@ describe('e-mail intake', () => {
     await h.engine.drain();
     await h.workflows.drain();
 
-    const docs = h.ctx.db.prepare("SELECT id, original_filename, source FROM lib_documents WHERE source = 'mail'").all() as { id: number; original_filename: string }[];
+    const docs = h.ctx.db.prepare("SELECT id, original_filename, source FROM lib_documents WHERE source = 'mail'").all() as {
+      id: number;
+      original_filename: string;
+    }[];
     expect(docs.map((d) => d.original_filename)).toEqual(['rechnung.pdf']);
     const meta = h.ctx.metadata(lib);
     await meta.snapshot(true);
@@ -235,7 +303,18 @@ describe('e-mail intake', () => {
 
     // A rebuilt folder (new UIDVALIDITY) is read again – the intake references prevent duplicates.
     imap.folders.get('Archived')!.messages.delete(u1);
-    imap.folders.get('INBOX')!.messages.set(u1, { source: Buffer.from(message({ from: 'Stadtwerke <rechnung@stadtwerke.example>', subject: 'Ihre Rechnung', attachments: [{ name: 'rechnung.pdf', data: invoice, type: 'application/pdf' }] })), flags: new Set() });
+    imap.folders
+      .get('INBOX')!
+      .messages.set(u1, {
+        source: Buffer.from(
+          message({
+            from: 'Stadtwerke <rechnung@stadtwerke.example>',
+            subject: 'Ihre Rechnung',
+            attachments: [{ name: 'rechnung.pdf', data: invoice, type: 'application/pdf' }],
+          }),
+        ),
+        flags: new Set(),
+      });
     imap.folders.get('INBOX')!.uidValidity = 8;
     await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } });
     expect((h.ctx.db.prepare("SELECT COUNT(*) AS c FROM lib_documents WHERE source = 'mail'").get() as { c: number }).c).toBe(1);
@@ -246,19 +325,43 @@ describe('e-mail intake', () => {
     imap.caps.clear(); // an old server: neither MOVE nor UIDPLUS
     // Flagged \Deleted by another mail client and not purged yet – a plain EXPUNGE would remove it.
     const other = imap.add(message({ from: 'a@example.com', subject: 'Alt', attachments: [] }), 'INBOX', ['\\Deleted']);
-    const u1 = imap.add(message({ from: 'b@example.com', subject: 'Rechnung', attachments: [{ name: 'a.pdf', data: makePdf([['Rechnung Nummer eins']]), type: 'application/pdf' }] }));
+    const u1 = imap.add(
+      message({
+        from: 'b@example.com',
+        subject: 'Rechnung',
+        attachments: [{ name: 'a.pdf', data: makePdf([['Rechnung Nummer eins']]), type: 'application/pdf' }],
+      }),
+    );
     const account = (
-      await h.inject({ method: 'POST', url: `/api/libraries/${lib}/intake/mail`, headers: { cookie }, payload: { name: 'Alt', host: 'h', username: 'u', password: 'imap-secret', after: 'delete' } })
+      await h.inject({
+        method: 'POST',
+        url: `/api/libraries/${lib}/intake/mail`,
+        headers: { cookie },
+        payload: { name: 'Alt', host: 'h', username: 'u', password: 'imap-secret', after: 'delete' },
+      })
     ).json() as MailAccountInfo;
-    expect((await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } })).json()).toMatchObject({ stored: 1, errors: [] });
+    expect(
+      (await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } })).json(),
+    ).toMatchObject({ stored: 1, errors: [] });
     const inbox = imap.folders.get('INBOX')!.messages;
     expect([...inbox.keys()].sort()).toEqual([other, u1]);
     expect([...inbox.get(u1)!.flags].sort()).toEqual(['\\Deleted', '\\Seen']);
     expect([...inbox.get(other)!.flags]).toEqual(['\\Deleted']);
 
     // Moving falls back to marking as read, and the account says why.
-    await h.inject({ method: 'PUT', url: `/api/intake/mail/${account.id}`, headers: { cookie }, payload: { name: 'Alt', host: 'h', username: 'u', password: '', after: 'move', afterFolder: 'Archived' } });
-    const u2 = imap.add(message({ from: 'c@example.com', subject: 'Brief', attachments: [{ name: 'b.pdf', data: makePdf([['Ein zweiter Brief']]), type: 'application/pdf' }] }));
+    await h.inject({
+      method: 'PUT',
+      url: `/api/intake/mail/${account.id}`,
+      headers: { cookie },
+      payload: { name: 'Alt', host: 'h', username: 'u', password: '', after: 'move', afterFolder: 'Archived' },
+    });
+    const u2 = imap.add(
+      message({
+        from: 'c@example.com',
+        subject: 'Brief',
+        attachments: [{ name: 'b.pdf', data: makePdf([['Ein zweiter Brief']]), type: 'application/pdf' }],
+      }),
+    );
     const moved = (await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } })).json();
     expect(moved.stored).toBe(1);
     expect(moved.errors[0]).toContain('cannot move');
@@ -268,16 +371,34 @@ describe('e-mail intake', () => {
 
     // With UIDPLUS the message is deleted – and only that one.
     imap.caps.set('UIDPLUS', true);
-    await h.inject({ method: 'PUT', url: `/api/intake/mail/${account.id}`, headers: { cookie }, payload: { name: 'Alt', host: 'h', username: 'u', password: '', after: 'delete' } });
-    const u3 = imap.add(message({ from: 'd@example.com', subject: 'Drei', attachments: [{ name: 'c.pdf', data: makePdf([['Das dritte Schreiben']]), type: 'application/pdf' }] }));
-    expect((await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } })).json()).toMatchObject({ stored: 1, errors: [] });
+    await h.inject({
+      method: 'PUT',
+      url: `/api/intake/mail/${account.id}`,
+      headers: { cookie },
+      payload: { name: 'Alt', host: 'h', username: 'u', password: '', after: 'delete' },
+    });
+    const u3 = imap.add(
+      message({
+        from: 'd@example.com',
+        subject: 'Drei',
+        attachments: [{ name: 'c.pdf', data: makePdf([['Das dritte Schreiben']]), type: 'application/pdf' }],
+      }),
+    );
+    expect(
+      (await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } })).json(),
+    ).toMatchObject({ stored: 1, errors: [] });
     expect(inbox.has(u3)).toBe(false);
     expect([...inbox.keys()].sort()).toEqual([other, u1, u2]);
   });
 
   it('tells logos, icons and embedded pictures from documents by their size', async () => {
     const att = async (data: Buffer, opts: { related?: boolean; inline?: boolean } = {}) =>
-      isMailDecoration({ content: data, size: data.length, related: opts.related ?? false, contentDisposition: opts.inline ? 'inline' : 'attachment' });
+      isMailDecoration({
+        content: data,
+        size: data.length,
+        related: opts.related ?? false,
+        contentDisposition: opts.inline ? 'inline' : 'attachment',
+      });
     // Decoration: icons, avatars, tracking pixels, banners – also when sent as real attachments (Outlook).
     expect(await att(await image(96, 96))).toBe(true);
     expect(await att(await image(1, 1, 'gif'))).toBe(true);
@@ -306,9 +427,20 @@ describe('e-mail intake', () => {
         ],
       }),
     );
-    const account = (await h.inject({ method: 'POST', url: `/api/libraries/${lib}/intake/mail`, headers: { cookie }, payload: { name: 'K', host: 'h', username: 'u', password: 'imap-secret' } })).json() as MailAccountInfo;
-    expect((await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } })).json()).toMatchObject({ stored: 1, errors: [] });
-    const docs = h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail'").all() as { original_filename: string }[];
+    const account = (
+      await h.inject({
+        method: 'POST',
+        url: `/api/libraries/${lib}/intake/mail`,
+        headers: { cookie },
+        payload: { name: 'K', host: 'h', username: 'u', password: 'imap-secret' },
+      })
+    ).json() as MailAccountInfo;
+    expect(
+      (await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } })).json(),
+    ).toMatchObject({ stored: 1, errors: [] });
+    const docs = h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail'").all() as {
+      original_filename: string;
+    }[];
     expect(docs.map((d) => d.original_filename)).toEqual(['IMG_1234.jpg']);
   });
 
@@ -326,32 +458,73 @@ describe('e-mail intake', () => {
 
   it('tests the connection, keeps the password on updates and reports errors on the account', async () => {
     const lib = local().ensureDefaultLibrary();
-    const bad = await h.inject({ method: 'POST', url: '/api/intake/mail/test', headers: { cookie }, payload: { host: 'imap.example.com', username: 'x', password: 'wrong' } });
+    const bad = await h.inject({
+      method: 'POST',
+      url: '/api/intake/mail/test',
+      headers: { cookie },
+      payload: { host: 'imap.example.com', username: 'x', password: 'wrong' },
+    });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error).toContain('Authentication failed');
-    const ok = await h.inject({ method: 'POST', url: '/api/intake/mail/test', headers: { cookie }, payload: { host: 'imap.example.com', username: 'x', password: 'imap-secret' } });
+    const ok = await h.inject({
+      method: 'POST',
+      url: '/api/intake/mail/test',
+      headers: { cookie },
+      payload: { host: 'imap.example.com', username: 'x', password: 'imap-secret' },
+    });
     expect(ok.json()).toEqual({ folders: ['INBOX', 'Archived'] });
 
-    const account = (await h.inject({ method: 'POST', url: `/api/libraries/${lib}/intake/mail`, headers: { cookie }, payload: { name: 'A', host: 'h', username: 'u', password: 'imap-secret' } })).json() as MailAccountInfo;
-    const upd = await h.inject({ method: 'PUT', url: `/api/intake/mail/${account.id}`, headers: { cookie }, payload: { name: 'B', host: 'h', username: 'u', password: '' } });
+    const account = (
+      await h.inject({
+        method: 'POST',
+        url: `/api/libraries/${lib}/intake/mail`,
+        headers: { cookie },
+        payload: { name: 'A', host: 'h', username: 'u', password: 'imap-secret' },
+      })
+    ).json() as MailAccountInfo;
+    const upd = await h.inject({
+      method: 'PUT',
+      url: `/api/intake/mail/${account.id}`,
+      headers: { cookie },
+      payload: { name: 'B', host: 'h', username: 'u', password: '' },
+    });
     expect(upd.json().name).toBe('B');
-    expect((await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } })).json().errors).toEqual([]);
+    expect(
+      (await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } })).json().errors,
+    ).toEqual([]);
 
     // A wrong password is shown on the account.
-    await h.inject({ method: 'PUT', url: `/api/intake/mail/${account.id}`, headers: { cookie }, payload: { name: 'B', host: 'h', username: 'u', password: 'nope' } });
+    await h.inject({
+      method: 'PUT',
+      url: `/api/intake/mail/${account.id}`,
+      headers: { cookie },
+      payload: { name: 'B', host: 'h', username: 'u', password: 'nope' },
+    });
     await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } });
-    const list = (await h.inject({ method: 'GET', url: `/api/libraries/${lib}/intake/mail`, headers: { cookie } })).json() as MailAccountInfo[];
+    const list = (
+      await h.inject({ method: 'GET', url: `/api/libraries/${lib}/intake/mail`, headers: { cookie } })
+    ).json() as MailAccountInfo[];
     expect(list[0].lastError).toContain('Authentication failed');
   });
 });
 
 describe('e-mail intake: failures, only new mails, several libraries', () => {
   const createAccount = async (lib: number, extra: Record<string, unknown> = {}) => {
-    const res = await h.inject({ method: 'POST', url: `/api/libraries/${lib}/intake/mail`, headers: { cookie }, payload: { name: 'M', host: 'h', username: 'u', password: 'imap-secret', after: 'delete', ...extra } });
+    const res = await h.inject({
+      method: 'POST',
+      url: `/api/libraries/${lib}/intake/mail`,
+      headers: { cookie },
+      payload: { name: 'M', host: 'h', username: 'u', password: 'imap-secret', after: 'delete', ...extra },
+    });
     expect(res.statusCode, res.body).toBe(200);
     return res.json() as MailAccountInfo;
   };
-  const check = async (id: number) => (await h.inject({ method: 'POST', url: `/api/intake/mail/${id}/check`, headers: { cookie } })).json() as { messages: number; stored: number; errors: string[] };
+  const check = async (id: number) =>
+    (await h.inject({ method: 'POST', url: `/api/intake/mail/${id}/check`, headers: { cookie } })).json() as {
+      messages: number;
+      stored: number;
+      errors: string[];
+    };
   const two = (a: Buffer, b: Buffer) =>
     message({
       from: 'x@example.com',
@@ -385,7 +558,11 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     const second = await check(account.id);
     expect(second.errors).toEqual([]);
     expect(imap.folders.get('INBOX')!.messages.has(uid)).toBe(false);
-    const files = (h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail' ORDER BY original_filename").all() as { original_filename: string }[]).map((d) => d.original_filename);
+    const files = (
+      h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail' ORDER BY original_filename").all() as {
+        original_filename: string;
+      }[]
+    ).map((d) => d.original_filename);
     expect(files).toEqual(['one.pdf', 'two.pdf']);
   });
 
@@ -401,25 +578,50 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     const msg = imap.folders.get('INBOX')!.messages.get(uid)!;
     expect(msg).toBeDefined();
     expect([...msg.flags]).toEqual([]); // untouched: still unread
-    expect((h.ctx.db.prepare('SELECT last_error FROM intake_mail_accounts WHERE id = ?').get(account.id) as { last_error: string }).last_error).toMatch(/left in the mailbox/);
+    expect(
+      (h.ctx.db.prepare('SELECT last_error FROM intake_mail_accounts WHERE id = ?').get(account.id) as { last_error: string })
+        .last_error,
+    ).toMatch(/left in the mailbox/);
   });
 
   it('reads only messages that arrive later with "only new e-mails"', async () => {
     const lib = local().ensureDefaultLibrary();
-    const old = imap.add(message({ from: 'a@example.com', subject: 'Alt', attachments: [{ name: 'old.pdf', data: makePdf([['Alte Rechnung']]), type: 'application/pdf' }] }));
+    const old = imap.add(
+      message({
+        from: 'a@example.com',
+        subject: 'Alt',
+        attachments: [{ name: 'old.pdf', data: makePdf([['Alte Rechnung']]), type: 'application/pdf' }],
+      }),
+    );
     const account = await createAccount(lib, { skipExisting: true });
     expect(account.skipExisting).toBe(true);
     expect(await check(account.id)).toMatchObject({ messages: 0, stored: 0 });
     expect(imap.folders.get('INBOX')!.messages.has(old)).toBe(true);
-    imap.add(message({ from: 'a@example.com', subject: 'Neu', attachments: [{ name: 'new.pdf', data: makePdf([['Neue Rechnung']]), type: 'application/pdf' }] }));
+    imap.add(
+      message({
+        from: 'a@example.com',
+        subject: 'Neu',
+        attachments: [{ name: 'new.pdf', data: makePdf([['Neue Rechnung']]), type: 'application/pdf' }],
+      }),
+    );
     expect(await check(account.id)).toMatchObject({ messages: 1, stored: 1 });
-    const files = (h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail'").all() as { original_filename: string }[]).map((d) => d.original_filename);
+    const files = (
+      h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail'").all() as {
+        original_filename: string;
+      }[]
+    ).map((d) => d.original_filename);
     expect(files).toEqual(['new.pdf']);
   });
 
   it('leaves messages untouched when asked – unread, in their folder – and reads each one once', async () => {
     const lib = local().ensureDefaultLibrary();
-    const first = imap.add(message({ from: 'a@example.com', subject: 'Rechnung', attachments: [{ name: 'r1.pdf', data: makePdf([['Rechnung eins']]), type: 'application/pdf' }] }));
+    const first = imap.add(
+      message({
+        from: 'a@example.com',
+        subject: 'Rechnung',
+        attachments: [{ name: 'r1.pdf', data: makePdf([['Rechnung eins']]), type: 'application/pdf' }],
+      }),
+    );
     const account = await createAccount(lib, { after: 'leave' });
     expect(account.after).toBe('leave');
     expect(await check(account.id)).toMatchObject({ messages: 1, stored: 1, errors: [] });
@@ -428,37 +630,84 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     expect(imap.folders.get('INBOX')!.messages.get(first)!.flags.size).toBe(0);
     // The next check reads only what is new.
     expect(await check(account.id)).toMatchObject({ messages: 0, stored: 0 });
-    const second = imap.add(message({ from: 'a@example.com', subject: 'Noch eine', attachments: [{ name: 'r2.pdf', data: makePdf([['Rechnung zwei']]), type: 'application/pdf' }] }));
+    const second = imap.add(
+      message({
+        from: 'a@example.com',
+        subject: 'Noch eine',
+        attachments: [{ name: 'r2.pdf', data: makePdf([['Rechnung zwei']]), type: 'application/pdf' }],
+      }),
+    );
     expect(await check(account.id)).toMatchObject({ messages: 1, stored: 1 });
     expect(imap.folders.get('INBOX')!.messages.get(second)!.flags.size).toBe(0);
-    const files = (h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail' ORDER BY id").all() as { original_filename: string }[]).map((d) => d.original_filename);
+    const files = (
+      h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail' ORDER BY id").all() as {
+        original_filename: string;
+      }[]
+    ).map((d) => d.original_filename);
     expect(files).toEqual(['r1.pdf', 'r2.pdf']);
     // The other choices still open the folder for changes.
-    await h.inject({ method: 'PUT', url: `/api/intake/mail/${account.id}`, headers: { cookie }, payload: { name: 'M', host: 'h', username: 'u', password: '', after: 'seen' } });
-    imap.add(message({ from: 'a@example.com', subject: 'Dritte', attachments: [{ name: 'r3.pdf', data: makePdf([['Rechnung drei']]), type: 'application/pdf' }] }));
+    await h.inject({
+      method: 'PUT',
+      url: `/api/intake/mail/${account.id}`,
+      headers: { cookie },
+      payload: { name: 'M', host: 'h', username: 'u', password: '', after: 'seen' },
+    });
+    imap.add(
+      message({
+        from: 'a@example.com',
+        subject: 'Dritte',
+        attachments: [{ name: 'r3.pdf', data: makePdf([['Rechnung drei']]), type: 'application/pdf' }],
+      }),
+    );
     expect(await check(account.id)).toMatchObject({ stored: 1, errors: [] });
     expect(imap.readOnly.get('INBOX')).toBe(false);
   });
 
   it('sends messages to other libraries by rule, with one account per mailbox', async () => {
     const lib = local().ensureDefaultLibrary();
-    const family = (await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name: 'Family' } })).json() as { id: number };
-    imap.add(message({ from: 'kita@example.com', subject: 'Elternbrief', attachments: [{ name: 'kita.pdf', data: makePdf([['Elternbrief der Kita']]), type: 'application/pdf' }] }));
-    imap.add(message({ from: 'shop@example.com', subject: 'Rechnung', attachments: [{ name: 'shop.pdf', data: makePdf([['Rechnung vom Shop']]), type: 'application/pdf' }] }));
+    const family = (
+      await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name: 'Family' } })
+    ).json() as { id: number };
+    imap.add(
+      message({
+        from: 'kita@example.com',
+        subject: 'Elternbrief',
+        attachments: [{ name: 'kita.pdf', data: makePdf([['Elternbrief der Kita']]), type: 'application/pdf' }],
+      }),
+    );
+    imap.add(
+      message({
+        from: 'shop@example.com',
+        subject: 'Rechnung',
+        attachments: [{ name: 'shop.pdf', data: makePdf([['Rechnung vom Shop']]), type: 'application/pdf' }],
+      }),
+    );
     const account = await createAccount(lib, { after: 'seen', rules: [{ from: 'kita@', libraryId: family.id }] });
     expect(account.rules[0].libraryId).toBe(family.id);
     expect(await check(account.id)).toMatchObject({ stored: 2, errors: [] });
-    const rows = h.ctx.db.prepare("SELECT original_filename AS file, library_id FROM lib_documents WHERE source = 'mail' ORDER BY original_filename").all();
+    const rows = h.ctx.db
+      .prepare("SELECT original_filename AS file, library_id FROM lib_documents WHERE source = 'mail' ORDER BY original_filename")
+      .all();
     expect(rows).toEqual([
       { file: 'kita.pdf', library_id: family.id },
       { file: 'shop.pdf', library_id: lib },
     ]);
     // A second account on the same mailbox would take the messages away from the first one.
-    const dup = await h.inject({ method: 'POST', url: `/api/libraries/${family.id}/intake/mail`, headers: { cookie }, payload: { name: 'Dup', host: 'H', username: 'U', password: 'imap-secret' } });
+    const dup = await h.inject({
+      method: 'POST',
+      url: `/api/libraries/${family.id}/intake/mail`,
+      headers: { cookie },
+      payload: { name: 'Dup', host: 'H', username: 'U', password: 'imap-secret' },
+    });
     expect(dup.statusCode).toBe(400);
     expect(dup.json().error).toMatch(/connected already/);
     // A rule naming a library that does not exist is refused.
-    const bad = await h.inject({ method: 'PUT', url: `/api/intake/mail/${account.id}`, headers: { cookie }, payload: { name: 'M', host: 'h', username: 'u', rules: [{ from: 'x', libraryId: 999 }] } });
+    const bad = await h.inject({
+      method: 'PUT',
+      url: `/api/intake/mail/${account.id}`,
+      headers: { cookie },
+      payload: { name: 'M', host: 'h', username: 'u', rules: [{ from: 'x', libraryId: 999 }] },
+    });
     expect(bad.statusCode).toBe(400);
   });
 });

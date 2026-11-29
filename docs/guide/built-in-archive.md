@@ -53,6 +53,7 @@ data/folders/Taxes/2024/Tax office – Assessment 2023.pdf
 | `PAPERLESS_AI_FOLDER_VIEW_TEMPLATE` (or `PAPERLESS_FILENAME_FORMAT`) | template of the folder view |
 | `PAPERLESS_AI_CONSUME_POLL` | seconds between two looks at the watch folders (default `10`) |
 | `PAPERLESS_AI_MAIL_POLL` | minutes between two checks of the e-mail accounts (default `5`) |
+| `PAPERLESS_AI_MAIL_OAUTH_MICROSOFT_CLIENT_ID`, `_CLIENT_SECRET`, `_TENANT` / `PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_ID`, `_CLIENT_SECRET` | apps for the [e-mail sign-in with Microsoft or Google](intake.md#e-mail-sign-in-with-microsoft-or-google) |
 | `PAPERLESS_AI_MAX_UPLOAD_MB` | largest file (default `200`) |
 | `PAPERLESS_AI_OFFICE` | `true`: accept Office documents (downloads the [converter](#office-documents) on first start) |
 | `PAPERLESS_AI_OFFICE_IDLE_MINUTES` | minutes without a conversion before LibreOffice is unloaded (default `5`); `0` keeps it loaded |

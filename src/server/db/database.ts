@@ -421,7 +421,8 @@ const MIGRATIONS: Migration[] = [
       const fts = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'lib_fts'").get() as { sql: string } | undefined;
       if (fts && !fts.sql.includes("prefix = '3 4'")) {
         db.exec(`DROP TABLE lib_fts; ${LIB_FTS};`);
-        if (db.prepare('SELECT 1 FROM lib_documents LIMIT 1').get()) db.prepare("INSERT OR REPLACE INTO kv (key, value) VALUES ('archive.fts_rebuild', 'true')").run();
+        if (db.prepare('SELECT 1 FROM lib_documents LIMIT 1').get())
+          db.prepare("INSERT OR REPLACE INTO kv (key, value) VALUES ('archive.fts_rebuild', 'true')").run();
       }
     },
   },
@@ -440,7 +441,10 @@ const MIGRATIONS: Migration[] = [
     name: 'import from Paperless-ngx with new ids',
     // The id of the imported document in the built-in archive when it differs from the ngx id
     // (an import into an archive with documents of its own); NULL = the same id.
-    up: (db) => db.exec('ALTER TABLE migration_items ADD COLUMN local_id INTEGER; CREATE UNIQUE INDEX migration_items_local ON migration_items(local_id) WHERE local_id IS NOT NULL;'),
+    up: (db) =>
+      db.exec(
+        'ALTER TABLE migration_items ADD COLUMN local_id INTEGER; CREATE UNIQUE INDEX migration_items_local ON migration_items(local_id) WHERE local_id IS NOT NULL;',
+      ),
   },
   {
     version: 17,
@@ -590,6 +594,17 @@ const MIGRATIONS: Migration[] = [
         CREATE INDEX lib_notes_document ON lib_document_notes(document_id, id);
       `),
   },
+  {
+    version: 25,
+    name: 'e-mail accounts with OAuth',
+    up: (db) =>
+      db.exec(`
+        -- password, or microsoft / google (OAuth, XOAUTH2)
+        ALTER TABLE intake_mail_accounts ADD COLUMN auth TEXT NOT NULL DEFAULT 'password';
+        -- refresh and access token (encrypted like the password)
+        ALTER TABLE intake_mail_accounts ADD COLUMN oauth_enc TEXT;
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {
@@ -712,9 +727,13 @@ export function importLegacyDatabase(db: Db, legacyFile: string): boolean {
           `INSERT INTO usage (created_at, feature, document_id, prompt_tokens, completion_tokens, total_tokens)
            VALUES (?, 'process', ?, ?, ?, ?)`,
         );
-        for (const m of all<{ document_id: number; promptTokens: number; completionTokens: number; totalTokens: number; created_at: string }>(
-          'SELECT * FROM openai_metrics',
-        )) {
+        for (const m of all<{
+          document_id: number;
+          promptTokens: number;
+          completionTokens: number;
+          totalTokens: number;
+          created_at: string;
+        }>('SELECT * FROM openai_metrics')) {
           insert.run(sqliteDate(m.created_at), m.document_id, m.promptTokens ?? 0, m.completionTokens ?? 0, m.totalTokens ?? 0);
           counts.usage++;
         }

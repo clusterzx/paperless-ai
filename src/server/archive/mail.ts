@@ -14,6 +14,7 @@ import { detectType, extensionFor, kindOf } from './formats.js';
 import { SYSTEM_SCOPE } from '../access/scope.js';
 import { open as openSecret, seal } from '../util/secretBox.js';
 import { describeError } from '../util/http.js';
+import { OAuthError, PROVIDERS, refreshTokens, type OAuthProvider, type OAuthTokens } from './mailOAuth.js';
 import { logger } from '../logger.js';
 
 const log = logger.child({ module: 'mail' });
@@ -42,7 +43,12 @@ export interface MailAccountRow {
   port: number;
   security: 'tls' | 'starttls' | 'none';
   username: string;
+  /** Empty for accounts that sign in with OAuth. */
   password_enc: string;
+  /** How the account signs in: a password, or OAuth with Microsoft or Google (XOAUTH2). */
+  auth: 'password' | OAuthProvider;
+  /** The OAuth tokens (sealed JSON) once the account is connected. */
+  oauth_enc: string | null;
   folders: string;
   rules: string;
   after: 'seen' | 'move' | 'delete' | 'leave';
@@ -58,7 +64,10 @@ export interface MailAccountRow {
 /** The part of an IMAP client the watcher needs (imapflow; a fake in tests). */
 export interface MailClient {
   connect(): Promise<void>;
-  mailboxOpen(path: string, options?: { readOnly?: boolean }): Promise<{ uidValidity: bigint | number; exists: number; uidNext?: number }>;
+  mailboxOpen(
+    path: string,
+    options?: { readOnly?: boolean },
+  ): Promise<{ uidValidity: bigint | number; exists: number; uidNext?: number }>;
   search(query: { uid: string }, options: { uid: true }): Promise<number[] | false | undefined>;
   fetchOne(uid: string, query: { source: true }, options: { uid: true }): Promise<{ source?: Buffer } | false>;
   messageFlagsAdd(uid: string, flags: string[], options: { uid: true }): Promise<boolean>;
@@ -81,7 +90,17 @@ export function safeRemoval(client: Pick<MailClient, 'capabilities'>): { move: b
   return { move: caps.has('MOVE') || caps.has('UIDPLUS'), delete: caps.has('UIDPLUS') };
 }
 
-export type MailClientFactory = (account: { host: string; port: number; security: MailAccountRow['security']; username: string; password: string }) => MailClient;
+/** How a client signs in: a password, or an OAuth access token (XOAUTH2). */
+export interface MailLogin {
+  host: string;
+  port: number;
+  security: MailAccountRow['security'];
+  username: string;
+  password?: string;
+  accessToken?: string;
+}
+
+export type MailClientFactory = (account: MailLogin) => MailClient;
 
 export const imapClient: MailClientFactory = (a) =>
   new ImapFlow({
@@ -89,12 +108,14 @@ export const imapClient: MailClientFactory = (a) =>
     port: a.port,
     secure: a.security === 'tls',
     doSTARTTLS: a.security === 'starttls' ? true : a.security === 'none' ? false : undefined,
-    auth: { user: a.username, pass: a.password },
+    auth: a.accessToken ? { user: a.username, accessToken: a.accessToken } : { user: a.username, pass: a.password ?? '' },
     logger: false,
     connectionTimeout: 30_000,
   }) as unknown as MailClient;
 
 const MAX_PER_RUN = 200;
+/** An access token is renewed when it ends within this time. */
+const RENEW_BEFORE_MS = 2 * 60_000;
 
 /**
  * Whether an image attachment is decoration of the mail rather than a document: logos, icons,
@@ -106,7 +127,9 @@ const MAX_PER_RUN = 200;
  *   (longer side >= 1500 px). Photos sent from phones are "inline" but not related, so they stay.
  * Without sharp the dimensions are unknown: embedded pictures below 200 KB and any below 10 KB.
  */
-export async function isMailDecoration(att: Pick<Attachment, 'content' | 'size' | 'contentDisposition' | 'related'>): Promise<boolean> {
+export async function isMailDecoration(
+  att: Pick<Attachment, 'content' | 'size' | 'contentDisposition' | 'related'>,
+): Promise<boolean> {
   const dims = await imageSize(att.content);
   if (!dims) return att.size < 10_000 || ((att.related || att.contentDisposition === 'inline') && att.size < 200_000);
   const long = Math.max(dims.width, dims.height);
@@ -129,6 +152,8 @@ export class MailWatcher {
   private lastRunAt = 0;
   /** Replaced by tests. */
   clientFactory: MailClientFactory = imapClient;
+  /** Renewals of access tokens under way (one per account, also when checks overlap). */
+  private renewing = new Map<number, Promise<string>>();
 
   constructor(private readonly backend: LocalBackend) {}
 
@@ -167,10 +192,66 @@ export class MailWatcher {
     return seal(password, this.ctx.cfg.security.jwtSecret, 'mail');
   }
 
+  /** The OAuth tokens of an account (null: not connected, or the instance secret changed). */
+  tokens(row: Pick<MailAccountRow, 'oauth_enc'>): OAuthTokens | null {
+    if (!row.oauth_enc) return null;
+    const json = openSecret(row.oauth_enc, this.ctx.cfg.security.jwtSecret, 'mail-oauth');
+    if (json === null) return null;
+    try {
+      return JSON.parse(json) as OAuthTokens;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Keep the tokens of a connected account (sealed with the instance secret). */
+  storeTokens(accountId: number, tokens: OAuthTokens): void {
+    this.ctx.db
+      .prepare('UPDATE intake_mail_accounts SET oauth_enc = ? WHERE id = ?')
+      .run(seal(JSON.stringify(tokens), this.ctx.cfg.security.jwtSecret, 'mail-oauth'), accountId);
+  }
+
+  /** How an account signs in now: its password, or a valid access token (renewed when it is about to end). */
+  async login(row: MailAccountRow): Promise<MailLogin> {
+    const base = { host: row.host, port: row.port, security: row.security, username: row.username };
+    if (row.auth !== 'microsoft' && row.auth !== 'google') return { ...base, password: this.password(row) };
+    return { ...base, accessToken: await this.accessToken(row) };
+  }
+
+  private async accessToken(row: MailAccountRow): Promise<string> {
+    const label = PROVIDERS[row.auth as OAuthProvider].label;
+    const tokens = this.tokens(row);
+    if (!tokens) throw new Error(`Not connected – sign in with ${label} (Libraries → E-mail accounts → Connect)`);
+    if (tokens.expiresAt - Date.now() > RENEW_BEFORE_MS) return tokens.accessToken;
+    const pending = this.renewing.get(row.id);
+    if (pending) return pending;
+    const renew = (async () => {
+      try {
+        const next = await refreshTokens(this.ctx.cfg, row.auth as OAuthProvider, tokens.refreshToken);
+        this.storeTokens(row.id, { ...next, email: next.email ?? tokens.email });
+        return next.accessToken;
+      } catch (err) {
+        if (err instanceof OAuthError && err.signInAgain)
+          throw new Error(`The sign-in with ${label} has ended or was revoked – connect the account again (${err.message})`, {
+            cause: err,
+          });
+        throw err;
+      }
+    })();
+    this.renewing.set(row.id, renew);
+    try {
+      return await renew;
+    } finally {
+      this.renewing.delete(row.id);
+    }
+  }
+
   /** Enabled accounts of libraries that exist (not deleted). */
   accounts(): MailAccountRow[] {
     return this.ctx.db
-      .prepare('SELECT a.* FROM intake_mail_accounts a JOIN libraries l ON l.id = a.library_id AND l.deleted_at IS NULL WHERE a.enabled = 1 ORDER BY a.id')
+      .prepare(
+        'SELECT a.* FROM intake_mail_accounts a JOIN libraries l ON l.id = a.library_id AND l.deleted_at IS NULL WHERE a.enabled = 1 ORDER BY a.id',
+      )
       .all() as MailAccountRow[];
   }
 
@@ -190,7 +271,7 @@ export class MailWatcher {
   }
 
   /** Test the connection of (unsaved) account settings: the folders on success. */
-  async test(a: { host: string; port: number; security: MailAccountRow['security']; username: string; password: string }): Promise<string[]> {
+  async test(a: MailLogin): Promise<string[]> {
     const client = this.clientFactory(a);
     await client.connect();
     try {
@@ -201,17 +282,20 @@ export class MailWatcher {
   }
 
   async check(accountId: number): Promise<MailCheckResult> {
-    const row = this.ctx.db.prepare('SELECT * FROM intake_mail_accounts WHERE id = ?').get(accountId) as MailAccountRow | undefined;
+    const row = this.ctx.db.prepare('SELECT * FROM intake_mail_accounts WHERE id = ?').get(accountId) as
+      MailAccountRow | undefined;
     const result: MailCheckResult = { messages: 0, stored: 0, duplicates: 0, ignored: 0, errors: [] };
     if (!row) return result;
     const state = JSON.parse(row.state || '{}') as Record<string, { uidValidity: string; lastUid: number }>;
     let client: MailClient | null = null;
     try {
-      client = this.clientFactory({ host: row.host, port: row.port, security: row.security, username: row.username, password: this.password(row) });
+      client = this.clientFactory(await this.login(row));
       await client.connect();
       const safe = safeRemoval(client);
       if (row.after === 'move' && !safe.move) {
-        result.errors.push('The mail server cannot move a single message (no MOVE or UIDPLUS) – processed messages are only marked as read');
+        result.errors.push(
+          'The mail server cannot move a single message (no MOVE or UIDPLUS) – processed messages are only marked as read',
+        );
       }
       const rules = JSON.parse(row.rules || '[]') as MailRule[];
       for (const folder of JSON.parse(row.folders || '["INBOX"]') as string[]) {
@@ -222,19 +306,30 @@ export class MailWatcher {
         const prev = state[folder];
         // "Only new e-mails": the first look at a folder remembers where it ends and reads nothing.
         if (!prev && row.skip_existing) {
-          const last = box.uidNext ? box.uidNext - 1 : Math.max(0, ...(((await client.search({ uid: '1:*' }, { uid: true })) || []) as number[]));
+          const last = box.uidNext
+            ? box.uidNext - 1
+            : Math.max(0, ...(((await client.search({ uid: '1:*' }, { uid: true })) || []) as number[]));
           state[folder] = { uidValidity: validity, lastUid: last };
           continue;
         }
         // A new UIDVALIDITY means the folder was rebuilt: start over (the intake references prevent duplicates).
         const after = prev && prev.uidValidity === validity ? prev.lastUid : 0;
-        const uids = ((await client.search({ uid: `${after + 1}:*` }, { uid: true })) || []).filter((u) => u > after).sort((x, y) => x - y).slice(0, MAX_PER_RUN);
+        const uids = ((await client.search({ uid: `${after + 1}:*` }, { uid: true })) || [])
+          .filter((u) => u > after)
+          .sort((x, y) => x - y)
+          .slice(0, MAX_PER_RUN);
         for (const uid of uids) {
           result.messages++;
           try {
             const msg = await client.fetchOne(String(uid), { source: true }, { uid: true });
             if (!msg || !msg.source) continue;
-            const outcome = await this.storeMessage(row, rules, msg.source, await simpleParser(msg.source), `${row.id}:${folder}:${validity}:${uid}`);
+            const outcome = await this.storeMessage(
+              row,
+              rules,
+              msg.source,
+              await simpleParser(msg.source),
+              `${row.id}:${folder}:${validity}:${uid}`,
+            );
             result.stored += outcome.stored;
             result.duplicates += outcome.duplicates;
             if (outcome.ignored) result.ignored++;
@@ -249,7 +344,8 @@ export class MailWatcher {
               // flag (the mail client purges it later) and a move falls back to marking it read.
               if (row.after === 'delete' && safe.delete) await client.messageDelete(String(uid), { uid: true });
               else if (row.after === 'delete') await client.messageFlagsAdd(String(uid), ['\\Seen', '\\Deleted'], { uid: true });
-              else if (row.after === 'move' && row.after_folder && safe.move) await client.messageMove(String(uid), row.after_folder, { uid: true });
+              else if (row.after === 'move' && row.after_folder && safe.move)
+                await client.messageMove(String(uid), row.after_folder, { uid: true });
               else await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
             }
           } catch (err) {
@@ -268,7 +364,9 @@ export class MailWatcher {
     } catch (err) {
       const message = describeError(err);
       result.errors.push(message);
-      this.ctx.db.prepare('UPDATE intake_mail_accounts SET state = ?, last_error = ?, last_checked_at = ? WHERE id = ?').run(JSON.stringify(state), message, Date.now(), row.id);
+      this.ctx.db
+        .prepare('UPDATE intake_mail_accounts SET state = ?, last_error = ?, last_checked_at = ? WHERE id = ?')
+        .run(JSON.stringify(state), message, Date.now(), row.id);
       log.warn(`E-mail account "${row.name}" could not be checked: ${message}`);
     } finally {
       await client?.logout().catch(() => undefined);
@@ -281,10 +379,20 @@ export class MailWatcher {
    * read again next time; attachments stored already are not stored twice); refused attachments are
    * returned, so the message is left in the mailbox.
    */
-  private async storeMessage(row: MailAccountRow, rules: MailRule[], source: Buffer, mail: ParsedMail, ref: string): Promise<{ stored: number; duplicates: number; refused: string[]; ignored: boolean }> {
+  private async storeMessage(
+    row: MailAccountRow,
+    rules: MailRule[],
+    source: Buffer,
+    mail: ParsedMail,
+    ref: string,
+  ): Promise<{ stored: number; duplicates: number; refused: string[]; ignored: boolean }> {
     const from = mail.from?.text ?? '';
     const subject = mail.subject ?? '';
-    const rule = rules.find((r) => (!r.from || from.toLowerCase().includes(r.from.toLowerCase())) && (!r.subject || subject.toLowerCase().includes(r.subject.toLowerCase())));
+    const rule = rules.find(
+      (r) =>
+        (!r.from || from.toLowerCase().includes(r.from.toLowerCase())) &&
+        (!r.subject || subject.toLowerCase().includes(r.subject.toLowerCase())),
+    );
     if (rule?.ignore) return { stored: 0, duplicates: 0, refused: [], ignored: true };
     // The library of the rule, as long as it exists; else the account's.
     const ruleLibrary = rule?.libraryId ? this.ctx.repos.libraries.get(rule.libraryId) : undefined;
@@ -304,7 +412,8 @@ export class MailWatcher {
       });
       if (res.status === 'stored') stored++;
       else if (res.status === 'duplicate') duplicates++;
-      else if (res.status === 'failed') throw new Error(`"${filename}" could not be stored (${res.reason ?? 'unknown error'}) – tried again with the next check`);
+      else if (res.status === 'failed')
+        throw new Error(`"${filename}" could not be stored (${res.reason ?? 'unknown error'}) – tried again with the next check`);
       else refused.push(`"${filename}" was refused (${res.reason ?? 'not accepted'})`);
     };
     for (const [i, att] of mail.attachments.entries()) {
@@ -318,7 +427,12 @@ export class MailWatcher {
     const storeMail = rule?.storeMail ?? 'never';
     if (storeMail === 'always' || (storeMail === 'no_attachments' && documents === 0)) {
       const printable = [...subject].filter((c) => c.charCodeAt(0) >= 32).join('');
-      const name = printable.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'E-mail';
+      const name =
+        printable
+          .replace(/[\\/:*?"<>|]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 120) || 'E-mail';
       await store(source, `${name}.eml`, `${ref}:mail`, subject.trim() || undefined);
     }
     return { stored, duplicates, refused, ignored: false };
@@ -333,7 +447,12 @@ export class MailWatcher {
     const type = detectType(att.content, att.filename ?? '');
     if (typeof type !== 'string') return null;
     const kind = kindOf(type);
-    const ok = kind === 'pdf' || kind === 'image' || kind === 'mail' || (kind === 'text' && Boolean(att.filename)) || (kind === 'office' && this.backend.office.enabled);
+    const ok =
+      kind === 'pdf' ||
+      kind === 'image' ||
+      kind === 'mail' ||
+      (kind === 'text' && Boolean(att.filename)) ||
+      (kind === 'office' && this.backend.office.enabled);
     return ok ? type : null;
   }
 }

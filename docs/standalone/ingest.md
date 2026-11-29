@@ -203,7 +203,9 @@ CREATE TABLE intake_mail_accounts (
   port INTEGER NOT NULL DEFAULT 993,
   security TEXT NOT NULL DEFAULT 'tls' CHECK (security IN ('tls', 'starttls', 'none')),
   username TEXT NOT NULL,
-  password_enc TEXT NOT NULL,        -- AES-256-GCM, key derived from the JWT secret; never sent to the browser
+  password_enc TEXT NOT NULL,        -- AES-256-GCM, key derived from the JWT secret; never sent to the browser ('' with OAuth)
+  auth TEXT NOT NULL DEFAULT 'password', -- 'password' | 'microsoft' | 'google' (migration 25)
+  oauth_enc TEXT,                    -- OAuth: refresh token, access token, expiry, mailbox – sealed like the password
   folders TEXT NOT NULL DEFAULT '["INBOX"]',
   rules TEXT NOT NULL DEFAULT '[]',  -- JSON, evaluated in order
   after TEXT NOT NULL DEFAULT 'seen' CHECK (after IN ('seen', 'move', 'delete')),
@@ -228,7 +230,7 @@ Behaviour:
   `Message-ID` + attachment index.
 * Sender, subject and date go into the hints (`created` falls back to the mail date) and are given
   to the AI as context (external data, like `externalApi` today).
-* OAuth2 for Gmail / Microsoft 365 is a later addition (app passwords work for the first version).
+* OAuth2 for Gmail / Microsoft 365: see below (`auth` = `microsoft` / `google`).
 
 **Implemented (M6)** – `archive/mail.ts`, Libraries → E-mail:
 
@@ -264,6 +266,19 @@ Behaviour:
 * Accounts are set up by administrators (connections to hosts on the network); owners of the
   library see them, start a check and remove them. Passwords: AES-256-GCM (`util/secretBox.ts`),
   key derived from `security.jwtSecret` – a new instance secret means entering them again.
+* **OAuth (XOAUTH2)** for Outlook.com / Microsoft 365 and Gmail (`archive/mailOAuth.ts`): one app
+  registration per provider for the instance (`archive.builtin.mailOAuth`, Settings → Archive →
+  E-mail sign-in). Connecting an account: `POST /api/intake/mail/:id/oauth/start` (session of an
+  administrator) returns the authorize URL and sets a signed flow cookie (HS256, 10 minutes, path
+  `/api/intake/mail`) with account, provider, PKCE verifier, state, user and redirect URI. The
+  provider returns to `GET /api/intake/mail/oauth/callback`: cookie, state (constant-time compare)
+  and the same administrator's session are checked, the code is exchanged (PKCE S256 + client
+  secret), the mailbox comes from the ID token (`email` / `preferred_username`), one account per
+  mailbox still holds. The tokens are sealed like passwords (`oauth_enc`); the access token is
+  renewed when it ends within two minutes (one renewal per account at a time, a rotated refresh
+  token is kept). `invalid_grant` puts "connect the account again" on the account. Microsoft
+  scope: `https://outlook.office.com/IMAP.AccessAsUser.All offline_access openid email`; Google:
+  `https://mail.google.com/ openid email` with `access_type=offline&prompt=consent`.
 
 ## 7. WebDAV inbox
 

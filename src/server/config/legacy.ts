@@ -42,7 +42,11 @@ export function decodeLegacyPrompt(value: string): string {
   let v = value;
   if (v.startsWith('`')) v = v.slice(1);
   if (v.endsWith('`')) v = v.slice(0, -1);
-  return v.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\r\n/g, '\n').trim();
+  return v
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .trim();
 }
 
 /** A JSON array (e.g. PROMPT_RULES); anything else is ignored. The schema validates the entries. */
@@ -113,7 +117,11 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'PAPERLESS_USERNAME', path: 'paperless.username', parse: s },
   { env: 'PAPERLESS_PUBLIC_URL', path: 'paperless.publicUrl', parse: (v) => normalizePaperlessUrl(v) },
 
-  { env: 'PAPERLESS_AI_ARCHIVE', path: 'archive.mode', parse: (v) => (/^(builtin|built-in|standalone)$/i.test(v.trim()) ? 'builtin' : v.trim().toLowerCase()) },
+  {
+    env: 'PAPERLESS_AI_ARCHIVE',
+    path: 'archive.mode',
+    parse: (v) => (/^(builtin|built-in|standalone)$/i.test(v.trim()) ? 'builtin' : v.trim().toLowerCase()),
+  },
   { env: 'PAPERLESS_AI_STORAGE_DIR', path: 'archive.builtin.storageDir', parse: s },
   { env: 'PAPERLESS_AI_SMTP_HOST', path: 'notifications.smtp.host', parse: s },
   { env: 'PAPERLESS_AI_SMTP_PORT', path: 'notifications.smtp.port', parse: s },
@@ -122,6 +130,11 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'PAPERLESS_AI_SMTP_PASSWORD', path: 'notifications.smtp.password', parse: s },
   { env: 'PAPERLESS_AI_SMTP_FROM', path: 'notifications.smtp.from', parse: s },
   { env: 'PAPERLESS_AI_CONSUME_DIR', path: 'archive.builtin.consumeDir', parse: s },
+  { env: 'PAPERLESS_AI_MAIL_OAUTH_MICROSOFT_CLIENT_ID', path: 'archive.builtin.mailOAuth.microsoft.clientId', parse: s },
+  { env: 'PAPERLESS_AI_MAIL_OAUTH_MICROSOFT_CLIENT_SECRET', path: 'archive.builtin.mailOAuth.microsoft.clientSecret', parse: s },
+  { env: 'PAPERLESS_AI_MAIL_OAUTH_MICROSOFT_TENANT', path: 'archive.builtin.mailOAuth.microsoft.tenant', parse: s },
+  { env: 'PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_ID', path: 'archive.builtin.mailOAuth.google.clientId', parse: s },
+  { env: 'PAPERLESS_AI_MAIL_OAUTH_GOOGLE_CLIENT_SECRET', path: 'archive.builtin.mailOAuth.google.clientSecret', parse: s },
   { env: 'PAPERLESS_AI_FOLDER_VIEW', path: 'archive.builtin.folderView.enabled', parse: b },
   { env: 'PAPERLESS_AI_FOLDER_VIEW_DIR', path: 'archive.builtin.folderView.dir', parse: s },
   { env: 'PAPERLESS_AI_FOLDER_VIEW_TEMPLATE', path: 'archive.builtin.folderView.template', parse: s },
@@ -162,7 +175,11 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'AI_TIMEOUT_SECONDS', path: 'ai.timeoutSeconds', parse: i },
 
   { env: 'SCAN_INTERVAL', path: 'processing.scanInterval', parse: s },
-  { env: 'DISABLE_AUTOMATIC_PROCESSING', path: 'processing.automatic', parse: (v) => (parseBool(v) === undefined ? undefined : !parseBool(v)) },
+  {
+    env: 'DISABLE_AUTOMATIC_PROCESSING',
+    path: 'processing.automatic',
+    parse: (v) => (parseBool(v) === undefined ? undefined : !parseBool(v)),
+  },
   { env: 'PROCESS_PREDEFINED_DOCUMENTS', path: 'processing.onlyTagged', parse: b },
   { env: 'TAGS', path: 'processing.tags', parse: (v) => parseList(v) },
   { env: 'EXCLUDE_TAGS', path: 'processing.excludeTags', parse: (v) => parseList(v) },
@@ -213,7 +230,16 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'OCR_LANGUAGE', path: 'ocr.language', parse: (v) => v.trim().toLowerCase() },
   { env: 'OCR_QUALITY', path: 'ocr.quality', parse: (v) => v.trim().toLowerCase() },
   // "v6", "6", "PP-OCRv6" …
-  { env: 'OCR_MODEL_VERSION', path: 'ocr.modelVersion', parse: (v) => `v${v.trim().toLowerCase().replace(/^pp-?ocr/, '').replace(/^v/, '')}` },
+  {
+    env: 'OCR_MODEL_VERSION',
+    path: 'ocr.modelVersion',
+    parse: (v) =>
+      `v${v
+        .trim()
+        .toLowerCase()
+        .replace(/^pp-?ocr/, '')
+        .replace(/^v/, '')}`,
+  },
   { env: 'OCR_MODEL_SIZE', path: 'ocr.modelSize', parse: (v) => v.trim().toLowerCase() },
   { env: 'OCR_DEVICE', path: 'ocr.device', parse: (v) => v.trim().toLowerCase() },
   { env: 'OCR_RELEASE', path: 'ocr.release', parse: (v) => v.trim().toLowerCase() },

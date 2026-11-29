@@ -3,9 +3,21 @@
  * settings. Owners manage their library here; administrators manage all of them and the watch
  * folders (paths on the server).
  */
-import { useState } from 'react';
-import { FolderInput, Library, Mail, Plus, Trash2, UserPlus, Users } from 'lucide-react';
-import type { LibraryCandidates, LibraryInfo, LibraryMember, LibraryRole, LibrarySettings, MailAccountInfo, MailRuleInfo, WatchFolder } from '@shared/api';
+import { useEffect, useState } from 'react';
+import { useLocation, useSearch } from 'wouter';
+import { FolderInput, KeyRound, Library, Mail, Plus, Trash2, UserPlus, Users } from 'lucide-react';
+import type {
+  LibraryCandidates,
+  LibraryInfo,
+  LibraryMember,
+  LibraryRole,
+  LibrarySettings,
+  MailAccountInfo,
+  MailAuth,
+  MailOAuthInfo,
+  MailRuleInfo,
+  WatchFolder,
+} from '@shared/api';
 import { Page } from '../components/Layout';
 import {
   Alert,
@@ -46,7 +58,28 @@ export default function LibrariesPage() {
   const admin = session?.user?.role === 'admin';
   const libraries = useAsync((signal) => get<LibraryInfo[]>('/api/libraries', signal), []);
   const [open, setOpen] = useState<LibraryInfo | null>(null);
+  const [openTab, setOpenTab] = useState<PanelTab>('settings');
   const [creating, setCreating] = useState(false);
+  const toast = useToast();
+  const search = useSearch();
+  const [, navigate] = useLocation();
+  // Back from signing in an e-mail account at Microsoft or Google: ?library=…&tab=mail&mailConnected=1 or &mailError=…
+  const [back] = useState(() => new URLSearchParams(search));
+  useEffect(() => {
+    if (!back.has('library') && !back.has('mailError') && !back.has('mailConnected')) return;
+    if (back.get('mailConnected')) toast.success('The e-mail account is connected');
+    if (back.get('mailError')) toast.error(back.get('mailError'));
+    navigate('/libraries', { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const lib = Number(back.get('library'));
+    const found = lib ? libraries.data?.find((l) => l.id === lib) : undefined;
+    if (!found) return;
+    back.delete('library');
+    setOpenTab(back.get('tab') === 'mail' ? 'mail' : 'settings');
+    setOpen(found);
+  }, [libraries.data, back]);
 
   return (
     <Page>
@@ -107,7 +140,11 @@ export default function LibrariesPage() {
         <LibraryPanel
           library={open}
           admin={admin}
-          onClose={() => setOpen(null)}
+          initialTab={openTab}
+          onClose={() => {
+            setOpen(null);
+            setOpenTab('settings');
+          }}
           onChanged={async () => {
             const list = await get<LibraryInfo[]>('/api/libraries');
             libraries.setData(list);
@@ -188,18 +225,25 @@ function LibraryPanel({
   admin,
   onClose,
   onChanged,
+  initialTab = 'settings',
 }: {
   library: LibraryInfo;
   admin: boolean;
   onClose: () => void;
   onChanged: () => Promise<void>;
+  initialTab?: PanelTab;
 }) {
   const manage = admin || library.role === 'owner';
-  const [tab, setTab] = useState<PanelTab>('settings');
+  const [tab, setTab] = useState<PanelTab>(manage ? initialTab : 'settings');
   const tabs: { id: PanelTab; label: string }[] = [
     { id: 'settings', label: 'Settings' },
     { id: 'members', label: 'Members' },
-    ...(manage ? [{ id: 'folders' as const, label: 'Watch folders' }, { id: 'mail' as const, label: 'E-mail' }] : []),
+    ...(manage
+      ? [
+          { id: 'folders' as const, label: 'Watch folders' },
+          { id: 'mail' as const, label: 'E-mail' },
+        ]
+      : []),
   ];
   return (
     <SlideOver open onClose={onClose} size="lg" title={library.name} description={`${formatNumber(library.documents)} documents`}>
@@ -594,17 +638,72 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
   );
 }
 
-const EMPTY_ACCOUNT = { name: '', host: '', port: 993, security: 'tls' as MailAccountInfo['security'], username: '', password: '', folders: ['INBOX'], rules: [] as MailRuleInfo[], after: 'seen' as MailAccountInfo['after'], afterFolder: null as string | null, enabled: true, skipExisting: false };
+const EMPTY_ACCOUNT = {
+  name: '',
+  host: '',
+  port: 993,
+  security: 'tls' as MailAccountInfo['security'],
+  auth: 'password' as MailAuth,
+  username: '',
+  password: '',
+  folders: ['INBOX'],
+  rules: [] as MailRuleInfo[],
+  after: 'seen' as MailAccountInfo['after'],
+  afterFolder: null as string | null,
+  enabled: true,
+  skipExisting: false,
+};
+
+/** The IMAP servers of the OAuth providers. */
+const OAUTH_SERVERS: Record<Exclude<MailAuth, 'password'>, { label: string; host: string }> = {
+  microsoft: { label: 'Microsoft', host: 'outlook.office365.com' },
+  google: { label: 'Google', host: 'imap.gmail.com' },
+};
 
 function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
   const toast = useToast();
   const confirm = useConfirm();
   const accounts = useAsync((signal) => get<MailAccountInfo[]>(`/api/libraries/${library.id}/intake/mail`, signal), [library.id]);
-  const [editing, setEditing] = useState<(typeof EMPTY_ACCOUNT & { id?: number }) | null>(null);
+  const [editing, setEditing] = useState<
+    (typeof EMPTY_ACCOUNT & { id?: number; connected?: boolean; savedAuth?: MailAuth }) | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const [folders, setFolders] = useState<string[] | null>(null);
+  const oauth = useAsync(
+    (signal) => (admin ? get<MailOAuthInfo>('/api/intake/mail/oauth', signal) : Promise.resolve(null)),
+    [admin],
+  );
+  const setAuth = (auth: MailAuth) => {
+    if (!editing) return;
+    const server = auth === 'password' ? null : OAUTH_SERVERS[auth];
+    const wasOAuthHost = Object.values(OAUTH_SERVERS).some((s) => s.host === editing.host);
+    setEditing({
+      ...editing,
+      auth,
+      ...(server ? { host: server.host, port: 993, security: 'tls' } : wasOAuthHost ? { host: '' } : {}),
+    });
+  };
+  /** Sign in at the provider: saves the account first (a new one), then opens the provider's page. */
+  const connect = async () => {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      const { id: accountId, connected: _c, savedAuth: _s, ...body } = editing;
+      const saved = accountId
+        ? await put<MailAccountInfo>(`/api/intake/mail/${accountId}`, body)
+        : await post<MailAccountInfo>(`/api/libraries/${library.id}/intake/mail`, body);
+      const { url } = await post<{ url: string }>(`/api/intake/mail/${saved.id}/oauth/start`);
+      window.location.assign(url);
+    } catch (err) {
+      toast.error(errorMessage(err));
+      setBusy(false);
+    }
+  };
   // Libraries a rule can send messages to (administrators set accounts up and see all of them).
-  const allLibraries = useAsync((signal) => (admin ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])), [admin]);
+  const allLibraries = useAsync(
+    (signal) => (admin ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
+    [admin],
+  );
   const otherLibraries = (allLibraries.data ?? []).filter((l) => l.id !== library.id);
 
   const check = async (a: MailAccountInfo) => {
@@ -621,7 +720,15 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
     }
   };
   const remove = async (a: MailAccountInfo) => {
-    if (!(await confirm({ title: `Remove the account “${a.name}”?`, message: 'Messages already stored stay in the archive.', confirmLabel: 'Remove', danger: true }))) return;
+    if (
+      !(await confirm({
+        title: `Remove the account “${a.name}”?`,
+        message: 'Messages already stored stay in the archive.',
+        confirmLabel: 'Remove',
+        danger: true,
+      }))
+    )
+      return;
     try {
       await del(`/api/intake/mail/${a.id}`);
       await accounts.reload();
@@ -647,7 +754,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
     if (!editing) return;
     setBusy(true);
     try {
-      const { id: accountId, ...body } = editing;
+      const { id: accountId, connected: _c, savedAuth: _s, ...body } = editing;
       if (accountId) await put(`/api/intake/mail/${accountId}`, body);
       else await post(`/api/libraries/${library.id}/intake/mail`, body);
       toast.success('E-mail account saved');
@@ -659,13 +766,16 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
       setBusy(false);
     }
   };
-  const setRule = (i: number, patch: Partial<MailRuleInfo>) => editing && setEditing({ ...editing, rules: editing.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  const setRule = (i: number, patch: Partial<MailRuleInfo>) =>
+    editing && setEditing({ ...editing, rules: editing.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
 
   if (accounts.error) return <Alert tone="danger">{accounts.error}</Alert>;
   if (!accounts.data) return <Skeleton className="h-32" />;
   return (
     <div className="space-y-5">
-      <p className="text-sm text-muted">Attachments (PDF, images) of new messages in these mailboxes are stored in this library, checked every few minutes.</p>
+      <p className="text-sm text-muted">
+        Attachments (PDF, images) of new messages in these mailboxes are stored in this library, checked every few minutes.
+      </p>
       {accounts.data.length === 0 ? (
         <EmptyState icon={<Mail className="size-6" />} title="No e-mail account" />
       ) : (
@@ -676,7 +786,19 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium text-fg">{a.name}</div>
                 <div className="text-xs text-muted">
-                  {a.username} @ {a.host} · {a.folders.join(', ')} · then {a.after === 'seen' ? 'mark as read' : a.after === 'move' ? `move to ${a.afterFolder}` : a.after === 'leave' ? 'leave untouched' : 'delete'}
+                  {a.auth !== 'password' && (
+                    <span className={a.connected ? '' : 'text-warn'}>
+                      {OAUTH_SERVERS[a.auth].label} sign-in{a.connected ? '' : ' (not connected)'} ·{' '}
+                    </span>
+                  )}
+                  {a.username || '—'} @ {a.host} · {a.folders.join(', ')} · then{' '}
+                  {a.after === 'seen'
+                    ? 'mark as read'
+                    : a.after === 'move'
+                      ? `move to ${a.afterFolder}`
+                      : a.after === 'leave'
+                        ? 'leave untouched'
+                        : 'delete'}
                   {a.lastCheckedAt ? ` · checked ${formatDate(a.lastCheckedAt, true)}` : ''}
                   {!a.enabled ? ' · paused' : ''}
                 </div>
@@ -686,7 +808,11 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                 Check now
               </Button>
               {admin && (
-                <Button size="sm" variant="ghost" onClick={() => setEditing({ ...EMPTY_ACCOUNT, ...a, password: '' })}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setEditing({ ...EMPTY_ACCOUNT, ...a, password: '', savedAuth: a.auth })}
+                >
                   Edit
                 </Button>
               )}
@@ -703,35 +829,118 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
             <div className="text-sm font-medium text-fg">{editing.id ? 'Edit the account' : 'Add an e-mail account'}</div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Name">
-                <Input value={editing.name} placeholder="e.g. Scans" onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+                <Input
+                  value={editing.name}
+                  placeholder="e.g. Scans"
+                  onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                />
+              </Field>
+              <Field
+                label="Sign-in"
+                hint={
+                  editing.auth === 'password'
+                    ? 'Outlook.com and Microsoft 365 need the sign-in with Microsoft; Gmail takes an app password or the sign-in with Google.'
+                    : oauth.data && !oauth.data[editing.auth]
+                      ? `Not set up yet: register an app under Settings → Archive → E-mail sign-in.`
+                      : `You sign in at ${OAUTH_SERVERS[editing.auth].label} – Paperless-AI keeps no password.`
+                }
+              >
+                <Select value={editing.auth} onChange={(e) => setAuth(e.target.value as MailAuth)}>
+                  <option value="password">Password</option>
+                  <option value="microsoft">Microsoft (Outlook.com, Microsoft 365)</option>
+                  <option value="google">Google (Gmail, Workspace)</option>
+                </Select>
               </Field>
               <Field label="IMAP server">
-                <Input value={editing.host} placeholder="imap.example.com" onChange={(e) => setEditing({ ...editing, host: e.target.value })} />
+                <Input
+                  value={editing.host}
+                  placeholder="imap.example.com"
+                  onChange={(e) => setEditing({ ...editing, host: e.target.value })}
+                />
               </Field>
               <Field label="Port">
                 <NumberInput min={1} max={65535} value={editing.port} onChange={(port) => setEditing({ ...editing, port })} />
               </Field>
               <Field label="Security">
-                <Select value={editing.security} onChange={(e) => setEditing({ ...editing, security: e.target.value as MailAccountInfo['security'] })}>
+                <Select
+                  value={editing.security}
+                  onChange={(e) => setEditing({ ...editing, security: e.target.value as MailAccountInfo['security'] })}
+                >
                   <option value="tls">TLS (993)</option>
                   <option value="starttls">STARTTLS (143)</option>
                   <option value="none">none</option>
                 </Select>
               </Field>
-              <Field label="User name">
-                <Input value={editing.username} autoComplete="off" onChange={(e) => setEditing({ ...editing, username: e.target.value })} />
-              </Field>
-              <Field label="Password" hint={editing.id ? 'Empty: keep the stored one.' : 'Stored encrypted.'}>
-                <Input type="password" autoComplete="new-password" value={editing.password} onChange={(e) => setEditing({ ...editing, password: e.target.value })} />
-              </Field>
+              {editing.auth === 'password' ? (
+                <>
+                  <Field label="User name">
+                    <Input
+                      value={editing.username}
+                      autoComplete="off"
+                      onChange={(e) => setEditing({ ...editing, username: e.target.value })}
+                    />
+                  </Field>
+                  <Field
+                    label="Password"
+                    hint={editing.id && editing.savedAuth === 'password' ? 'Empty: keep the stored one.' : 'Stored encrypted.'}
+                  >
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      value={editing.password}
+                      onChange={(e) => setEditing({ ...editing, password: e.target.value })}
+                    />
+                  </Field>
+                </>
+              ) : (
+                <div className="space-y-2 sm:col-span-2 rounded-lg bg-surface-2 p-3 ring-1 ring-border">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <KeyRound className="size-4 text-muted" />
+                    <div className="min-w-0 flex-1 text-sm">
+                      {editing.connected && editing.savedAuth === editing.auth ? (
+                        <>
+                          Connected as <strong>{editing.username}</strong>
+                        </>
+                      ) : (
+                        <span className="text-muted">Not connected yet</span>
+                      )}
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={editing.connected && editing.savedAuth === editing.auth ? 'secondary' : 'primary'}
+                      disabled={busy || !editing.name.trim() || (oauth.data ? !oauth.data[editing.auth] : false)}
+                      onClick={() => void connect()}
+                    >
+                      {editing.connected && editing.savedAuth === editing.auth
+                        ? 'Connect again'
+                        : `Sign in with ${OAUTH_SERVERS[editing.auth].label}`}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted">
+                    Saves the account and opens the sign-in page of {OAUTH_SERVERS[editing.auth].label}; afterwards you come back
+                    here. The mailbox is the account you sign in with.
+                  </p>
+                </div>
+              )}
               <Field label="Folders">
-                <TagInput value={editing.folders} onChange={(v) => setEditing({ ...editing, folders: v })} suggestions={folders ?? []} />
+                <TagInput
+                  value={editing.folders}
+                  onChange={(v) => setEditing({ ...editing, folders: v })}
+                  suggestions={folders ?? []}
+                />
               </Field>
               <Field
                 label="Afterwards"
-                hint={editing.after === 'leave' ? 'Messages stay unread where they are – your mail app still shows them as new. Paperless-AI remembers which ones it has read.' : undefined}
+                hint={
+                  editing.after === 'leave'
+                    ? 'Messages stay unread where they are – your mail app still shows them as new. Paperless-AI remembers which ones it has read.'
+                    : undefined
+                }
               >
-                <Select value={editing.after} onChange={(e) => setEditing({ ...editing, after: e.target.value as MailAccountInfo['after'] })}>
+                <Select
+                  value={editing.after}
+                  onChange={(e) => setEditing({ ...editing, after: e.target.value as MailAccountInfo['after'] })}
+                >
                   <option value="seen">Mark as read</option>
                   <option value="leave">Leave untouched (keep unread)</option>
                   <option value="move">Move to a folder</option>
@@ -740,7 +949,11 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
               </Field>
               {editing.after === 'move' && (
                 <Field label="Folder for processed messages">
-                  <Input list="mail-folders" value={editing.afterFolder ?? ''} onChange={(e) => setEditing({ ...editing, afterFolder: e.target.value || null })} />
+                  <Input
+                    list="mail-folders"
+                    value={editing.afterFolder ?? ''}
+                    onChange={(e) => setEditing({ ...editing, afterFolder: e.target.value || null })}
+                  />
                   <datalist id="mail-folders">
                     {(folders ?? []).map((f) => (
                       <option key={f} value={f} />
@@ -756,29 +969,63 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                 library – one mailbox for several libraries – and keep the e-mail itself as a document.
               </p>
               {editing.rules.map((r, i) => (
-                <div key={i} className="grid gap-2 rounded-lg bg-surface-2 p-2 ring-1 ring-border sm:grid-cols-[1fr_1fr_1fr_auto]">
-                  <Input aria-label="Sender contains" placeholder="Sender contains" value={r.from ?? ''} onChange={(e) => setRule(i, { from: e.target.value || undefined })} />
-                  <Input aria-label="Subject contains" placeholder="Subject contains" value={r.subject ?? ''} onChange={(e) => setRule(i, { subject: e.target.value || undefined })} />
-                  <Select aria-label="Then" value={r.ignore ? 'ignore' : r.skipAnalysis ? 'store' : 'tags'} onChange={(e) => setRule(i, { ignore: e.target.value === 'ignore', skipAnalysis: e.target.value === 'store' })}>
+                <div
+                  key={i}
+                  className="grid gap-2 rounded-lg bg-surface-2 p-2 ring-1 ring-border sm:grid-cols-[1fr_1fr_1fr_auto]"
+                >
+                  <Input
+                    aria-label="Sender contains"
+                    placeholder="Sender contains"
+                    value={r.from ?? ''}
+                    onChange={(e) => setRule(i, { from: e.target.value || undefined })}
+                  />
+                  <Input
+                    aria-label="Subject contains"
+                    placeholder="Subject contains"
+                    value={r.subject ?? ''}
+                    onChange={(e) => setRule(i, { subject: e.target.value || undefined })}
+                  />
+                  <Select
+                    aria-label="Then"
+                    value={r.ignore ? 'ignore' : r.skipAnalysis ? 'store' : 'tags'}
+                    onChange={(e) =>
+                      setRule(i, { ignore: e.target.value === 'ignore', skipAnalysis: e.target.value === 'store' })
+                    }
+                  >
                     <option value="tags">store and analyse</option>
                     <option value="store">store only</option>
                     <option value="ignore">ignore</option>
                   </Select>
-                  <IconButton label="Remove rule" onClick={() => setEditing({ ...editing, rules: editing.rules.filter((_, j) => j !== i) })}>
+                  <IconButton
+                    label="Remove rule"
+                    onClick={() => setEditing({ ...editing, rules: editing.rules.filter((_, j) => j !== i) })}
+                  >
                     <Trash2 className="size-4" />
                   </IconButton>
                   {!r.ignore && (
                     <div className="grid gap-2 sm:col-span-4 sm:grid-cols-2">
                       <div className="sm:col-span-2">
-                        <TagInput value={r.tags ?? []} onChange={(tags) => setRule(i, { tags })} placeholder="Tags for these documents" />
+                        <TagInput
+                          value={r.tags ?? []}
+                          onChange={(tags) => setRule(i, { tags })}
+                          placeholder="Tags for these documents"
+                        />
                       </div>
-                      <Select aria-label="What is stored" value={r.storeMail ?? 'never'} onChange={(e) => setRule(i, { storeMail: e.target.value as MailRuleInfo['storeMail'] })}>
+                      <Select
+                        aria-label="What is stored"
+                        value={r.storeMail ?? 'never'}
+                        onChange={(e) => setRule(i, { storeMail: e.target.value as MailRuleInfo['storeMail'] })}
+                      >
                         <option value="never">the attachments</option>
                         <option value="no_attachments">the attachments – or the e-mail when it has none</option>
                         <option value="always">the attachments and the e-mail itself</option>
                       </Select>
                       {otherLibraries.length > 0 && (
-                        <Select aria-label="Library" value={r.libraryId ?? ''} onChange={(e) => setRule(i, { libraryId: e.target.value ? Number(e.target.value) : undefined })}>
+                        <Select
+                          aria-label="Library"
+                          value={r.libraryId ?? ''}
+                          onChange={(e) => setRule(i, { libraryId: e.target.value ? Number(e.target.value) : undefined })}
+                        >
                           <option value="">into this library</option>
                           {otherLibraries.map((l) => (
                             <option key={l.id} value={l.id}>
@@ -791,7 +1038,12 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                   )}
                 </div>
               ))}
-              <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={() => setEditing({ ...editing, rules: [...editing.rules, {}] })}>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Plus className="size-3.5" />}
+                onClick={() => setEditing({ ...editing, rules: [...editing.rules, {}] })}
+              >
                 Add rule
               </Button>
             </div>
@@ -803,19 +1055,40 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
             />
             {!editing.id && !editing.skipExisting && (editing.after === 'move' || editing.after === 'delete') && (
               <Alert tone="warn">
-                All messages already in {editing.folders.join(', ') || 'the folders'} are imported first – and then {editing.after === 'delete' ? 'deleted' : 'moved'}. Switch on “Only e-mails
-                that arrive from now on” to leave them alone.
+                All messages already in {editing.folders.join(', ') || 'the folders'} are imported first – and then{' '}
+                {editing.after === 'delete' ? 'deleted' : 'moved'}. Switch on “Only e-mails that arrive from now on” to leave them
+                alone.
               </Alert>
             )}
-            <Switch checked={editing.enabled} onChange={(enabled) => setEditing({ ...editing, enabled })} label="Check this account" />
+            <Switch
+              checked={editing.enabled}
+              onChange={(enabled) => setEditing({ ...editing, enabled })}
+              label="Check this account"
+            />
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="ghost" onClick={() => setEditing(null)}>
                 Cancel
               </Button>
-              <Button disabled={busy || !editing.host || !editing.username} onClick={() => void test()}>
+              <Button
+                disabled={
+                  busy ||
+                  !editing.host ||
+                  (editing.auth === 'password' ? !editing.username : !(editing.connected && editing.savedAuth === editing.auth))
+                }
+                onClick={() => void test()}
+              >
                 Test connection
               </Button>
-              <Button variant="primary" disabled={busy || !editing.name.trim() || !editing.host || (!editing.id && !editing.password)} onClick={() => void save()}>
+              <Button
+                variant="primary"
+                disabled={
+                  busy ||
+                  !editing.name.trim() ||
+                  !editing.host ||
+                  (editing.auth === 'password' && !editing.password && !(editing.id && editing.savedAuth === 'password'))
+                }
+                onClick={() => void save()}
+              >
                 Save
               </Button>
             </div>

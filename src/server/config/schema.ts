@@ -11,7 +11,15 @@ import {
   DEFAULT_SYSTEM_PROMPT,
 } from './defaults.js';
 import { normalizePaperlessUrl } from './url.js';
-import { OCR_DEVICES, OCR_LANGUAGES, OCR_MODEL_SIZES, OCR_MODEL_VERSIONS, OCR_MODES, OCR_QUALITY, OCR_RELEASE } from '../../shared/ocr.js';
+import {
+  OCR_DEVICES,
+  OCR_LANGUAGES,
+  OCR_MODEL_SIZES,
+  OCR_MODEL_VERSIONS,
+  OCR_MODES,
+  OCR_QUALITY,
+  OCR_RELEASE,
+} from '../../shared/ocr.js';
 
 const str = (def = '') => z.string().trim().default(def);
 
@@ -30,7 +38,17 @@ const tagList = z
   .default([])
   .transform((tags) => [...new Set(tags)]);
 
-export const CUSTOM_FIELD_TYPES = ['string', 'longtext', 'integer', 'float', 'monetary', 'date', 'boolean', 'url', 'select'] as const;
+export const CUSTOM_FIELD_TYPES = [
+  'string',
+  'longtext',
+  'integer',
+  'float',
+  'monetary',
+  'date',
+  'boolean',
+  'url',
+  'select',
+] as const;
 
 const nameList = z
   .array(z.string().trim().min(1).max(200))
@@ -69,7 +87,15 @@ export const promptRuleSchema = z.object({
   overrides: z
     .object({
       functions: z
-        .object({ tags: inherit, correspondent: inherit, documentType: inherit, title: inherit, customFields: inherit, documentDate: inherit, events: inherit })
+        .object({
+          tags: inherit,
+          correspondent: inherit,
+          documentType: inherit,
+          title: inherit,
+          customFields: inherit,
+          documentDate: inherit,
+          events: inherit,
+        })
         .prefault({}),
       /** Fill only these of the configured custom fields; null = all. */
       customFields: nameList.nullable().default(null),
@@ -175,6 +201,18 @@ export const configSchema = z.object({
           webdav: bool(true),
           /** Minutes between two checks of the e-mail accounts of the libraries. */
           mailPollMinutes: z.coerce.number().int().min(1).max(1440).default(5),
+          /**
+           * Sign-in to mailboxes with OAuth (Microsoft 365 / Outlook.com, Google): the app registration
+           * of this instance. Accounts then connect with "Sign in with Microsoft/Google" instead of a password.
+           */
+          mailOAuth: z
+            .object({
+              microsoft: z
+                .object({ clientId: str(), clientSecret: str(), tenant: z.string().max(100).default('common') })
+                .prefault({}),
+              google: z.object({ clientId: str(), clientSecret: str() }).prefault({}),
+            })
+            .prefault({}),
           /**
            * Folder view: the documents also as files in readable folders (hardlinks to the stored
            * files, copies on another file system), named by a template like Paperless-ngx's
@@ -318,9 +356,7 @@ export const configSchema = z.object({
           events: bool(false),
         })
         .prefault({}),
-      restrict: z
-        .object({ tags: bool(false), correspondents: bool(false), documentTypes: bool(false) })
-        .prefault({}),
+      restrict: z.object({ tags: bool(false), correspondents: bool(false), documentTypes: bool(false) }).prefault({}),
       customFields: z.array(customFieldSchema).default([]),
       /** The AI may only choose these document types (created when missing); empty = no list. Set by prompt rules. */
       allowedDocumentTypes: tagList,
@@ -411,7 +447,12 @@ export const configSchema = z.object({
     .object({
       apiKey: str(),
       jwtSecret: str(),
-      sessionHours: z.coerce.number().int().min(1).max(24 * 365).default(24 * 7),
+      sessionHours: z.coerce
+        .number()
+        .int()
+        .min(1)
+        .max(24 * 365)
+        .default(24 * 7),
     })
     .prefault({}),
   /** How users sign in: password and/or single sign-on with an OpenID Connect provider. */
@@ -459,11 +500,7 @@ export type AiProvider = (typeof AI_PROVIDERS)[number];
 export type OllamaThink = (typeof OLLAMA_THINK)[number];
 export type EmbeddingProvider = (typeof EMBEDDING_PROVIDERS)[number];
 
-export type DeepPartial<T> = T extends (infer U)[]
-  ? U[]
-  : T extends object
-    ? { [K in keyof T]?: DeepPartial<T[K]> }
-    : T;
+export type DeepPartial<T> = T extends (infer U)[] ? U[] : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
 
 /** Paths of secret values that must never be sent to the browser verbatim. */
 export const SECRET_PATHS = [
@@ -476,6 +513,8 @@ export const SECRET_PATHS = [
   'security.jwtSecret',
   'auth.oidc.clientSecret',
   'notifications.smtp.password',
+  'archive.builtin.mailOAuth.microsoft.clientSecret',
+  'archive.builtin.mailOAuth.google.clientSecret',
 ] as const;
 
 export const SECRET_MASK = '••••••••';

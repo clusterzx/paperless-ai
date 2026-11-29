@@ -216,7 +216,8 @@ export interface DocumentFacetsResponse {
   approximate?: boolean;
 }
 
-export type DocumentSortKey = 'created' | '-created' | 'added' | '-added' | 'title' | '-title' | 'modified' | '-modified' | 'relevance';
+export type DocumentSortKey =
+  'created' | '-created' | 'added' | '-added' | 'title' | '-title' | 'modified' | '-modified' | 'relevance';
 
 /** Query parameters of GET /api/documents and /api/documents/facets. */
 export interface DocumentFilterParams {
@@ -337,9 +338,26 @@ export interface SavedView {
 
 /** Live events for the UI (GET /api/events). */
 export type LiveEvent =
-  | { type: 'document.added' | 'document.updated' | 'document.deleted' | 'document.restored' | 'document.processed' | 'document.version_added' | 'document.purged'; id: number }
+  | {
+      type:
+        | 'document.added'
+        | 'document.updated'
+        | 'document.deleted'
+        | 'document.restored'
+        | 'document.processed'
+        | 'document.version_added'
+        | 'document.purged';
+      id: number;
+    }
   | { type: 'processing'; documentId: number; outcome: string }
-  | { type: 'intake'; intakeId: number; status: string; documentId?: number | null; filename?: string | null; reason?: string | null };
+  | {
+      type: 'intake';
+      intakeId: number;
+      status: string;
+      documentId?: number | null;
+      filename?: string | null;
+      reason?: string | null;
+    };
 
 export interface ProcessingJob {
   documentId: number;
@@ -594,7 +612,14 @@ export interface NotificationInfo {
 }
 
 export interface AccountInfo {
-  user: { id: number; username: string; role: InstanceRole; displayName: string | null; email: string | null; avatarUrl: string | null } | null;
+  user: {
+    id: number;
+    username: string;
+    role: InstanceRole;
+    displayName: string | null;
+    email: string | null;
+    avatarUrl: string | null;
+  } | null;
   groups: { id: number; name: string }[];
   users: { id: number; username: string; createdAt: number }[];
   twoFactor: TwoFactorStatus | null;
@@ -848,6 +873,16 @@ export interface MailRuleInfo {
   storeMail?: 'never' | 'no_attachments' | 'always';
 }
 
+export type MailAuth = 'password' | 'microsoft' | 'google';
+
+/** Which OAuth sign-ins for e-mail accounts are set up (Settings → Archive → E-mail sign-in). */
+export interface MailOAuthInfo {
+  /** The address to register at the provider as redirect URI. */
+  redirectUri: string;
+  microsoft: boolean;
+  google: boolean;
+}
+
 export interface MailAccountInfo {
   id: number;
   libraryId: number;
@@ -855,6 +890,10 @@ export interface MailAccountInfo {
   host: string;
   port: number;
   security: 'tls' | 'starttls' | 'none';
+  /** How the account signs in: a password, or OAuth with Microsoft (365, Outlook.com) or Google. */
+  auth: MailAuth;
+  /** OAuth: whether the account is connected (signed in once; the refresh token is kept). */
+  connected: boolean;
   username: string;
   folders: string[];
   rules: MailRuleInfo[];
