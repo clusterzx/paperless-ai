@@ -523,6 +523,38 @@ const MIGRATIONS: Migration[] = [
         );
       `),
   },
+  {
+    version: 22,
+    name: 'e-mail intake: leave messages untouched',
+    // SQLite cannot change a CHECK constraint: the table is built again (nothing refers to it).
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE intake_mail_accounts_new (
+          id INTEGER PRIMARY KEY,
+          library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          host TEXT NOT NULL,
+          port INTEGER NOT NULL DEFAULT 993,
+          security TEXT NOT NULL DEFAULT 'tls' CHECK (security IN ('tls', 'starttls', 'none')),
+          username TEXT NOT NULL,
+          password_enc TEXT NOT NULL,
+          folders TEXT NOT NULL DEFAULT '["INBOX"]',
+          rules TEXT NOT NULL DEFAULT '[]',
+          -- leave: nothing is changed in the mailbox (opened read-only); the last read UID is remembered
+          after TEXT NOT NULL DEFAULT 'seen' CHECK (after IN ('seen', 'move', 'delete', 'leave')),
+          after_folder TEXT,
+          state TEXT NOT NULL DEFAULT '{}',
+          last_error TEXT,
+          last_checked_at INTEGER,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          skip_existing INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO intake_mail_accounts_new (id, library_id, name, host, port, security, username, password_enc, folders, rules, after, after_folder, state, last_error, last_checked_at, enabled, skip_existing)
+          SELECT id, library_id, name, host, port, security, username, password_enc, folders, rules, after, after_folder, state, last_error, last_checked_at, enabled, skip_existing FROM intake_mail_accounts;
+        DROP TABLE intake_mail_accounts;
+        ALTER TABLE intake_mail_accounts_new RENAME TO intake_mail_accounts;
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

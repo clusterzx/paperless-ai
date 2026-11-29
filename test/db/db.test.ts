@@ -93,7 +93,7 @@ describe('migrations', () => {
   it('creates the schema and records applied migrations', () => {
     const db = memoryDb();
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[]).map((r) => r.version);
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
     const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type IN ('table')`).all() as { name: string }[]).map((t) => t.name);
     for (const t of ['users', 'documents', 'history', 'usage', 'kv', 'rag_documents', 'rag_chunks', 'rag_fts', 'ocr_documents', 'ocr_results', 'prompts', 'prompt_ratings', 'recovery_codes', 'calendar_events', 'calendar_scans', 'user_avatars']) expect(tables).toContain(t);
   });
@@ -102,7 +102,37 @@ describe('migrations', () => {
     const db = memoryDb();
     migrate(db);
     migrate(db);
-    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(21);
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(22);
+  });
+
+  it('accepts "leave" as what happens to processed e-mails (and nothing unknown)', () => {
+    const db = memoryDb();
+    db.prepare("INSERT INTO libraries (name, created_at) VALUES ('L', 0)").run();
+    const add = (after: string) =>
+      db.prepare("INSERT INTO intake_mail_accounts (library_id, name, host, username, password_enc, after) VALUES (1, 'M', 'h', 'u', 'x', ?)").run(after);
+    for (const after of ['seen', 'move', 'delete', 'leave']) expect(() => add(after)).not.toThrow();
+    expect(() => add('bogus')).toThrow(/CHECK/);
+    expect((db.prepare('SELECT COUNT(*) AS c FROM intake_mail_accounts').get() as { c: number }).c).toBe(4);
+  });
+
+  it('keeps existing e-mail accounts when the table is built again for "leave"', () => {
+    const db = memoryDb();
+    // The table as before migration 22, with an account in it.
+    db.exec(`DROP TABLE intake_mail_accounts;
+      CREATE TABLE intake_mail_accounts (id INTEGER PRIMARY KEY, library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE, name TEXT NOT NULL, host TEXT NOT NULL,
+        port INTEGER NOT NULL DEFAULT 993, security TEXT NOT NULL DEFAULT 'tls' CHECK (security IN ('tls', 'starttls', 'none')), username TEXT NOT NULL, password_enc TEXT NOT NULL,
+        folders TEXT NOT NULL DEFAULT '["INBOX"]', rules TEXT NOT NULL DEFAULT '[]', after TEXT NOT NULL DEFAULT 'seen' CHECK (after IN ('seen', 'move', 'delete')), after_folder TEXT,
+        state TEXT NOT NULL DEFAULT '{}', last_error TEXT, last_checked_at INTEGER, enabled INTEGER NOT NULL DEFAULT 1, skip_existing INTEGER NOT NULL DEFAULT 0);
+      DELETE FROM schema_migrations WHERE version = 22;`);
+    db.prepare("INSERT INTO libraries (name, created_at) VALUES ('L', 0)").run();
+    db.prepare(
+      `INSERT INTO intake_mail_accounts (id, library_id, name, host, port, security, username, password_enc, folders, rules, after, after_folder, state, last_error, last_checked_at, enabled, skip_existing)
+       VALUES (5, 1, 'Post', 'imap.example.org', 143, 'starttls', 'me', 'enc', '["INBOX","Scans"]', '[{"from":"a@"}]', 'move', 'Done', '{"INBOX":{"uidValidity":"7","lastUid":42}}', 'boom', 123, 0, 1)`,
+    ).run();
+    const before = db.prepare('SELECT * FROM intake_mail_accounts').get();
+    migrate(db);
+    expect(db.prepare('SELECT * FROM intake_mail_accounts').get()).toEqual(before);
+    expect(() => db.prepare("UPDATE intake_mail_accounts SET after = 'leave' WHERE id = 5").run()).not.toThrow();
   });
 
   it('gives API keys that could write the delete and metadata permissions split off from it', () => {

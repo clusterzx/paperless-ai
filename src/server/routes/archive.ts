@@ -253,7 +253,7 @@ export const archiveRoutes =
       password: z.string().max(500).default(''),
       folders: z.array(z.string().trim().min(1).max(300)).min(1).max(20).default(['INBOX']),
       rules: z.array(mailRule).max(50).default([]),
-      after: z.enum(['seen', 'move', 'delete']).default('seen'),
+      after: z.enum(['seen', 'move', 'delete', 'leave']).default('seen'),
       afterFolder: z.string().trim().max(300).nullable().default(null),
       enabled: z.boolean().default(true),
       skipExisting: z.boolean().default(false),

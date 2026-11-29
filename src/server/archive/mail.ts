@@ -45,7 +45,7 @@ export interface MailAccountRow {
   password_enc: string;
   folders: string;
   rules: string;
-  after: 'seen' | 'move' | 'delete';
+  after: 'seen' | 'move' | 'delete' | 'leave';
   after_folder: string | null;
   state: string;
   last_error: string | null;
@@ -58,7 +58,7 @@ export interface MailAccountRow {
 /** The part of an IMAP client the watcher needs (imapflow; a fake in tests). */
 export interface MailClient {
   connect(): Promise<void>;
-  mailboxOpen(path: string): Promise<{ uidValidity: bigint | number; exists: number; uidNext?: number }>;
+  mailboxOpen(path: string, options?: { readOnly?: boolean }): Promise<{ uidValidity: bigint | number; exists: number; uidNext?: number }>;
   search(query: { uid: string }, options: { uid: true }): Promise<number[] | false | undefined>;
   fetchOne(uid: string, query: { source: true }, options: { uid: true }): Promise<{ source?: Buffer } | false>;
   messageFlagsAdd(uid: string, flags: string[], options: { uid: true }): Promise<boolean>;
@@ -215,7 +215,9 @@ export class MailWatcher {
       }
       const rules = JSON.parse(row.rules || '[]') as MailRule[];
       for (const folder of JSON.parse(row.folders || '["INBOX"]') as string[]) {
-        const box = await client.mailboxOpen(folder);
+        // "Leave untouched": opened read-only (EXAMINE) – the server keeps \Seen and \Recent, mail
+        // apps still announce the message; the remembered last UID keeps it from being read twice.
+        const box = await client.mailboxOpen(folder, { readOnly: row.after === 'leave' });
         const validity = String(box.uidValidity);
         const prev = state[folder];
         // "Only new e-mails": the first look at a folder remembers where it ends and reads nothing.
@@ -242,7 +244,7 @@ export class MailWatcher {
               result.errors.push(`Message ${uid}: ${outcome.refused.join('; ')} – the message was left in the mailbox`);
             }
             // Done with the message: only when something was stored and nothing was refused (others stay as they are).
-            else if (outcome.stored + outcome.duplicates > 0) {
+            else if (outcome.stored + outcome.duplicates > 0 && row.after !== 'leave') {
               // Only this message is ever changed: without UIDPLUS a deletion is just the \Deleted
               // flag (the mail client purges it later) and a move falls back to marking it read.
               if (row.after === 'delete' && safe.delete) await client.messageDelete(String(uid), { uid: true });

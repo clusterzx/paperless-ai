@@ -676,7 +676,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium text-fg">{a.name}</div>
                 <div className="text-xs text-muted">
-                  {a.username} @ {a.host} · {a.folders.join(', ')} · then {a.after === 'seen' ? 'mark as read' : a.after === 'move' ? `move to ${a.afterFolder}` : 'delete'}
+                  {a.username} @ {a.host} · {a.folders.join(', ')} · then {a.after === 'seen' ? 'mark as read' : a.after === 'move' ? `move to ${a.afterFolder}` : a.after === 'leave' ? 'leave untouched' : 'delete'}
                   {a.lastCheckedAt ? ` · checked ${formatDate(a.lastCheckedAt, true)}` : ''}
                   {!a.enabled ? ' · paused' : ''}
                 </div>
@@ -727,9 +727,13 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
               <Field label="Folders">
                 <TagInput value={editing.folders} onChange={(v) => setEditing({ ...editing, folders: v })} suggestions={folders ?? []} />
               </Field>
-              <Field label="Afterwards">
+              <Field
+                label="Afterwards"
+                hint={editing.after === 'leave' ? 'Messages stay unread where they are – your mail app still shows them as new. Paperless-AI remembers which ones it has read.' : undefined}
+              >
                 <Select value={editing.after} onChange={(e) => setEditing({ ...editing, after: e.target.value as MailAccountInfo['after'] })}>
                   <option value="seen">Mark as read</option>
+                  <option value="leave">Leave untouched (keep unread)</option>
                   <option value="move">Move to a folder</option>
                   <option value="delete">Delete</option>
                 </Select>
@@ -797,7 +801,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
               label="Only e-mails that arrive from now on"
               description="The first check skips the messages already in the folders (read or not). Off: all of them are imported."
             />
-            {!editing.id && !editing.skipExisting && editing.after !== 'seen' && (
+            {!editing.id && !editing.skipExisting && (editing.after === 'move' || editing.after === 'delete') && (
               <Alert tone="warn">
                 All messages already in {editing.folders.join(', ') || 'the folders'} are imported first – and then {editing.after === 'delete' ? 'deleted' : 'moved'}. Switch on “Only e-mails
                 that arrive from now on” to leave them alone.

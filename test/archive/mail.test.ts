@@ -33,16 +33,26 @@ class FakeImap {
     return uid;
   }
 
+  /** How each folder was opened last (true: EXAMINE, read-only). */
+  readOnly = new Map<string, boolean>();
+
   client(password: string): MailClient {
     let open = 'INBOX';
+    let examined = false;
     const box = () => this.folders.get(open)!;
+    // As a real server: in a folder opened with EXAMINE nothing can be changed.
+    const writable = () => {
+      if (examined) throw new Error('Mailbox is read-only (EXAMINE)');
+    };
     return {
       connect: async () => {
         if (password !== 'imap-secret') throw new Error('Authentication failed');
         this.logins.push(password);
       },
-      mailboxOpen: async (path) => {
+      mailboxOpen: async (path, options) => {
         open = path;
+        examined = Boolean(options?.readOnly);
+        this.readOnly.set(path, examined);
         return { uidValidity: BigInt(box().uidValidity), exists: box().messages.size };
       },
       search: async (q) => {
@@ -54,10 +64,12 @@ class FakeImap {
         return m ? { source: m.source } : false;
       },
       messageFlagsAdd: async (uid, flags) => {
+        writable();
         for (const f of flags) box().messages.get(Number(uid))?.flags.add(f);
         return true;
       },
       messageMove: async (uid, dest) => {
+        writable();
         const m = box().messages.get(Number(uid))!;
         box().messages.delete(Number(uid));
         this.folders.get(dest)!.messages.set(Number(uid), m);
@@ -66,6 +78,7 @@ class FakeImap {
       // As imapflow: without UIDPLUS the deletion ends with a plain EXPUNGE, which also removes
       // every other message flagged \Deleted.
       messageDelete: async (uid) => {
+        writable();
         if (!this.caps.has('UIDPLUS')) for (const [u, m] of box().messages) if (m.flags.has('\\Deleted')) box().messages.delete(u);
         return box().messages.delete(Number(uid));
       },
@@ -402,6 +415,29 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     expect(await check(account.id)).toMatchObject({ messages: 1, stored: 1 });
     const files = (h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail'").all() as { original_filename: string }[]).map((d) => d.original_filename);
     expect(files).toEqual(['new.pdf']);
+  });
+
+  it('leaves messages untouched when asked – unread, in their folder – and reads each one once', async () => {
+    const lib = local().ensureDefaultLibrary();
+    const first = imap.add(message({ from: 'a@example.com', subject: 'Rechnung', attachments: [{ name: 'r1.pdf', data: makePdf([['Rechnung eins']]), type: 'application/pdf' }] }));
+    const account = await createAccount(lib, { after: 'leave' });
+    expect(account.after).toBe('leave');
+    expect(await check(account.id)).toMatchObject({ messages: 1, stored: 1, errors: [] });
+    // Opened read-only, nothing changed: still unread, still in the inbox.
+    expect(imap.readOnly.get('INBOX')).toBe(true);
+    expect(imap.folders.get('INBOX')!.messages.get(first)!.flags.size).toBe(0);
+    // The next check reads only what is new.
+    expect(await check(account.id)).toMatchObject({ messages: 0, stored: 0 });
+    const second = imap.add(message({ from: 'a@example.com', subject: 'Noch eine', attachments: [{ name: 'r2.pdf', data: makePdf([['Rechnung zwei']]), type: 'application/pdf' }] }));
+    expect(await check(account.id)).toMatchObject({ messages: 1, stored: 1 });
+    expect(imap.folders.get('INBOX')!.messages.get(second)!.flags.size).toBe(0);
+    const files = (h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail' ORDER BY id").all() as { original_filename: string }[]).map((d) => d.original_filename);
+    expect(files).toEqual(['r1.pdf', 'r2.pdf']);
+    // The other choices still open the folder for changes.
+    await h.inject({ method: 'PUT', url: `/api/intake/mail/${account.id}`, headers: { cookie }, payload: { name: 'M', host: 'h', username: 'u', password: '', after: 'seen' } });
+    imap.add(message({ from: 'a@example.com', subject: 'Dritte', attachments: [{ name: 'r3.pdf', data: makePdf([['Rechnung drei']]), type: 'application/pdf' }] }));
+    expect(await check(account.id)).toMatchObject({ stored: 1, errors: [] });
+    expect(imap.readOnly.get('INBOX')).toBe(false);
   });
 
   it('sends messages to other libraries by rule, with one account per mailbox', async () => {

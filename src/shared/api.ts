@@ -856,7 +856,8 @@ export interface MailAccountInfo {
   username: string;
   folders: string[];
   rules: MailRuleInfo[];
-  after: 'seen' | 'move' | 'delete';
+  /** What happens to a processed message: marked read, moved, deleted – or left untouched (unread). */
+  after: 'seen' | 'move' | 'delete' | 'leave';
   afterFolder: string | null;
   enabled: boolean;
   /** The first check skips the messages already in the folders. */
