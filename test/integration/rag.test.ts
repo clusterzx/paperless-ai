@@ -20,6 +20,7 @@ function createConfigOnlyContext(config: DeepPartial<AppConfig>): { ctx: AppCont
 }
 import type { ChatRequestInfo } from '../helpers/mockLlm.js';
 import { RagService } from '../../src/server/rag/service.js';
+import { estimateTokens } from '../../src/server/ai/tokens.js';
 
 const LONG_CONTENT = Array.from(
   { length: 40 },
@@ -485,6 +486,27 @@ describe('RAG without embeddings (keyword only)', () => {
     const events = parseSsePayload(res.payload) as ChatStreamEvent[];
     expect((events.find((e) => e.type === 'sources') as { sources: RagSource[] }).sources[0].documentId).toBe(1);
     expect(events.at(-1)!.type).toBe('done');
+  });
+
+  it('gives the model the whole of a long document when the budget has room', async () => {
+    const lastUser = () => messagesOf(h.llm.chatRequests().at(-1)!).at(-1)!.content;
+    await h.inject({ method: 'POST', url: '/api/rag/chat', headers: h.apiKeyHeaders(), payload: { question: 'What does the rental agreement say?' } });
+    let user = lastUser();
+    expect(user).toContain('Section 1 of the rental agreement');
+    expect(user).toContain('Section 40 of the rental agreement');
+    // Neighbouring passages without their overlap: every section once.
+    expect(user.split('Section 20 of the rental agreement')).toHaveLength(2);
+
+    // A small budget still holds.
+    h.ctx.config.update({ rag: { contextTokens: 1000 } });
+    try {
+      await h.inject({ method: 'POST', url: '/api/rag/chat', headers: h.apiKeyHeaders(), payload: { question: 'What does the rental agreement say?' } });
+      user = lastUser();
+      expect(user).toContain('Section 1 of the rental agreement');
+      expect(estimateTokens(user.slice(user.indexOf('Document excerpts:')))).toBeLessThanOrEqual(1000);
+    } finally {
+      h.ctx.config.update({ rag: { contextTokens: 8000 } });
+    }
   });
 
   it('gives the model exact numbers from Paperless for counting questions', async () => {

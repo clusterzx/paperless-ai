@@ -220,7 +220,9 @@ question ─▶ query analysis with the LLM (standalone query for follow-ups + s
         ─▶ BM25 (stemmed prefix terms, coverage-weighted) + vector search (question, keywords)
         ─▶ reciprocal rank fusion ─▶ boosts (mentioned correspondent/type/month/year, “latest”)
         ─▶ group by document (best passage decides, ≤ 3 passages)
-        ─▶ context within token budget (short documents completely) ─▶ streamed answer with [n] citations
+        ─▶ context within token budget: these passages for every document (short documents completely),
+           the rest of the budget to the best documents (whole document or more passages, `rag/excerpts.ts`)
+        ─▶ streamed answer with [n] citations
 ```
 
 * Passages carry a metadata header (title, correspondent, type, date, tags) that is indexed with a
