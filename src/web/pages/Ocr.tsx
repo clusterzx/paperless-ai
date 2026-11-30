@@ -414,9 +414,7 @@ export default function OcrPage() {
             </span>
           )}
           {s?.engine === 'vision' ? (
-            <span>
-              {tr('Vision model: {model}', { model: <b className="font-medium">{s.provider ?? '…'}</b> })}
-            </span>
+            <span>{tr('Vision model: {model}', { model: <b className="font-medium">{s.provider ?? '…'}</b> })}</span>
           ) : (
             <>
               <span title={s?.model.note ?? undefined}>

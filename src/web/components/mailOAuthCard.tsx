@@ -37,13 +37,7 @@ export function MailOAuthCard({
     </Field>
   );
   return (
-    <Card
-      title={t('E-mail sign-in (OAuth)')}
-      icon={<KeyRound className="size-4" />}
-      description={t(
-        'Outlook.com and Microsoft 365 take no passwords over IMAP, Gmail only app passwords. With an app registered here, e-mail accounts sign in with Microsoft or Google instead (Libraries → E-mail).',
-      )}
-    >
+    <Card title={t('E-mail sign-in (OAuth)')} icon={<KeyRound className="size-4" />}>
       <div className="space-y-5">
         <div className="rounded-xl border border-border bg-surface-2 p-3 text-sm">
           <div className="flex items-center gap-1.5 text-xs text-muted">

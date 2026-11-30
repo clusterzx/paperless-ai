@@ -414,7 +414,6 @@ export function UsersTab() {
       <Card
         title={t('Users')}
         icon={<Users className="size-4" />}
-        description={t('Administrators manage Paperless-AI; members work with the documents of their libraries.')}
         actions={
           <Button size="sm" icon={<UserPlus className="size-4" />} onClick={() => setEditUser('new')}>
             {t('Add user')}
@@ -468,9 +467,6 @@ export function UsersTab() {
 
       <Card
         title={t('Groups')}
-        description={t(
-          'Give a group a role in a library and everyone in it gets access. Groups from single sign-on are kept in sync on every sign-in.',
-        )}
         actions={
           <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setEditGroup('new')}>
             {t('Add group')}
@@ -753,7 +749,6 @@ export function ApiKeysCard() {
     <Card
       title={t('Your API keys')}
       icon={<KeyRound className="size-4" />}
-      description={t('Personal keys for scripts, scanners and apps – each with its own permissions.')}
       actions={
         <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
           {t('New key')}
@@ -840,12 +835,7 @@ export function AuditLogCard() {
     [before],
   );
   return (
-    <Card
-      title={t('Audit log')}
-      icon={<ScrollText className="size-4" />}
-      description={t('Who changed users, groups, libraries, keys and settings.')}
-      bodyClassName="p-0"
-    >
+    <Card title={t('Audit log')} icon={<ScrollText className="size-4" />} bodyClassName="p-0">
       {log.error && (
         <div className="p-5">
           <Alert tone="danger">{log.error}</Alert>

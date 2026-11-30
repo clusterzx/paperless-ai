@@ -457,7 +457,7 @@ function MemberSettings() {
   const tab = MEMBER_TABS.find((id) => id === requested) ?? 'account';
   return (
     <Page>
-      <PageHeader title={t('Settings')} description={t('Your account and your API keys.')} />
+      <PageHeader title={t('Settings')} />
       <div className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
         <div className="lg:sticky lg:top-6 lg:self-start">
           <Tabs
@@ -627,10 +627,7 @@ function AdminSettings() {
 
   return (
     <Page>
-      <PageHeader
-        title={t('Settings')}
-        description={t('All changes take effect immediately after saving – no restart required.')}
-      />
+      <PageHeader title={t('Settings')} />
       <div className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
         <div className="lg:sticky lg:top-6 lg:self-start">
           <Tabs
@@ -650,15 +647,12 @@ function AdminSettings() {
           {tab === 'archive' && <ArchiveSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'notifications' && <NotificationsSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'connection' && (
-            <Card
-              title={t('Paperless-ngx connection')}
-              description={t('Compatible with Paperless-ngx 2.x and 3.x (API version is detected automatically).')}
-            >
+            <Card title={t('Paperless-ngx connection')}>
               <ConnectionSection {...props} apiBase="settings" />
             </Card>
           )}
           {tab === 'ai' && (
-            <Card title={t('AI provider')} description={t('Used for document analysis and both chats.')}>
+            <Card title={t('AI provider')}>
               <AiSection {...props} apiBase="settings" />
             </Card>
           )}
@@ -678,7 +672,7 @@ function AdminSettings() {
             </Card>
           )}
           {tab === 'fields' && (
-            <Card title={t('Custom fields')} description={t('Values the AI should extract into Paperless custom fields.')}>
+            <Card title={t('Custom fields')}>
               <CustomFieldsSection {...props} />
             </Card>
           )}
@@ -693,18 +687,12 @@ function AdminSettings() {
             </Card>
           )}
           {tab === 'rag' && (
-            <Card
-              title={t('Ask your archive (RAG)')}
-              description={t('Semantic search and question answering over all documents.')}
-            >
+            <Card title={t('Ask your archive (RAG)')}>
               <RagSection {...props} localEmbeddings={loaded.localEmbeddings} />
             </Card>
           )}
           {tab === 'signin' && (
-            <Card
-              title={t('Sign-in')}
-              description={t('How you sign in to Paperless-AI: user name and password, single sign-on (OpenID Connect) or both.')}
-            >
+            <Card title={t('Sign-in')}>
               <SignInSection {...props} linked={Boolean(account.data?.sso.linked)} />
             </Card>
           )}

@@ -80,11 +80,7 @@ export function ArchiveSection({
   const s = status.data;
   return (
     <div className="space-y-6">
-      <Card
-        title={t('Storage')}
-        icon={<HardDrive className="size-4" />}
-        description={t('The database stays in data/; the files can live on a separate (large) disk.')}
-      >
+      <Card title={t('Storage')} icon={<HardDrive className="size-4" />}>
         <div className="space-y-4">
           <Field
             label={t('File storage')}
@@ -128,13 +124,7 @@ export function ArchiveSection({
         </div>
       </Card>
 
-      <Card
-        title={t('Watch folder')}
-        icon={<Archive className="size-4" />}
-        description={t(
-          'Files dropped into this folder – by a scanner, an SMB/FTP share or by hand – are imported. Libraries can have folders of their own.',
-        )}
-      >
+      <Card title={t('Watch folder')} icon={<Archive className="size-4" />}>
         <div className="space-y-4">
           <Field
             label={t('Folder')}
@@ -323,13 +313,7 @@ function OfficeCard({ draft, set, locked }: { draft: Config; set: (path: string,
   };
   const lockedSwitch = locked['archive.builtin.office.enabled'];
   return (
-    <Card
-      title={t('Office documents')}
-      icon={<FileSpreadsheet className="size-4" />}
-      description={t(
-        'Word, Excel, PowerPoint, OpenDocument and RTF files become PDFs – with LibreOffice inside Paperless-AI, no extra service. The original file is kept.',
-      )}
-    >
+    <Card title={t('Office documents')} icon={<FileSpreadsheet className="size-4" />}>
       <div className="space-y-4">
         <Switch
           checked={o.enabled}
@@ -492,7 +476,6 @@ export function NotificationsSection({
     <Card
       title={t('E-mail')}
       icon={<Mail className="size-4" />}
-      description={t('Workflows can send e-mails (action “Send an e-mail”). Recipients only hear about documents they may read.')}
       actions={
         <Button
           size="sm"
@@ -586,13 +569,7 @@ function ExportCard() {
     }
   };
   return (
-    <Card
-      title={t('Export')}
-      icon={<Download className="size-4" />}
-      description={t(
-        'Your documents are never locked in: export them as plain folders or for Paperless-ngx (document_importer).',
-      )}
-    >
+    <Card title={t('Export')} icon={<Download className="size-4" />}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t('Format')}>
@@ -650,13 +627,7 @@ function BarcodeCard({ draft, set, locked }: { draft: Config; set: (path: string
   const p = (k: string) => `archive.builtin.barcodes.${k}`;
   const lock = (k: string) => Boolean(locked[p(k)]);
   return (
-    <Card
-      title={t('Barcodes')}
-      icon={<ScanBarcode className="size-4" />}
-      description={t(
-        'Read barcodes on scanned PDFs and photos – from every intake (upload, watch folders, e-mail, WebDAV, apps). Codes 128, 39, 93, EAN, ITF, QR codes, Data Matrix, PDF417 and Aztec.',
-      )}
-    >
+    <Card title={t('Barcodes')} icon={<ScanBarcode className="size-4" />}>
       <div className="space-y-4">
         <Switch
           checked={bc.split}

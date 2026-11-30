@@ -2,11 +2,7 @@
 const de: Record<string, string> = {
   // components/settingsForms.tsx: OCR engine and vision model (#1055)
   'Enable OCR': 'OCR aktivieren',
-  'Reads the scans and photos of your documents: locally with PaddleOCR, or with a vision model on another server.':
-    'Liest die Scans und Fotos deiner Dokumente: lokal mit PaddleOCR oder mit einem Vision-Modell auf einem anderen Server.',
   Engine: 'Engine',
-  'Text only: a model gives no positions of the lines, so there is no searchable PDF. Whether its text replaces the existing one is decided by the same quality check.':
-    'Nur Text: Ein Modell liefert keine Positionen der Zeilen, daher gibt es kein durchsuchbares PDF. Ob sein Text den vorhandenen ersetzt, entscheidet dieselbe Qualitätsprüfung.',
   'Runs on this server. The models (6 to 140 MB, depending on the choice below) are downloaded on first use into the data directory.':
     'Läuft auf diesem Server. Die Modelle (6 bis 140 MB, je nach Auswahl unten) werden bei der ersten Nutzung ins Datenverzeichnis geladen.',
   'PaddleOCR (local, on this server)': 'PaddleOCR (lokal, auf diesem Server)',
@@ -126,8 +122,6 @@ const de: Record<string, string> = {
     'Ollama keep_alive, z. B. „5m“, „1h“ oder „0“, um es direkt nach jeder Anfrage zu entladen.',
   'Ollama default': 'Ollama-Standard',
   'Unload the model when the queue is empty': 'Modell entladen, wenn die Warteschlange leer ist',
-  'Frees the GPU memory for other applications as soon as all documents are processed. The next document loads the model again.':
-    'Gibt den GPU-Speicher für andere Anwendungen frei, sobald alle Dokumente verarbeitet sind. Das nächste Dokument lädt das Modell wieder.',
   'Base URL': 'Basis-URL',
   'OpenAI-compatible endpoint including the version, e.g. https://api.deepseek.com/v1 or https://openrouter.ai/api/v1':
     'OpenAI-kompatibler Endpunkt einschließlich Version, z. B. https://api.deepseek.com/v1 oder https://openrouter.ai/api/v1',
@@ -153,10 +147,6 @@ const de: Record<string, string> = {
   Hourly: 'Stündlich',
   'Daily at 02:00': 'Täglich um 02:00',
   'Process new documents automatically': 'Neue Dokumente automatisch verarbeiten',
-  'New documents are analysed as soon as they arrive (upload, e-mail, watch folder, WebDAV). The scan on this schedule picks up what is left: failed analyses to retry and documents not analysed yet (e.g. while processing was paused). Also once after every start.':
-    'Neue Dokumente werden analysiert, sobald sie eintreffen (Hochladen, E-Mail, Überwachungsordner, WebDAV). Der Scan nach diesem Zeitplan erledigt den Rest: fehlgeschlagene Analysen, die wiederholt werden, und noch nicht analysierte Dokumente (z. B. während die Verarbeitung pausiert war). Außerdem einmal nach jedem Start.',
-  'Scan Paperless on a schedule and analyze documents that have not been processed yet. You can also trigger processing from Paperless workflows via the webhook. Also once after every start.':
-    'Durchsucht Paperless nach Zeitplan und analysiert Dokumente, die noch nicht verarbeitet wurden. Du kannst die Verarbeitung auch aus Paperless-Workflows über den Webhook auslösen. Außerdem einmal nach jedem Start.',
   'Scan interval (cron)': 'Scan-Intervall (Cron)',
   'Five-field cron expression in server time, e.g. */30 * * * * = every 30 minutes, 0 * * * * = at every full hour.':
     'Cron-Ausdruck mit fünf Feldern in Serverzeit, z. B. */30 * * * * = alle 30 Minuten, 0 * * * * = zu jeder vollen Stunde.',
@@ -165,8 +155,6 @@ const de: Record<string, string> = {
   'Parallel analyses': 'Parallele Analysen',
   'Use 1 for local models; cloud APIs can handle 2–4.': '1 für lokale Modelle; Cloud-APIs schaffen 2–4.',
   'Only process documents with specific tags': 'Nur Dokumente mit bestimmten Tags verarbeiten',
-  'Recommended: tag documents in Paperless (e.g. with a workflow) to decide which ones the AI should analyze.':
-    'Empfohlen: Versieh Dokumente in Paperless mit Tags (z. B. per Workflow), um festzulegen, welche die KI analysieren soll.',
   'Trigger tags': 'Auslöser-Tags',
   'Documents with at least one of these tags are processed.': 'Dokumente mit mindestens einem dieser Tags werden verarbeitet.',
   'e.g. pre-process': 'z. B. pre-process',
@@ -182,8 +170,6 @@ const de: Record<string, string> = {
   'Mark processed documents with a tag': 'Verarbeitete Dokumente mit einem Tag markieren',
   'Tag name': 'Tag-Name',
   'Retries for failed documents': 'Wiederholungen für fehlgeschlagene Dokumente',
-  'Failed documents are retried on later scans up to this many times.':
-    'So oft werden fehlgeschlagene Dokumente bei späteren Scans höchstens erneut versucht.',
   'Generate a meaningful title': 'Einen aussagekräftigen Titel erzeugen',
   'Assign thematic tags (existing tags are kept)': 'Thematische Tags zuweisen (vorhandene Tags bleiben erhalten)',
   'Detect the sender': 'Den Absender erkennen',
@@ -213,8 +199,6 @@ const de: Record<string, string> = {
   'Prompt wizard': 'Prompt-Assistent',
   'in use': 'in Verwendung',
   'edited by hand': 'von Hand bearbeitet',
-  'Answer a few questions (language, titles, tags, your own name, …) and get a tested prompt – no prompt writing needed.':
-    'Beantworte ein paar Fragen (Sprache, Titel, Tags, dein eigener Name …) und erhalte einen getesteten Prompt – ganz ohne Prompt-Schreiben.',
   'Open wizard': 'Assistent öffnen',
   'Start wizard': 'Assistent starten',
   '{n} prompt rule analyse matching documents with other prompts and settings – the system prompt applies to all other documents.':
@@ -252,8 +236,6 @@ const de: Record<string, string> = {
   'Fields that do not exist in Paperless yet are created when you save. Select fields must exist in Paperless – the AI picks one of their options.':
     'Felder, die es in Paperless noch nicht gibt, werden beim Speichern angelegt. Auswahlfelder müssen in Paperless existieren – die KI wählt eine ihrer Optionen.',
   'Add data from an external API to the prompt': 'Daten einer externen API zum Prompt hinzufügen',
-  'E.g. a list of your customers or projects, so the AI can match documents against it.':
-    'Z. B. eine Liste deiner Kunden oder Projekte, damit die KI Dokumente damit abgleichen kann.',
   Method: 'Methode',
   'Timeout (ms)': 'Timeout (ms)',
   'Headers (JSON)': 'Header (JSON)',
@@ -284,8 +266,6 @@ const de: Record<string, string> = {
   'Keyword search only (BM25). Smallest footprint, no semantic search.':
     'Nur Stichwortsuche (BM25). Geringster Ressourcenbedarf, keine semantische Suche.',
   'Enable “Ask your archive”': '„Frag dein Archiv“ aktivieren',
-  'Builds a search index of all documents (stored locally) to answer questions about your archive.':
-    'Erstellt einen Suchindex aller Dokumente (lokal gespeichert), um Fragen zu deinem Archiv zu beantworten.',
   'Embeddings (semantic search)': 'Embeddings (semantische Suche)',
   'Local model (not installed)': 'Lokales Modell (nicht installiert)',
   'Local model': 'Lokales Modell',
@@ -336,8 +316,6 @@ const de: Record<string, string> = {
   'Replaces the document text in Paperless with the OCR result when it scores better than the existing text – the Paperless full-text search improves too. The previous text is kept and can be restored on the OCR page.':
     'Ersetzt den Dokumenttext in Paperless durch das OCR-Ergebnis, wenn es besser abschneidet als der vorhandene Text – auch die Volltextsuche von Paperless wird besser. Der vorherige Text bleibt erhalten und lässt sich auf der OCR-Seite wiederherstellen.',
   'Make searchable PDFs': 'Durchsuchbare PDFs erstellen',
-  'Lays the OCR text into the PDF as an invisible text layer, exactly where it was read: search, select and copy work in every PDF viewer. The archive keeps it as the PDF of the document (images become a PDF), the original file stays as it is.':
-    'Legt den OCR-Text als unsichtbare Textebene genau dort ins PDF, wo er gelesen wurde: Suchen, Markieren und Kopieren funktionieren in jedem PDF-Viewer. Das Archiv behält es als PDF des Dokuments (Bilder werden zum PDF), die Originaldatei bleibt unverändert.',
   'Lays the OCR text into the PDF as an invisible text layer, exactly where it was read, and uploads it to Paperless-ngx as a new version of the document (needs a Paperless-ngx with document versions). Paperless-ngx then shows that PDF, searchable and selectable, and takes its text; the original stays as the first version.':
     'Legt den OCR-Text als unsichtbare Textebene genau dort ins PDF, wo er gelesen wurde, und lädt es als neue Version des Dokuments in Paperless-ngx hoch (braucht ein Paperless-ngx mit Dokumentversionen). Paperless-ngx zeigt dann dieses PDF – durchsuchbar und markierbar – und übernimmt seinen Text; das Original bleibt als erste Version erhalten.',
   'OCR API server': 'OCR-API-Server',
@@ -349,10 +327,6 @@ const de: Record<string, string> = {
   Quality: 'Qualität',
   '{quality} – with PP-OCRv6 it sets the resolution, the model size sets the models':
     '{quality} – bei PP-OCRv6 bestimmt sie die Auflösung, die Modellgröße bestimmt die Modelle',
-  'PP-OCRv6 (2026): one model for Latin-script languages, Chinese and Japanese, in three sizes – the smaller, the faster.':
-    'PP-OCRv6 (2026): ein Modell für Sprachen mit lateinischer Schrift, Chinesisch und Japanisch, in drei Größen – je kleiner, desto schneller.',
-  'PP-OCRv5: a recognition model per language group – all languages of the list.':
-    'PP-OCRv5: ein Erkennungsmodell pro Sprachgruppe – alle Sprachen der Liste.',
   'PP-OCRv5 – all languages': 'PP-OCRv5 – alle Sprachen',
   'PP-OCRv6 – Latin, Chinese, Japanese': 'PP-OCRv6 – Lateinisch, Chinesisch, Japanisch',
   'Model size': 'Modellgröße',
@@ -426,8 +400,6 @@ const de: Record<string, string> = {
   Unlink: 'Trennen',
   'Single sign-on unlinked': 'Single Sign-on getrennt',
   'Single sign-on': 'Single Sign-on',
-  'Sign in with your account at the OpenID Connect provider (Authentik, Keycloak, Authelia …).':
-    'Melde dich mit deinem Konto beim OpenID-Connect-Anbieter an (Authentik, Keycloak, Authelia …).',
   Linked: 'Verknüpft',
   'Signing in with single sign-on skips the two-factor code of Paperless-AI – protect the account at your provider with multi-factor authentication.':
     'Die Anmeldung per Single Sign-on überspringt den Zwei-Faktor-Code von Paperless-AI – schütze das Konto bei deinem Anbieter mit Multi-Faktor-Authentifizierung.',
@@ -442,8 +414,6 @@ const de: Record<string, string> = {
 
   // components/twoFactor.tsx
   'Two-factor authentication': 'Zwei-Faktor-Authentifizierung',
-  'A code from an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden …) in addition to your password.':
-    'Ein Code aus einer Authenticator-App (Aegis, Google Authenticator, 1Password, Bitwarden …) zusätzlich zu deinem Passwort.',
   'since {date}': 'seit {date}',
   '{n} recovery code left': '{n} Wiederherstellungscode übrig',
   '{n} recovery codes left': '{n} Wiederherstellungscodes übrig',
@@ -498,8 +468,6 @@ const de: Record<string, string> = {
 
   // components/mailOAuthCard.tsx
   'E-mail sign-in (OAuth)': 'E-Mail-Anmeldung (OAuth)',
-  'Outlook.com and Microsoft 365 take no passwords over IMAP, Gmail only app passwords. With an app registered here, e-mail accounts sign in with Microsoft or Google instead (Libraries → E-mail).':
-    'Outlook.com und Microsoft 365 nehmen über IMAP keine Passwörter an, Gmail nur App-Passwörter. Mit einer hier registrierten App melden sich E-Mail-Konten stattdessen bei Microsoft oder Google an (Bibliotheken → E-Mail).',
   'Redirect URI to register at Microsoft and Google': 'Bei Microsoft und Google einzutragende Redirect-URI',
   'E-mail redirect URI': 'E-Mail-Redirect-URI',
   'Google accepts it only with https:// (or http://localhost). Behind a reverse proxy, set the public address of Paperless-AI under Settings → Sign-in (single sign-on) first.':
