@@ -31,6 +31,7 @@ import {
   buttonClass,
   CopySnippet,
   Field,
+  HelpTip,
   Input,
   NumberInput,
   Select,
@@ -488,9 +489,6 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
             <div className="sm:col-span-2">
               <Switch
                 label={t('Unload the model when the queue is empty')}
-                description={t(
-                  'Frees the GPU memory for other applications as soon as all documents are processed. The next document loads the model again.',
-                )}
                 checked={draft.ai.ollama.unloadWhenIdle}
                 locked={locked['ai.ollama.unloadWhenIdle']}
                 onChange={(v) => set('ai.ollama.unloadWhenIdle', v)}
@@ -615,15 +613,6 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
     <div className="space-y-6">
       <Switch
         label={t('Process new documents automatically')}
-        description={
-          draft.archive.mode === 'builtin'
-            ? t(
-                'New documents are analysed as soon as they arrive (upload, e-mail, watch folder, WebDAV). The scan on this schedule picks up what is left: failed analyses to retry and documents not analysed yet (e.g. while processing was paused). Also once after every start.',
-              )
-            : t(
-                'Scan Paperless on a schedule and analyze documents that have not been processed yet. You can also trigger processing from Paperless workflows via the webhook. Also once after every start.',
-              )
-        }
         checked={p.automatic}
         locked={locked['processing.automatic']}
         onChange={(v) => set('processing.automatic', v)}
@@ -666,9 +655,6 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
       <div className="space-y-4 rounded-xl border border-border p-4">
         <Switch
           label={t('Only process documents with specific tags')}
-          description={t(
-            'Recommended: tag documents in Paperless (e.g. with a workflow) to decide which ones the AI should analyze.',
-          )}
           checked={p.onlyTagged}
           locked={locked['processing.onlyTagged']}
           onChange={(v) => set('processing.onlyTagged', v)}
@@ -734,11 +720,7 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
       </div>
 
       <FormGrid>
-        <Field
-          label={t('Retries for failed documents')}
-          locked={locked['processing.maxAttempts']}
-          hint={t('Failed documents are retried on later scans up to this many times.')}
-        >
+        <Field label={t('Retries for failed documents')} locked={locked['processing.maxAttempts']}>
           <NumberInput min={1} max={20} {...bindNumber(draft, set, locked, 'processing.maxAttempts')} />
         </Field>
       </FormGrid>
@@ -797,10 +779,10 @@ export function FunctionsSection({ draft, set, locked }: SectionProps) {
         />
       </div>
       <div className="border-t border-border pt-5">
-        <h3 className="mb-1 text-sm font-semibold text-fg">{t('Restrict the AI to existing values')}</h3>
-        <p className="mb-4 text-xs text-muted">
-          {t('The AI only uses values that already exist in Paperless instead of creating new ones.')}
-        </p>
+        <h3 className="mb-4 flex items-center gap-1.5 text-sm font-semibold text-fg">
+          {t('Restrict the AI to existing values')}
+          <HelpTip>{t('The AI only uses values that already exist in Paperless instead of creating new ones.')}</HelpTip>
+        </h3>
         <div className="grid gap-x-8 gap-y-4 sm:grid-cols-3">
           <Switch
             label={t('Tags')}
@@ -859,11 +841,6 @@ export function PromptSection({
               <Badge tone="warn">{t('edited by hand')}</Badge>
             ) : null}
           </div>
-          <p className="mt-0.5 text-xs text-muted">
-            {t(
-              'Answer a few questions (language, titles, tags, your own name, …) and get a tested prompt – no prompt writing needed.',
-            )}
-          </p>
         </div>
         <Link href="/prompt-wizard" className={buttonClass({ variant: 'primary', size: 'sm' })}>
           <Wand2 className="size-3.5" />
@@ -1060,18 +1037,20 @@ export function CustomFieldsSection({ draft, set, locked }: SectionProps) {
           </div>
         ))}
       </div>
-      <Button
-        icon={<Plus className="size-4" />}
-        disabled={disabled}
-        onClick={() => update([...fields, { name: '', type: 'string', description: '' }])}
-      >
-        {t('Add custom field')}
-      </Button>
-      <p className="text-xs text-muted">
-        {t(
-          'Fields that do not exist in Paperless yet are created when you save. Select fields must exist in Paperless – the AI picks one of their options.',
-        )}
-      </p>
+      <div className="flex items-center gap-2">
+        <Button
+          icon={<Plus className="size-4" />}
+          disabled={disabled}
+          onClick={() => update([...fields, { name: '', type: 'string', description: '' }])}
+        >
+          {t('Add custom field')}
+        </Button>
+        <HelpTip>
+          {t(
+            'Fields that do not exist in Paperless yet are created when you save. Select fields must exist in Paperless – the AI picks one of their options.',
+          )}
+        </HelpTip>
+      </div>
     </div>
   );
 }
@@ -1086,7 +1065,6 @@ export function ExternalApiSection({ draft, set, locked }: SectionProps) {
     <div className="space-y-5">
       <Switch
         label={t('Add data from an external API to the prompt')}
-        description={t('E.g. a list of your customers or projects, so the AI can match documents against it.')}
         checked={e.enabled}
         locked={locked['externalApi.enabled']}
         onChange={(v) => set('externalApi.enabled', v)}
@@ -1194,6 +1172,16 @@ function EmbeddingPromptFields({ draft, set, locked }: SectionProps) {
       <FormGrid>
         <Field
           label={t('Prompt for questions')}
+          help={tr(
+            'Some embedding models expect a prompt in front of the text. In a prompt, {query} stands for the question, {text} for the passage and {title} for the document title. Example EmbeddingGemma: {queryExample} and {documentExample}. Changing a prompt embeds all documents again.',
+            {
+              query: <code className="font-mono">{'{query}'}</code>,
+              text: <code className="font-mono">{'{text}'}</code>,
+              title: <code className="font-mono">{'{title}'}</code>,
+              queryExample: <code className="font-mono">task: search result | query: {'{query}'}</code>,
+              documentExample: <code className="font-mono">title: none | text: {'{text}'}</code>,
+            },
+          )}
           locked={locked['rag.queryPrompt']}
           hint={
             auto.query
@@ -1223,18 +1211,7 @@ function EmbeddingPromptFields({ draft, set, locked }: SectionProps) {
           />
         </Field>
       </FormGrid>
-      <p className="text-xs text-muted">
-        {tr(
-          'Some embedding models expect a prompt in front of the text. In a prompt, {query} stands for the question, {text} for the passage and {title} for the document title. Example EmbeddingGemma: {queryExample} and {documentExample}. Changing a prompt embeds all documents again.',
-          {
-            query: <code className="font-mono">{'{query}'}</code>,
-            text: <code className="font-mono">{'{text}'}</code>,
-            title: <code className="font-mono">{'{title}'}</code>,
-            queryExample: <code className="font-mono">task: search result | query: {'{query}'}</code>,
-            documentExample: <code className="font-mono">title: none | text: {'{text}'}</code>,
-          },
-        )}
-      </p>
+
       {saved && upgrade && (
         <Alert tone="accent">
           <div className="space-y-2">
@@ -1281,7 +1258,6 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
     <div className="space-y-6">
       <Switch
         label={t('Enable “Ask your archive”')}
-        description={t('Builds a search index of all documents (stored locally) to answer questions about your archive.')}
         checked={r.enabled}
         locked={locked['rag.enabled']}
         onChange={(v) => set('rag.enabled', v)}
@@ -1473,9 +1449,6 @@ export function OcrSection({
       )}
       <Switch
         label={t('Enable OCR')}
-        description={t(
-          'Reads the scans and photos of your documents: locally with PaddleOCR, or with a vision model on another server.',
-        )}
         checked={o.enabled}
         locked={locked['ocr.enabled']}
         onChange={(v) => set('ocr.enabled', v)}
@@ -1487,9 +1460,7 @@ export function OcrSection({
             locked={locked['ocr.engine']}
             hint={
               o.engine === 'vision'
-                ? t(
-                    'Text only: a model gives no positions of the lines, so there is no searchable PDF. Whether its text replaces the existing one is decided by the same quality check.',
-                  )
+                ? undefined
                 : t(
                     'Runs on this server. The models (6 to 140 MB, depending on the choice below) are downloaded on first use into the data directory.',
                   )
@@ -1526,9 +1497,7 @@ export function OcrSection({
             label={t('Make searchable PDFs')}
             description={
               builtin
-                ? t(
-                    'Lays the OCR text into the PDF as an invisible text layer, exactly where it was read: search, select and copy work in every PDF viewer. The archive keeps it as the PDF of the document (images become a PDF), the original file stays as it is.',
-                  )
+                ? undefined
                 : t(
                     'Lays the OCR text into the PDF as an invisible text layer, exactly where it was read, and uploads it to Paperless-ngx as a new version of the document (needs a Paperless-ngx with document versions). Paperless-ngx then shows that PDF, searchable and selectable, and takes its text; the original stays as the first version.',
                   )
@@ -1592,17 +1561,7 @@ export function OcrSection({
             </Field>
           </FormGrid>
           <FormGrid>
-            <Field
-              label={t('Model')}
-              locked={locked['ocr.modelVersion']}
-              hint={
-                o.modelVersion === 'v6'
-                  ? t(
-                      'PP-OCRv6 (2026): one model for Latin-script languages, Chinese and Japanese, in three sizes – the smaller, the faster.',
-                    )
-                  : t('PP-OCRv5: a recognition model per language group – all languages of the list.')
-              }
-            >
+            <Field label={t('Model')} locked={locked['ocr.modelVersion']}>
               <Select {...bind(draft, set, locked, 'ocr.modelVersion')}>
                 <option value="v5">{t('PP-OCRv5 – all languages')}</option>
                 <option value="v6">{t('PP-OCRv6 – Latin, Chinese, Japanese')}</option>

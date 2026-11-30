@@ -84,9 +84,6 @@ export function FolderViewCard({
     <Card
       title={t('Folder view')}
       icon={<FolderTree className="size-4" />}
-      description={t(
-        'The documents also as files in readable folders – e.g. Family/Stadtwerke/2024/Electricity bill.pdf – for your NAS, backups or a file manager. The archive itself is not changed.',
-      )}
       actions={
         fv.enabled && !dirty ? (
           <Button size="sm" icon={<RefreshCw className="size-4" />} loading={rebuilding} onClick={() => void rebuild()}>

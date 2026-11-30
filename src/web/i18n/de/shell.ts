@@ -1,5 +1,6 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
+  'More information': 'Mehr Informationen',
   // lib/labels.ts
   stored: 'gespeichert',
   forwarded: 'weitergegeben',
@@ -111,14 +112,10 @@ const de: Record<string, string> = {
   'Delete the group {name}?': 'Gruppe {name} löschen?',
   'Its library memberships are removed as well.': 'Ihre Mitgliedschaften in Bibliotheken werden ebenfalls entfernt.',
   Users: 'Benutzer',
-  'Administrators manage Paperless-AI; members work with the documents of their libraries.':
-    'Administratoren verwalten Paperless-AI; Mitglieder arbeiten mit den Dokumenten ihrer Bibliotheken.',
   'Add user': 'Benutzer hinzufügen',
   'since {date}': 'seit {date}',
   Enable: 'Aktivieren',
   Disable: 'Deaktivieren',
-  'Give a group a role in a library and everyone in it gets access. Groups from single sign-on are kept in sync on every sign-in.':
-    'Gib einer Gruppe eine Rolle in einer Bibliothek, und alle darin erhalten Zugriff. Gruppen aus Single Sign-on werden bei jeder Anmeldung abgeglichen.',
   'Add group': 'Gruppe hinzufügen',
   'No groups yet.': 'Noch keine Gruppen.',
   '{n} member': '{n} Mitglied',
@@ -145,8 +142,6 @@ const de: Record<string, string> = {
   'Everything using the key loses access at once.': 'Alles, was den Schlüssel nutzt, verliert sofort den Zugriff.',
   Revoke: 'Widerrufen',
   'Your API keys': 'Deine API-Schlüssel',
-  'Personal keys for scripts, scanners and apps – each with its own permissions.':
-    'Persönliche Schlüssel für Skripte, Scanner und Apps – jeder mit eigenen Berechtigungen.',
   'New key': 'Neuer Schlüssel',
   'No keys yet.': 'Noch keine Schlüssel.',
   'used {time}': 'zuletzt genutzt: {time}',
@@ -173,8 +168,6 @@ const de: Record<string, string> = {
   'created a share link for': 'erstellte einen Freigabelink für',
   'revoked a share link of': 'widerrief einen Freigabelink von',
   'Audit log': 'Audit-Protokoll',
-  'Who changed users, groups, libraries, keys and settings.':
-    'Wer Benutzer, Gruppen, Bibliotheken, Schlüssel und Einstellungen geändert hat.',
   'Nothing recorded yet': 'Noch nichts aufgezeichnet',
   'Older entries': 'Ältere Einträge',
 

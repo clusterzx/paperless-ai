@@ -1,5 +1,9 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
+  // pages/Settings.tsx: groups of the navigation
+  'AI and processing': 'KI und Verarbeitung',
+  'Access and connections': 'Zugang und Verbindungen',
+  Personal: 'Persönlich',
   // pages/Settings.tsx: profile
   Profile: 'Profil',
   'Profile saved': 'Profil gespeichert',
@@ -11,8 +15,6 @@ const de: Record<string, string> = {
     'Wartung abgeschlossen: {purged} endgültig gelöscht, {cleaned} Datei(en) aufgeräumt, {verified} geprüft',
   '{n} file(s) are missing or damaged': '{n} Datei(en) fehlen oder sind beschädigt',
   Storage: 'Speicher',
-  'The database stays in data/; the files can live on a separate (large) disk.':
-    'Die Datenbank bleibt in data/; die Dateien können auf einer eigenen (großen) Festplatte liegen.',
   'File storage': 'Dateiablage',
   'Empty: data/library. Changing it does not move existing files – copy them over first.':
     'Leer: data/library. Eine Änderung verschiebt keine vorhandenen Dateien – kopiere sie vorher hinüber.',
@@ -26,8 +28,6 @@ const de: Record<string, string> = {
   'Editors can give a document to people without an account: a secret, public link, ending after a time or valid until revoked. Off: no new links, and existing ones stop working.':
     'Bearbeiter können ein Dokument an Personen ohne Konto weitergeben: per geheimem, öffentlichem Link, der nach einer gewissen Zeit abläuft oder bis zum Widerruf gilt. Aus: keine neuen Links, und vorhandene funktionieren nicht mehr.',
   'Watch folder': 'Überwachungsordner',
-  'Files dropped into this folder – by a scanner, an SMB/FTP share or by hand – are imported. Libraries can have folders of their own.':
-    'Dateien, die in diesem Ordner landen – von einem Scanner, über eine SMB/FTP-Freigabe oder von Hand –, werden importiert. Bibliotheken können eigene Ordner haben.',
   Folder: 'Ordner',
   'Empty: off. A folder of its own (e.g. a mounted /consume) – not the data directory or the file storage: everything in the folder is imported and removed.':
     'Leer: aus. Ein eigener Ordner (z. B. ein eingebundenes /consume) – nicht das Datenverzeichnis oder die Dateiablage: Alles im Ordner wird importiert und entfernt.',
@@ -64,8 +64,6 @@ const de: Record<string, string> = {
   '{n} file(s) are missing or damaged – restore them from your backup.':
     '{n} Datei(en) fehlen oder sind beschädigt – stelle sie aus deiner Sicherung wieder her.',
   'Office documents': 'Office-Dokumente',
-  'Word, Excel, PowerPoint, OpenDocument and RTF files become PDFs – with LibreOffice inside Paperless-AI, no extra service. The original file is kept.':
-    'Word-, Excel-, PowerPoint-, OpenDocument- und RTF-Dateien werden zu PDFs – mit LibreOffice direkt in Paperless-AI, ohne zusätzlichen Dienst. Die Originaldatei bleibt erhalten.',
   'Accept Office documents': 'Office-Dokumente annehmen',
   'Switching it on downloads LibreOffice once (~80 MB, ~250 MB on disk in data/office). While it converts it needs about 1.3 GB of memory; it is unloaded again when idle. HTML pages and e-mails are then kept as PDF as well.':
     'Beim Einschalten wird LibreOffice einmalig heruntergeladen (~80 MB, ~250 MB auf der Festplatte in data/office). Während der Umwandlung braucht es etwa 1,3 GB Arbeitsspeicher; im Leerlauf wird es wieder entladen. HTML-Seiten und E-Mails werden dann ebenfalls als PDF abgelegt.',
@@ -102,8 +100,6 @@ const de: Record<string, string> = {
   'A conversion that takes longer is tried once more.': 'Eine Umwandlung, die länger dauert, wird noch einmal versucht.',
   'The mail server accepted the connection': 'Der Mailserver hat die Verbindung angenommen',
   'E-mail': 'E-Mail',
-  'Workflows can send e-mails (action “Send an e-mail”). Recipients only hear about documents they may read.':
-    'Workflows können E-Mails senden (Aktion „E-Mail senden“). Empfänger erfahren nur von Dokumenten, die sie lesen dürfen.',
   'Save first': 'Erst speichern',
   'Test connection': 'Verbindung testen',
   'Mail server (SMTP)': 'Mailserver (SMTP)',
@@ -116,8 +112,6 @@ const de: Record<string, string> = {
   'e.g. {example}': 'z. B. {example}',
   '{n} document(s) exported': '{n} Dokument(e) exportiert',
   Export: 'Export',
-  'Your documents are never locked in: export them as plain folders or for Paperless-ngx (document_importer).':
-    'Deine Dokumente sind nie eingesperrt: Exportiere sie als einfache Ordner oder für Paperless-ngx (document_importer).',
   Format: 'Format',
   'Folders library/correspondent/year + metadata.json/.csv': 'Ordner Bibliothek/Korrespondent/Jahr + metadata.json/.csv',
   'Directory on the server': 'Verzeichnis auf dem Server',
@@ -133,8 +127,6 @@ const de: Record<string, string> = {
   '{documents} document(s), {files} file(s), {size} in {directory}':
     '{documents} Dokument(e), {files} Datei(en), {size} in {directory}',
   Barcodes: 'Barcodes',
-  'Read barcodes on scanned PDFs and photos – from every intake (upload, watch folders, e-mail, WebDAV, apps). Codes 128, 39, 93, EAN, ITF, QR codes, Data Matrix, PDF417 and Aztec.':
-    'Liest Barcodes auf gescannten PDFs und Fotos – aus jedem Eingang (Hochladen, Überwachungsordner, E-Mail, WebDAV, Apps). Code 128, 39, 93, EAN, ITF, QR-Codes, Data Matrix, PDF417 und Aztec.',
   'Split at separator pages': 'An Trennblättern aufteilen',
   'Scan a whole stack at once: a sheet with this barcode between two documents starts the next one.':
     'Scanne einen ganzen Stapel auf einmal: Ein Blatt mit diesem Barcode zwischen zwei Dokumenten beginnt das nächste.',
@@ -158,8 +150,6 @@ const de: Record<string, string> = {
   // components/folderViewCard.tsx
   'The folder view is up to date': 'Die Ordneransicht ist aktuell',
   'Folder view': 'Ordneransicht',
-  'The documents also as files in readable folders – e.g. Family/Stadtwerke/2024/Electricity bill.pdf – for your NAS, backups or a file manager. The archive itself is not changed.':
-    'Die Dokumente zusätzlich als Dateien in lesbaren Ordnern – z. B. Familie/Stadtwerke/2024/Stromrechnung.pdf – für dein NAS, Backups oder einen Dateimanager. Das Archiv selbst bleibt unverändert.',
   'Update now': 'Jetzt aktualisieren',
   'Keep a folder view': 'Ordneransicht pflegen',
   'Files are linked, not copied (hardlinks: no extra space) and read-only. On another disk they are copied. Changes of titles, correspondents … move them.':
@@ -242,7 +232,6 @@ const de: Record<string, string> = {
   'Signed in as {name}.': 'Angemeldet als {name}.',
   'This account was created by single sign-on – it has no password; the provider takes care of it (including multi-factor authentication).':
     'Dieses Konto wurde per Single Sign-on angelegt – es hat kein Passwort; darum kümmert sich der Anbieter (einschließlich Multi-Faktor-Authentifizierung).',
-  'Your account and your API keys.': 'Dein Konto und deine API-Schlüssel.',
   Account: 'Konto',
   'API keys': 'API-Schlüssel',
   'Settings saved – changes are active immediately': 'Einstellungen gespeichert – Änderungen sind sofort aktiv',
@@ -264,24 +253,12 @@ const de: Record<string, string> = {
   'API & webhooks': 'API & Webhooks',
   'Users & groups': 'Benutzer & Gruppen',
   'Audit log': 'Audit-Protokoll',
-  'All changes take effect immediately after saving – no restart required.':
-    'Alle Änderungen wirken sofort nach dem Speichern – kein Neustart nötig.',
   'Some settings are defined by environment variables (marked with a lock) and cannot be changed here.':
     'Einige Einstellungen sind durch Umgebungsvariablen festgelegt (mit einem Schloss markiert) und lassen sich hier nicht ändern.',
   'Paperless-ngx connection': 'Verbindung zu Paperless-ngx',
-  'Compatible with Paperless-ngx 2.x and 3.x (API version is detected automatically).':
-    'Kompatibel mit Paperless-ngx 2.x und 3.x (die API-Version wird automatisch erkannt).',
-  'Used for document analysis and both chats.': 'Wird für die Dokumentanalyse und beide Chats verwendet.',
   'Automatic processing': 'Automatische Verarbeitung',
   'What the AI may change': 'Was die KI ändern darf',
-  'Values the AI should extract into Paperless custom fields.':
-    'Werte, die die KI in benutzerdefinierte Felder von Paperless übernehmen soll.',
-  'Text recognition for scans and photos – runs locally on CPU or NVIDIA GPU.':
-    'Texterkennung für Scans und Fotos – läuft lokal auf CPU oder NVIDIA-GPU.',
   'Ask your archive (RAG)': 'Frag dein Archiv (RAG)',
-  'Semantic search and question answering over all documents.': 'Semantische Suche und Antworten auf Fragen über alle Dokumente.',
-  'How you sign in to Paperless-AI: user name and password, single sign-on (OpenID Connect) or both.':
-    'Wie du dich bei Paperless-AI anmeldest: Benutzername und Passwort, Single Sign-on (OpenID Connect) oder beides.',
   'You have unsaved changes': 'Du hast ungespeicherte Änderungen',
   Discard: 'Verwerfen',
 
