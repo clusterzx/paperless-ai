@@ -485,6 +485,26 @@ export default function SettingsPage() {
   return session?.user?.role === 'admin' ? <AdminSettings /> : <MemberSettings />;
 }
 
+/** The settings each tab shows (by their path): the note on environment variables only where they apply. */
+const TAB_PATHS: Partial<Record<TabId, string[]>> = {
+  archive: ['archive.'],
+  connection: ['paperless.'],
+  ai: ['ai.'],
+  processing: ['processing.'],
+  prompt: ['processing.systemPrompt', 'processing.promptTags', 'processing.usePromptTags', 'processing.promptWizard'],
+  fields: ['processing.customFields'],
+  ocr: ['ocr.'],
+  external: ['externalApi.'],
+  rag: ['rag.'],
+  signin: ['auth.'],
+  notifications: ['notifications.'],
+};
+
+function lockedOnTab(tab: TabId, locked: Record<string, string>): boolean {
+  const paths = TAB_PATHS[tab] ?? [];
+  return Object.keys(locked).some((p) => paths.some((prefix) => p === prefix || p.startsWith(prefix)));
+}
+
 function AdminSettings() {
   const toast = useToast();
   const confirm = useConfirm();
@@ -572,23 +592,35 @@ function AdminSettings() {
 
   const locked = loaded.locked;
   const tagNames = meta.tags.map((tag) => tag.name);
-  const tabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
-    ...(builtin ? [{ id: 'archive' as const, label: t('Archive'), icon: <ArchiveIcon className="size-4" /> }] : []),
-    { id: 'connection', label: builtin ? t('Paperless-ngx (import)') : 'Paperless', icon: <Link2 className="size-4" /> },
-    { id: 'ai', label: t('AI provider'), icon: <Bot className="size-4" /> },
-    { id: 'processing', label: t('Processing'), icon: <ListChecks className="size-4" /> },
-    { id: 'prompt', label: t('Prompt'), icon: <MessageSquareQuote className="size-4" /> },
-    { id: 'fields', label: t('Custom fields'), icon: <FileCog className="size-4" /> },
-    { id: 'ocr', label: 'OCR', icon: <ScanText className="size-4" /> },
-    { id: 'external', label: t('External data'), icon: <Braces className="size-4" /> },
-    { id: 'rag', label: t('Ask your archive'), icon: <Sparkles className="size-4" /> },
-    { id: 'signin', label: t('Sign-in'), icon: <LogIn className="size-4" /> },
-    { id: 'notifications', label: t('Notifications'), icon: <Mail className="size-4" /> },
-    { id: 'integrations', label: t('API & webhooks'), icon: <Webhook className="size-4" /> },
-    { id: 'users', label: t('Users & groups'), icon: <Users className="size-4" /> },
-    { id: 'audit', label: t('Audit log'), icon: <ScrollText className="size-4" /> },
-    { id: 'keys', label: t('API keys'), icon: <KeyRound className="size-4" /> },
-    { id: 'account', label: t('Account'), icon: <UserCog className="size-4" /> },
+  // Grouped in the navigation; names, ids and addresses of the tabs stay as they are.
+  const archiveGroup = t('Archive');
+  const aiGroup = t('AI and processing');
+  const accessGroup = t('Access and connections');
+  const personalGroup = t('Personal');
+  const tabs: { id: TabId; label: string; icon: React.ReactNode; group: string }[] = [
+    ...(builtin
+      ? [{ id: 'archive' as const, label: t('Archive'), icon: <ArchiveIcon className="size-4" />, group: archiveGroup }]
+      : []),
+    {
+      id: 'connection',
+      label: builtin ? t('Paperless-ngx (import)') : 'Paperless',
+      icon: <Link2 className="size-4" />,
+      group: archiveGroup,
+    },
+    { id: 'ai', label: t('AI provider'), icon: <Bot className="size-4" />, group: aiGroup },
+    { id: 'processing', label: t('Processing'), icon: <ListChecks className="size-4" />, group: aiGroup },
+    { id: 'prompt', label: t('Prompt'), icon: <MessageSquareQuote className="size-4" />, group: aiGroup },
+    { id: 'fields', label: t('Custom fields'), icon: <FileCog className="size-4" />, group: aiGroup },
+    { id: 'ocr', label: 'OCR', icon: <ScanText className="size-4" />, group: aiGroup },
+    { id: 'external', label: t('External data'), icon: <Braces className="size-4" />, group: aiGroup },
+    { id: 'rag', label: t('Ask your archive'), icon: <Sparkles className="size-4" />, group: aiGroup },
+    { id: 'signin', label: t('Sign-in'), icon: <LogIn className="size-4" />, group: accessGroup },
+    { id: 'users', label: t('Users & groups'), icon: <Users className="size-4" />, group: accessGroup },
+    { id: 'integrations', label: t('API & webhooks'), icon: <Webhook className="size-4" />, group: accessGroup },
+    { id: 'notifications', label: t('Notifications'), icon: <Mail className="size-4" />, group: accessGroup },
+    { id: 'audit', label: t('Audit log'), icon: <ScrollText className="size-4" />, group: accessGroup },
+    { id: 'account', label: t('Account'), icon: <UserCog className="size-4" />, group: personalGroup },
+    { id: 'keys', label: t('API keys'), icon: <KeyRound className="size-4" />, group: personalGroup },
   ];
   const props = { draft, set, locked };
   const formTab = !['integrations', 'users', 'audit', 'keys', 'account'].includes(tab);
@@ -610,7 +642,7 @@ function AdminSettings() {
           />
         </div>
         <div className="mt-6 min-w-0 pb-24 lg:mt-0" {...tabPanelProps('settings', tab)}>
-          {Object.keys(locked).length > 0 && formTab && (
+          {formTab && lockedOnTab(tab, locked) && (
             <Alert tone="warn" className="mb-6">
               {t('Some settings are defined by environment variables (marked with a lock) and cannot be changed here.')}
             </Alert>
@@ -651,10 +683,7 @@ function AdminSettings() {
             </Card>
           )}
           {tab === 'ocr' && (
-            <Card
-              title="OCR (PaddleOCR)"
-              description={t('Text recognition for scans and photos – runs locally on CPU or NVIDIA GPU.')}
-            >
+            <Card title="OCR">
               <OcrSection {...props} available={loaded.ocr.available} cudaAvailable={loaded.ocr.cudaAvailable} />
             </Card>
           )}

@@ -31,6 +31,7 @@ import {
   buttonClass,
   CopySnippet,
   Field,
+  HelpTip,
   Input,
   NumberInput,
   Select,
@@ -797,10 +798,10 @@ export function FunctionsSection({ draft, set, locked }: SectionProps) {
         />
       </div>
       <div className="border-t border-border pt-5">
-        <h3 className="mb-1 text-sm font-semibold text-fg">{t('Restrict the AI to existing values')}</h3>
-        <p className="mb-4 text-xs text-muted">
-          {t('The AI only uses values that already exist in Paperless instead of creating new ones.')}
-        </p>
+        <h3 className="mb-4 flex items-center gap-1.5 text-sm font-semibold text-fg">
+          {t('Restrict the AI to existing values')}
+          <HelpTip>{t('The AI only uses values that already exist in Paperless instead of creating new ones.')}</HelpTip>
+        </h3>
         <div className="grid gap-x-8 gap-y-4 sm:grid-cols-3">
           <Switch
             label={t('Tags')}
@@ -853,17 +854,17 @@ export function PromptSection({
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm font-medium">
             <Wand2 className="size-4 text-accent" /> {t('Prompt wizard')}
+            <HelpTip>
+              {t(
+                'Answer a few questions (language, titles, tags, your own name, …) and get a tested prompt – no prompt writing needed.',
+              )}
+            </HelpTip>
             {fromWizard ? (
               <Badge tone="success">{t('in use')}</Badge>
             ) : p.promptWizard.used ? (
               <Badge tone="warn">{t('edited by hand')}</Badge>
             ) : null}
           </div>
-          <p className="mt-0.5 text-xs text-muted">
-            {t(
-              'Answer a few questions (language, titles, tags, your own name, …) and get a tested prompt – no prompt writing needed.',
-            )}
-          </p>
         </div>
         <Link href="/prompt-wizard" className={buttonClass({ variant: 'primary', size: 'sm' })}>
           <Wand2 className="size-3.5" />
@@ -1060,18 +1061,20 @@ export function CustomFieldsSection({ draft, set, locked }: SectionProps) {
           </div>
         ))}
       </div>
-      <Button
-        icon={<Plus className="size-4" />}
-        disabled={disabled}
-        onClick={() => update([...fields, { name: '', type: 'string', description: '' }])}
-      >
-        {t('Add custom field')}
-      </Button>
-      <p className="text-xs text-muted">
-        {t(
-          'Fields that do not exist in Paperless yet are created when you save. Select fields must exist in Paperless – the AI picks one of their options.',
-        )}
-      </p>
+      <div className="flex items-center gap-2">
+        <Button
+          icon={<Plus className="size-4" />}
+          disabled={disabled}
+          onClick={() => update([...fields, { name: '', type: 'string', description: '' }])}
+        >
+          {t('Add custom field')}
+        </Button>
+        <HelpTip>
+          {t(
+            'Fields that do not exist in Paperless yet are created when you save. Select fields must exist in Paperless – the AI picks one of their options.',
+          )}
+        </HelpTip>
+      </div>
     </div>
   );
 }
@@ -1194,6 +1197,16 @@ function EmbeddingPromptFields({ draft, set, locked }: SectionProps) {
       <FormGrid>
         <Field
           label={t('Prompt for questions')}
+          help={tr(
+            'Some embedding models expect a prompt in front of the text. In a prompt, {query} stands for the question, {text} for the passage and {title} for the document title. Example EmbeddingGemma: {queryExample} and {documentExample}. Changing a prompt embeds all documents again.',
+            {
+              query: <code className="font-mono">{'{query}'}</code>,
+              text: <code className="font-mono">{'{text}'}</code>,
+              title: <code className="font-mono">{'{title}'}</code>,
+              queryExample: <code className="font-mono">task: search result | query: {'{query}'}</code>,
+              documentExample: <code className="font-mono">title: none | text: {'{text}'}</code>,
+            },
+          )}
           locked={locked['rag.queryPrompt']}
           hint={
             auto.query
@@ -1223,18 +1236,7 @@ function EmbeddingPromptFields({ draft, set, locked }: SectionProps) {
           />
         </Field>
       </FormGrid>
-      <p className="text-xs text-muted">
-        {tr(
-          'Some embedding models expect a prompt in front of the text. In a prompt, {query} stands for the question, {text} for the passage and {title} for the document title. Example EmbeddingGemma: {queryExample} and {documentExample}. Changing a prompt embeds all documents again.',
-          {
-            query: <code className="font-mono">{'{query}'}</code>,
-            text: <code className="font-mono">{'{text}'}</code>,
-            title: <code className="font-mono">{'{title}'}</code>,
-            queryExample: <code className="font-mono">task: search result | query: {'{query}'}</code>,
-            documentExample: <code className="font-mono">title: none | text: {'{text}'}</code>,
-          },
-        )}
-      </p>
+
       {saved && upgrade && (
         <Alert tone="accent">
           <div className="space-y-2">

@@ -1,5 +1,9 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
+  // pages/Settings.tsx: groups of the navigation
+  'AI and processing': 'KI und Verarbeitung',
+  'Access and connections': 'Zugang und Verbindungen',
+  Personal: 'Persönlich',
   // pages/Settings.tsx: profile
   Profile: 'Profil',
   'Profile saved': 'Profil gespeichert',
@@ -276,8 +280,6 @@ const de: Record<string, string> = {
   'What the AI may change': 'Was die KI ändern darf',
   'Values the AI should extract into Paperless custom fields.':
     'Werte, die die KI in benutzerdefinierte Felder von Paperless übernehmen soll.',
-  'Text recognition for scans and photos – runs locally on CPU or NVIDIA GPU.':
-    'Texterkennung für Scans und Fotos – läuft lokal auf CPU oder NVIDIA-GPU.',
   'Ask your archive (RAG)': 'Frag dein Archiv (RAG)',
   'Semantic search and question answering over all documents.': 'Semantische Suche und Antworten auf Fragen über alle Dokumente.',
   'How you sign in to Paperless-AI: user name and password, single sign-on (OpenID Connect) or both.':

@@ -1,5 +1,6 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
+  'More information': 'Mehr Informationen',
   // lib/labels.ts
   stored: 'gespeichert',
   forwarded: 'weitergegeben',
