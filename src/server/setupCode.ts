@@ -27,6 +27,7 @@ const CREDENTIAL_PATHS = [
   'notifications.smtp.password',
   'archive.builtin.mailOAuth.microsoft.clientSecret',
   'archive.builtin.mailOAuth.google.clientSecret',
+  'ocr.vision.apiKey',
 ] as const;
 
 /** No 0/O, 1/I/L: the code is read from a log and typed in. */

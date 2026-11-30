@@ -413,15 +413,23 @@ export default function OcrPage() {
               {s.api.lastAt ? <span className="text-faint"> · {t('last {time}', { time: timeAgo(s.api.lastAt) })}</span> : null}
             </span>
           )}
-          <span title={s?.model.note ?? undefined}>
-            {tr('Model: {model}', { model: <b className="font-medium">{s ? s.model.label : '…'}</b> })}
-            {s?.model.note && <span className="text-warn"> ({t('fallback')})</span>}
-          </span>
-          <span>
-            {tr('Device: {device}', {
-              device: <b className="font-medium">{s?.provider ? s.provider.toUpperCase() : t('loaded on first use')}</b>,
-            })}
-          </span>
+          {s?.engine === 'vision' ? (
+            <span>
+              {tr('Vision model: {model}', { model: <b className="font-medium">{s.provider ?? '…'}</b> })}
+            </span>
+          ) : (
+            <>
+              <span title={s?.model.note ?? undefined}>
+                {tr('Model: {model}', { model: <b className="font-medium">{s ? s.model.label : '…'}</b> })}
+                {s?.model.note && <span className="text-warn"> ({t('fallback')})</span>}
+              </span>
+              <span>
+                {tr('Device: {device}', {
+                  device: <b className="font-medium">{s?.provider ? s.provider.toUpperCase() : t('loaded on first use')}</b>,
+                })}
+              </span>
+            </>
+          )}
           <Link href="/settings?tab=ocr" className="ml-auto text-xs text-accent-text hover:underline">
             {t('OCR settings')}
           </Link>

@@ -21,6 +21,7 @@ import { ocrAvailable, OcrWorkerEngine, type OcrEngine, type OcrProgress, type O
 import { kindOf } from '../../shared/fileTypes.js';
 import { LocalBackend } from '../archive/backend.js';
 import { makeSearchablePdf } from './searchablePdf.js';
+import { VisionOcrEngine } from './vision.js';
 
 const log = logger.child({ module: 'ocr' });
 
@@ -78,6 +79,22 @@ export class OcrService {
   async isAvailable(): Promise<boolean> {
     this.available ??= await ocrAvailable();
     return this.available;
+  }
+
+  /** What reads the documents: PaddleOCR, or the vision model of the settings (#1055). */
+  private documentEngine(): OcrEngine {
+    return this.cfg.engine === 'vision' ? new VisionOcrEngine(this.cfg.vision) : this.getEngine();
+  }
+
+  /** The documents can be read: a vision model only needs the page rendering (PDFium, sharp), not the OCR models. */
+  async canRead(): Promise<boolean> {
+    if (this.cfg.engine !== 'vision') return this.isAvailable();
+    try {
+      await Promise.all([import('sharp'), import('@hyzyla/pdfium')]);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private engineKey(cfg: AppConfig): string {
@@ -168,7 +185,8 @@ export class OcrService {
     if (doc.content && this.ctx.repos.ocr.isRemoteRead(doc.content)) return false;
     // Already read this version (e.g. a re-analysis after the write-back).
     const r = this.ctx.repos.ocr.result(doc.id);
-    if (r?.status === 'done' && !r.reverted_at && [r.source_modified, r.written_modified].includes(doc.modified ?? null)) return false;
+    if (r?.status === 'done' && !r.reverted_at && [r.source_modified, r.written_modified].includes(doc.modified ?? null))
+      return false;
     if (o.mode === 'always') return true;
     const level = this.assess(doc).quality.level;
     return level === 'missing' || (o.mode === 'poor' && level === 'poor');
@@ -188,13 +206,14 @@ export class OcrService {
 
   /** Read a document with PaddleOCR. Writes the text back to Paperless when enabled. */
   async read(doc: ArchiveDocument, opts: { onProgress?: OcrProgress; signal?: AbortSignal } = {}): Promise<ReadResult> {
-    if (!(await this.isAvailable())) throw new UserError('OCR is not available in this installation (onnxruntime-node, sharp or @hyzyla/pdfium missing)');
+    if (!(await this.canRead()))
+      throw new UserError('OCR is not available in this installation (onnxruntime-node, sharp or @hyzyla/pdfium missing)');
     const repo = this.ctx.repos.ocr;
     const preset = OCR_QUALITY_PRESETS[this.cfg.quality];
     this.active = { documentId: doc.id, title: doc.title ?? null, page: 0, pages: 0 };
     try {
       const bytes = await this.documentFile(doc.id, opts.signal);
-      const result = await this.getEngine().run(
+      const result = await this.documentEngine().run(
         bytes,
         { dpi: preset.dpi, maxPages: this.cfg.maxPages },
         (page, pages) => {
@@ -225,10 +244,11 @@ export class OcrService {
         scoreAfter: after.score,
         keptOriginal: !better,
       });
-      const truncated = result.totalPages > result.pages.length ? ` (first ${result.pages.length} of ${result.totalPages} pages)` : '';
+      const truncated =
+        result.totalPages > result.pages.length ? ` (first ${result.pages.length} of ${result.totalPages} pages)` : '';
       log.info(
         `OCR of document ${doc.id}: ${result.pages.length} page(s)${truncated}, ${text.length} characters, ` +
-          `confidence ${(result.meanScore * 100).toFixed(0)} %, ${(result.durationMs / 1000).toFixed(1)}s on ${result.provider.toUpperCase()}, ` +
+          `${result.meanScore === null ? '' : `confidence ${(result.meanScore * 100).toFixed(0)} %, `}${(result.durationMs / 1000).toFixed(1)}s on ${result.provider.toUpperCase()}, ` +
           `text quality ${before.score} → ${after.score}${better ? '' : ' – not better, the existing text is kept'}`,
       );
 
@@ -237,14 +257,23 @@ export class OcrService {
       // The built-in archive keeps the text itself: OCR text always replaces a worse one (with undo).
       if ((this.cfg.writeBack || this.ctx.archiveMode() === 'builtin') && better) {
         current = await this.ctx.backend().updateDocument(doc.id, { content: text }, OCR_ORIGIN);
-        this.ctx.events.emit({ type: 'document.updated', id: doc.id, fields: ['content'], origin: OCR_ORIGIN, libraryId: doc.library_id ?? null });
+        this.ctx.events.emit({
+          type: 'document.updated',
+          id: doc.id,
+          fields: ['content'],
+          origin: OCR_ORIGIN,
+          libraryId: doc.library_id ?? null,
+        });
         repo.markWrittenBack(doc.id, doc.content ?? '', current.modified ?? null);
         writtenBack = true;
         this.assess({ ...current, content: text });
       }
       if (better) this.onTextChanged?.(doc.id);
-      // Only a text that is used goes into the PDF (a worse one would not help the search either).
-      if (better && this.cfg.searchablePdf) await this.storeSearchablePdf(doc, bytes, result, writtenBack ? text : null);
+      // Only a text that is used goes into the PDF (a worse one would not help the search either),
+      // and only one with the positions of its lines (not the text of a vision model).
+      const placed = result.pages.some((p) => p.layout.lines.length > 0);
+      if (better && this.cfg.searchablePdf && placed)
+        await this.storeSearchablePdf(doc, bytes, result, writtenBack ? text : null);
       return { text, better, doc: current, result, writtenBack };
     } catch (err) {
       repo.saveFailure(doc.id, describeError(err), doc.modified ?? null);
@@ -260,11 +289,19 @@ export class OcrService {
    * text. A failure is logged and shown on the OCR page – the OCR text itself is not lost.
    * `savedText`: the OCR text saved in Paperless-ngx, to be put into the new version as well.
    */
-  private async storeSearchablePdf(doc: ArchiveDocument, file: Uint8Array, result: OcrResult, savedText: string | null): Promise<void> {
+  private async storeSearchablePdf(
+    doc: ArchiveDocument,
+    file: Uint8Array,
+    result: OcrResult,
+    savedText: string | null,
+  ): Promise<void> {
     const repo = this.ctx.repos.ocr;
     try {
       const started = Date.now();
-      const pdf = await makeSearchablePdf(file, result.pages.map((p) => p.layout));
+      const pdf = await makeSearchablePdf(
+        file,
+        result.pages.map((p) => p.layout),
+      );
       if (!pdf) {
         log.info(`Searchable PDF of document ${doc.id}: no page needs the OCR text (all pages have text of their own)`);
         return;
@@ -274,13 +311,20 @@ export class OcrService {
       const took = `${((Date.now() - started) / 1000).toFixed(1)}s`;
       const archive = this.ctx.archive();
       if (archive instanceof LocalBackend) {
-        const sha = await archive.setArchivePdf(doc.id, pdf.data, name, doc.page_count ?? null, { ...OCR_ORIGIN, ref: 'ocr:pdf' });
+        const sha = await archive.setArchivePdf(doc.id, pdf.data, name, doc.page_count ?? null, {
+          ...OCR_ORIGIN,
+          ref: 'ocr:pdf',
+        });
         repo.markPdf(doc.id, 'archive', sha);
-        log.info(`Searchable PDF of document ${doc.id} stored as its archive PDF (${pdf.pages} page(s) with the OCR text${kept}, ${took})`);
+        log.info(
+          `Searchable PDF of document ${doc.id} stored as its archive PDF (${pdf.pages} page(s) with the OCR text${kept}, ${took})`,
+        );
       } else {
         const task = await this.ctx.paperless().uploadVersion(doc.id, pdf.data, name, OCR_VERSION_LABEL);
         repo.markPdf(doc.id, 'version', task);
-        log.info(`Searchable PDF of document ${doc.id} uploaded to Paperless-ngx as a new version (${pdf.pages} page(s) with the OCR text${kept}, ${took})`);
+        log.info(
+          `Searchable PDF of document ${doc.id} uploaded to Paperless-ngx as a new version (${pdf.pages} page(s) with the OCR text${kept}, ${took})`,
+        );
         if (savedText) void this.textIntoVersion(doc.id, savedText);
       }
     } catch (err) {
@@ -319,7 +363,10 @@ export class OcrService {
         log.info(`OCR text of document ${documentId} saved in the new Paperless-ngx version as well`);
         return;
       }
-      if (!watch.signal.aborted) log.warn(`Document ${documentId}: Paperless-ngx did not consume the searchable PDF within ${Math.round(this.versionWait.timeoutMs / 60_000)} minutes`);
+      if (!watch.signal.aborted)
+        log.warn(
+          `Document ${documentId}: Paperless-ngx did not consume the searchable PDF within ${Math.round(this.versionWait.timeoutMs / 60_000)} minutes`,
+        );
     } catch (err) {
       log.warn(`Could not save the OCR text in the new Paperless-ngx version of document ${documentId}: ${describeError(err)}`);
     } finally {
@@ -340,7 +387,10 @@ export class OcrService {
         const doc = await this.ctx.backend().getDocument(documentId);
         const ours = doc.versions?.find((v) => !v.is_root && v.version_label === OCR_VERSION_LABEL);
         if (ours) await this.ctx.paperless().deleteVersion(documentId, ours.id);
-        else log.warn(`Document ${documentId}: the Paperless-ngx version with the searchable PDF was not found (not consumed yet, or deleted)`);
+        else
+          log.warn(
+            `Document ${documentId}: the Paperless-ngx version with the searchable PDF was not found (not consumed yet, or deleted)`,
+          );
       }
       repo.markPdf(documentId, null, null);
     } catch (err) {
@@ -354,7 +404,8 @@ export class OcrService {
    * Works whether OCR of the own documents is on or not – the models load on demand.
    */
   async readFile(bytes: Uint8Array, opts: { label: string; signal?: AbortSignal }): Promise<OcrResult> {
-    if (!(await this.isAvailable())) throw new UserError('OCR is not available in this installation (onnxruntime-node, sharp or @hyzyla/pdfium missing)');
+    if (!(await this.isAvailable()))
+      throw new UserError('OCR is not available in this installation (onnxruntime-node, sharp or @hyzyla/pdfium missing)');
     const preset = OCR_QUALITY_PRESETS[this.cfg.quality];
     const active = { documentId: null, title: opts.label, page: 0, pages: 0 };
     this.active = active;
@@ -379,7 +430,13 @@ export class OcrService {
     const backend = this.ctx.backend();
     const doc = await backend.getDocument(documentId);
     const updated = await backend.updateDocument(documentId, { content: r.text }, OCR_ORIGIN);
-    this.ctx.events.emit({ type: 'document.updated', id: documentId, fields: ['content'], origin: OCR_ORIGIN, libraryId: doc.library_id ?? null });
+    this.ctx.events.emit({
+      type: 'document.updated',
+      id: documentId,
+      fields: ['content'],
+      origin: OCR_ORIGIN,
+      libraryId: doc.library_id ?? null,
+    });
     repo.markApplied(documentId, doc.content ?? '', updated.modified ?? null);
     this.assess({ ...updated, content: r.text });
     this.onTextChanged?.(documentId);
@@ -395,8 +452,16 @@ export class OcrService {
     // First the PDF: in Paperless-ngx the newest version also holds the text, deleting it brings back the one before.
     await this.removeSearchablePdf(documentId);
     if (r.written_back) {
-      const updated = await this.ctx.backend().updateDocument(documentId, { content: r.previous_text ?? '' }, { ...OCR_ORIGIN, ref: 'ocr:revert' });
-      this.ctx.events.emit({ type: 'document.updated', id: documentId, fields: ['content'], origin: OCR_ORIGIN, libraryId: updated.library_id ?? null });
+      const updated = await this.ctx
+        .backend()
+        .updateDocument(documentId, { content: r.previous_text ?? '' }, { ...OCR_ORIGIN, ref: 'ocr:revert' });
+      this.ctx.events.emit({
+        type: 'document.updated',
+        id: documentId,
+        fields: ['content'],
+        origin: OCR_ORIGIN,
+        libraryId: updated.library_id ?? null,
+      });
       repo.markReverted(documentId, updated.modified ?? null);
       this.assess({ ...updated, content: r.previous_text ?? '' });
     } else repo.markReverted(documentId, r.source_modified);
@@ -429,13 +494,21 @@ export class OcrService {
     this.assessError = null;
     const client = this.ctx.backend();
     const repo = this.ctx.repos.ocr;
-    const docs = await client.listDocuments({ fields: ['id', 'title', 'modified', 'created', 'page_count'], ordering: '-added', pageSize: 1000 });
+    const docs = await client.listDocuments({
+      fields: ['id', 'title', 'modified', 'created', 'page_count'],
+      ordering: '-added',
+      pageSize: 1000,
+    });
     const known = repo.assessedVersions();
     const todo = docs.filter((d) => full || !known.has(d.id) || known.get(d.id) !== (d.modified ?? null));
     this.assessProgress = { done: 0, total: todo.length };
     for (let i = 0; i < todo.length; i += ASSESS_BATCH) {
       const batch = todo.slice(i, i + ASSESS_BATCH);
-      const contents = await client.listDocuments({ ids: batch.map((d) => d.id), fields: ['id', 'content'], pageSize: ASSESS_BATCH });
+      const contents = await client.listDocuments({
+        ids: batch.map((d) => d.id),
+        fields: ['id', 'content'],
+        pageSize: ASSESS_BATCH,
+      });
       const byId = new Map(contents.map((c) => [c.id, c.content ?? '']));
       repo.saveAssessments(
         batch.map((d) => ({
@@ -464,7 +537,8 @@ export class OcrService {
       mode: this.cfg.mode,
       writeBack: this.cfg.writeBack,
       searchablePdf: this.cfg.searchablePdf,
-      provider: this.engine?.engine.provider ?? null,
+      provider: this.cfg.engine === 'vision' ? this.cfg.vision.model.trim() || null : (this.engine?.engine.provider ?? null),
+      engine: this.cfg.engine,
       model: this.model(),
       analysis: {
         running: this.assessing !== null,

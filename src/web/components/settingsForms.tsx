@@ -1472,9 +1472,9 @@ export function OcrSection({
         </Alert>
       )}
       <Switch
-        label={t('Enable OCR with PaddleOCR')}
+        label={t('Enable OCR')}
         description={t(
-          'Reads the scans and photos of your documents locally (no external service). The models (6–140 MB, depending on the choice below) are downloaded on first use into the data directory.',
+          'Reads the scans and photos of your documents: locally with PaddleOCR, or with a vision model on another server.',
         )}
         checked={o.enabled}
         locked={locked['ocr.enabled']}
@@ -1482,6 +1482,25 @@ export function OcrSection({
       />
       {o.enabled && (
         <>
+          <Field
+            label={t('Engine')}
+            locked={locked['ocr.engine']}
+            hint={
+              o.engine === 'vision'
+                ? t(
+                    'Text only: a model gives no positions of the lines, so there is no searchable PDF. Whether its text replaces the existing one is decided by the same quality check.',
+                  )
+                : t(
+                    'Runs on this server. The models (6 to 140 MB, depending on the choice below) are downloaded on first use into the data directory.',
+                  )
+            }
+          >
+            <Select {...bind(draft, set, locked, 'ocr.engine')}>
+              <option value="paddle">{t('PaddleOCR (local, on this server)')}</option>
+              <option value="vision">{t('Vision model (Ollama or OpenAI-compatible API)')}</option>
+            </Select>
+          </Field>
+          {o.engine === 'vision' && <VisionOcrSettings draft={draft} set={set} locked={locked} />}
           <Field label={t('When should OCR run?')} locked={locked['ocr.mode']} hint={mode.hint}>
             <Select {...bind(draft, set, locked, 'ocr.mode')}>
               {OCR_MODE_OPTIONS.map((m) => (
@@ -1514,7 +1533,8 @@ export function OcrSection({
                     'Lays the OCR text into the PDF as an invisible text layer, exactly where it was read, and uploads it to Paperless-ngx as a new version of the document (needs a Paperless-ngx with document versions). Paperless-ngx then shows that PDF, searchable and selectable, and takes its text; the original stays as the first version.',
                   )
             }
-            checked={o.searchablePdf}
+            checked={o.searchablePdf && o.engine !== 'vision'}
+            disabled={o.engine === 'vision'}
             locked={locked['ocr.searchablePdf']}
             onChange={(v) => set('ocr.searchablePdf', v)}
           />
@@ -1530,8 +1550,13 @@ export function OcrSection({
         onChange={(v) => set('ocr.apiServer', v)}
       />
       {o.apiServer && <OcrApiSetup />}
-      {(o.enabled || o.apiServer) && (
+      {((o.enabled && o.engine === 'paddle') || o.apiServer) && (
         <>
+          {o.enabled && o.engine === 'vision' && (
+            <p className="text-sm text-muted">
+              {t('PaddleOCR settings for the OCR API server (it always reads with PaddleOCR):')}
+            </p>
+          )}
           <FormGrid>
             <Field
               label={t('Language / script')}
@@ -1623,9 +1648,11 @@ export function OcrSection({
             <Field label={t('CPU threads')} locked={locked['ocr.threads']} hint={t('0 = automatic (all cores, at most 8).')}>
               <NumberInput min={0} max={64} {...bindNumber(draft, set, locked, 'ocr.threads')} />
             </Field>
-            <Field label={t('Max. pages per document')} locked={locked['ocr.maxPages']} hint={t('0 = all pages.')}>
-              <NumberInput min={0} max={2000} {...bindNumber(draft, set, locked, 'ocr.maxPages')} />
-            </Field>
+            {!(o.enabled && o.engine === 'vision') && (
+              <Field label={t('Max. pages per document')} locked={locked['ocr.maxPages']} hint={t('0 = all pages.')}>
+                <NumberInput min={0} max={2000} {...bindNumber(draft, set, locked, 'ocr.maxPages')} />
+              </Field>
+            )}
           </FormGrid>
           <FormGrid>
             <Field
@@ -1652,7 +1679,7 @@ export function OcrSection({
               locked={locked['ocr.autoRotate']}
               onChange={(v) => set('ocr.autoRotate', v)}
             />
-            {o.enabled && (
+            {o.enabled && o.engine === 'paddle' && (
               <Field
                 label={t('“Poor text” below score')}
                 locked={locked['ocr.poorBelow']}
@@ -1663,6 +1690,96 @@ export function OcrSection({
             )}
           </FormGrid>
         </>
+      )}
+    </div>
+  );
+}
+
+/** OCR with a vision model (#1055): connection, model, test. */
+function VisionOcrSettings({ draft, set, locked }: SectionProps) {
+  const v = draft.ocr.vision;
+  const [test, setTest] = useState<{ ok: boolean; message: string; text?: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+  const run = async () => {
+    setTesting(true);
+    setTest(null);
+    try {
+      setTest(await post<{ ok: boolean; message: string; text?: string }>('/api/settings/test-ocr-vision', { vision: v }));
+    } catch (err) {
+      setTest({ ok: false, message: errorMessage(err) });
+    } finally {
+      setTesting(false);
+    }
+  };
+  const ollama = v.provider === 'ollama';
+  return (
+    <div className="space-y-4 rounded-xl border border-border bg-surface-2 p-4">
+      <FormGrid>
+        <Field label={t('Provider')} locked={locked['ocr.vision.provider']}>
+          <Select {...bind(draft, set, locked, 'ocr.vision.provider')}>
+            <option value="ollama">Ollama</option>
+            <option value="openai">{t('OpenAI-compatible API (vLLM, LM Studio, llama.cpp, OpenRouter, OpenAI …)')}</option>
+          </Select>
+        </Field>
+        <Field label={t('Address')} locked={locked['ocr.vision.url']} hint={ollama ? undefined : t('The base address with /v1.')}>
+          <Input
+            placeholder={ollama ? 'http://ollama:11434' : 'http://llm-server:8000/v1'}
+            {...bind(draft, set, locked, 'ocr.vision.url')}
+          />
+        </Field>
+        <Field
+          label={t('Model')}
+          locked={locked['ocr.vision.model']}
+          hint={t('A model that reads images, e.g. glm-ocr, qwen2.5vl, minicpm-v.')}
+        >
+          <Input placeholder="glm-ocr" {...bind(draft, set, locked, 'ocr.vision.model')} />
+        </Field>
+        {!ollama && (
+          <Field label={t('API key')} locked={locked['ocr.vision.apiKey']} hint={t('Empty for servers without a key.')}>
+            <SecretInput
+              value={v.apiKey}
+              onChange={(x) => set('ocr.vision.apiKey', x)}
+              disabled={Boolean(locked['ocr.vision.apiKey'])}
+            />
+          </Field>
+        )}
+        <Field label={t('Time per page (seconds)')} locked={locked['ocr.vision.timeoutSeconds']}>
+          <NumberInput min={10} max={1800} {...bindNumber(draft, set, locked, 'ocr.vision.timeoutSeconds')} />
+        </Field>
+        <Field label={t('Max. pages per document')} locked={locked['ocr.maxPages']} hint={t('0 = all pages.')}>
+          <NumberInput min={0} max={2000} {...bindNumber(draft, set, locked, 'ocr.maxPages')} />
+        </Field>
+      </FormGrid>
+      <Field
+        label={t('Instruction (optional)')}
+        locked={locked['ocr.vision.prompt']}
+        hint={t(
+          'Empty: transcribe the page exactly, nothing else. Models made for OCR often want their own short instruction, e.g. glm-ocr: Text Recognition:',
+        )}
+      >
+        <Textarea rows={2} {...bind(draft, set, locked, 'ocr.vision.prompt')} />
+      </Field>
+      <Alert tone="info">
+        {t('The pages are sent as images to this server. With a cloud service, your documents leave your network.')}
+      </Alert>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          icon={<Plug className="size-4" />}
+          loading={testing}
+          disabled={!v.url.trim() || !v.model.trim()}
+          onClick={() => void run()}
+        >
+          {t('Test with a sample page')}
+        </Button>
+        {test && <span className={cn('text-sm', test.ok ? 'text-success' : 'text-danger')}>{test.message}</span>}
+      </div>
+      {test?.text && (
+        <pre
+          className="max-h-40 overflow-auto rounded-lg bg-surface p-3 font-mono text-xs whitespace-pre-wrap ring-1 ring-border"
+          aria-label={t('Answer of the model')}
+        >
+          {test.text}
+        </pre>
       )}
     </div>
   );

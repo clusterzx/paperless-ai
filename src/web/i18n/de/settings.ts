@@ -1,5 +1,34 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
+  // components/settingsForms.tsx: OCR engine and vision model (#1055)
+  'Enable OCR': 'OCR aktivieren',
+  'Reads the scans and photos of your documents: locally with PaddleOCR, or with a vision model on another server.':
+    'Liest die Scans und Fotos deiner Dokumente: lokal mit PaddleOCR oder mit einem Vision-Modell auf einem anderen Server.',
+  Engine: 'Engine',
+  'Text only: a model gives no positions of the lines, so there is no searchable PDF. Whether its text replaces the existing one is decided by the same quality check.':
+    'Nur Text: Ein Modell liefert keine Positionen der Zeilen, daher gibt es kein durchsuchbares PDF. Ob sein Text den vorhandenen ersetzt, entscheidet dieselbe Qualitätsprüfung.',
+  'Runs on this server. The models (6 to 140 MB, depending on the choice below) are downloaded on first use into the data directory.':
+    'Läuft auf diesem Server. Die Modelle (6 bis 140 MB, je nach Auswahl unten) werden bei der ersten Nutzung ins Datenverzeichnis geladen.',
+  'PaddleOCR (local, on this server)': 'PaddleOCR (lokal, auf diesem Server)',
+  'Vision model (Ollama or OpenAI-compatible API)': 'Vision-Modell (Ollama oder OpenAI-kompatible API)',
+  'PaddleOCR settings for the OCR API server (it always reads with PaddleOCR):':
+    'PaddleOCR-Einstellungen für den OCR-API-Server (er liest immer mit PaddleOCR):',
+  Provider: 'Anbieter',
+  'OpenAI-compatible API (vLLM, LM Studio, llama.cpp, OpenRouter, OpenAI …)':
+    'OpenAI-kompatible API (vLLM, LM Studio, llama.cpp, OpenRouter, OpenAI …)',
+  Address: 'Adresse',
+  'The base address with /v1.': 'Die Basisadresse mit /v1.',
+  'A model that reads images, e.g. glm-ocr, qwen2.5vl, minicpm-v.':
+    'Ein Modell, das Bilder liest, z. B. glm-ocr, qwen2.5vl, minicpm-v.',
+  'Empty for servers without a key.': 'Leer bei Servern ohne Schlüssel.',
+  'Time per page (seconds)': 'Zeit pro Seite (Sekunden)',
+  'Instruction (optional)': 'Anweisung (optional)',
+  'Empty: transcribe the page exactly, nothing else. Models made for OCR often want their own short instruction, e.g. glm-ocr: Text Recognition:':
+    'Leer: die Seite genau abschreiben, sonst nichts. Modelle speziell für OCR erwarten oft eine eigene kurze Anweisung, z. B. glm-ocr: Text Recognition:',
+  'The pages are sent as images to this server. With a cloud service, your documents leave your network.':
+    'Die Seiten werden als Bilder an diesen Server geschickt. Bei einem Cloud-Dienst verlassen deine Dokumente dein Netzwerk.',
+  'Test with a sample page': 'Mit einer Beispielseite testen',
+  'Answer of the model': 'Antwort des Modells',
   // OCR options (src/shared/ocr.ts)
   'Latin script – German, English, French, Spanish, Italian, Dutch, Polish, … (30+ languages)':
     'Lateinische Schrift – Deutsch, Englisch, Französisch, Spanisch, Italienisch, Niederländisch, Polnisch, … (30+ Sprachen)',
@@ -302,9 +331,6 @@ const de: Record<string, string> = {
   'OCR is not available': 'OCR ist nicht verfügbar',
   'The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.':
     'Die OCR-Bibliotheken (onnxruntime-node, sharp, @hyzyla/pdfium) sind in dieser Installation nicht vorhanden.',
-  'Enable OCR with PaddleOCR': 'OCR mit PaddleOCR aktivieren',
-  'Reads the scans and photos of your documents locally (no external service). The models (6–140 MB, depending on the choice below) are downloaded on first use into the data directory.':
-    'Liest die Scans und Fotos deiner Dokumente lokal (kein externer Dienst). Die Modelle (6–140 MB, je nach Auswahl unten) werden bei der ersten Verwendung ins Datenverzeichnis heruntergeladen.',
   'When should OCR run?': 'Wann soll OCR laufen?',
   'Save the OCR text in Paperless': 'OCR-Text in Paperless speichern',
   'Replaces the document text in Paperless with the OCR result when it scores better than the existing text – the Paperless full-text search improves too. The previous text is kept and can be restored on the OCR page.':

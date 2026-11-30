@@ -4,7 +4,7 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../http/app.js';
 import { badRequest } from '../http/helpers.js';
-import { configSchema, type AppConfig, type DeepPartial } from '../config/schema.js';
+import { configSchema, SECRET_MASK, type AppConfig, type DeepPartial } from '../config/schema.js';
 import { deepMerge } from '../config/store.js';
 import { normalizePaperlessUrl } from '../config/legacy.js';
 import { DEFAULT_SYSTEM_PROMPT } from '../config/defaults.js';
@@ -16,6 +16,7 @@ import { LocalBackend } from '../archive/backend.js';
 import { clearExternalApiCache, fetchExternalData } from '../processing/externalApi.js';
 import { localEmbeddingsAvailable } from '../rag/localEmbedder.js';
 import { cudaProviderInstalled } from '../ocr/pipeline.js';
+import { testVision } from '../ocr/vision.js';
 import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
 import { storedPaperlessToken, testAiConnection, testPaperlessConnection, withoutMaskedSecrets } from './connectionTests.js';
@@ -61,7 +62,11 @@ export const settingsRoutes =
         }
         const fv = next.archive.builtin.folderView;
         const archive = ctx.archive();
-        if (fv.enabled && archive instanceof LocalBackend && (fv.dir.trim() !== ctx.cfg.archive.builtin.folderView.dir.trim() || !ctx.cfg.archive.builtin.folderView.enabled)) {
+        if (
+          fv.enabled &&
+          archive instanceof LocalBackend &&
+          (fv.dir.trim() !== ctx.cfg.archive.builtin.folderView.dir.trim() || !ctx.cfg.archive.builtin.folderView.enabled)
+        ) {
           const dir = fv.dir.trim() || path.join(ctx.dataDir, 'folders');
           if (!path.isAbsolute(dir)) throw badRequest('Folder view: give the folder as an absolute path, e.g. /archive');
           const problem = archive.folderView.problemFor(dir);
@@ -85,7 +90,8 @@ export const settingsRoutes =
           const me = req.principal?.kind === 'user' ? ctx.repos.users.byId(req.principal.userId) : undefined;
           if (!me?.oidc_subject) {
             return reply.code(400).send({
-              error: 'Link your account with single sign-on first (Settings → Account) – otherwise you could not sign in any more',
+              error:
+                'Link your account with single sign-on first (Settings → Account) – otherwise you could not sign in any more',
               step: 'oidc',
             });
           }
@@ -97,7 +103,11 @@ export const settingsRoutes =
         const warnings: string[] = [];
         const o = next.auth.oidc;
         const prevOidc = ctx.cfg.auth.oidc;
-        const oidcChanged = o.issuer !== prevOidc.issuer || o.clientId !== prevOidc.clientId || o.clientSecret !== prevOidc.clientSecret || o.enabled !== prevOidc.enabled;
+        const oidcChanged =
+          o.issuer !== prevOidc.issuer ||
+          o.clientId !== prevOidc.clientId ||
+          o.clientSecret !== prevOidc.clientSecret ||
+          o.enabled !== prevOidc.enabled;
         // A provider that cannot be reached is only accepted on request – and never as the only way in.
         if (oidcUsable(next) && oidcChanged && (!req.body.force || !passwordLoginAllowed(next))) {
           try {
@@ -137,7 +147,8 @@ export const settingsRoutes =
               for (const f of ctx.cfg.processing.customFields) {
                 // Select fields need options, which are maintained where the archive is.
                 const res = await meta.resolveCustomField(f.name, f.type !== 'select', f.type, f.currency);
-                if (res.id == null) warnings.push(`Select field "${f.name}" does not exist in ${where} – create it there with its options.`);
+                if (res.id == null)
+                  warnings.push(`Select field "${f.name}" does not exist in ${where} – create it there with its options.`);
               }
             }
           } catch (err) {
@@ -154,14 +165,20 @@ export const settingsRoutes =
       async (req) => testPaperlessConnection(req.body.url, storedPaperlessToken(ctx, req.body.url, req.body.token, true)),
     );
 
-    app.post('/api/settings/test-ai', { config: { auth: 'session' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } }, async (req) =>
-      testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>),
+    app.post(
+      '/api/settings/test-ai',
+      { config: { auth: 'session' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } },
+      async (req) => testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>),
     );
 
-    app.post('/api/settings/models', { config: { auth: 'session' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } }, async (req) => {
-      const res = await testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, { modelsOnly: true });
-      return { models: (res.details?.models as string[] | undefined) ?? [], error: res.ok ? undefined : res.message };
-    });
+    app.post(
+      '/api/settings/models',
+      { config: { auth: 'session' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } },
+      async (req) => {
+        const res = await testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, { modelsOnly: true });
+        return { models: (res.details?.models as string[] | undefined) ?? [], error: res.ok ? undefined : res.message };
+      },
+    );
 
     app.post(
       '/api/settings/test-external-api',
@@ -179,11 +196,29 @@ export const settingsRoutes =
       },
     );
 
+    app.post(
+      '/api/settings/test-ocr-vision',
+      {
+        config: { auth: 'session' },
+        schema: {
+          description: 'Read a small printed test page with the vision model of these OCR settings.',
+          body: z.object({ vision: z.record(z.string(), z.unknown()) }),
+        },
+      },
+      async (req) => {
+        const body = { ...req.body.vision };
+        if (body.apiKey === SECRET_MASK) delete body.apiKey;
+        const vision = configSchema.shape.ocr.parse({ ...ctx.cfg.ocr, vision: { ...ctx.cfg.ocr.vision, ...body } }).vision;
+        return testVision(vision);
+      },
+    );
+
     app.get('/api/settings/api-key', { config: { auth: 'session' } }, async () => ({ apiKey: ctx.cfg.security.apiKey }));
 
     app.post('/api/settings/api-key/regenerate', { config: { auth: 'session' } }, async (req) => {
       audit(ctx, req.access, 'apikey.legacy_regenerated');
-      if (ctx.config.lockedPaths['security.apiKey']) throw badRequest('The API key is set via the API_KEY environment variable and cannot be changed here');
+      if (ctx.config.lockedPaths['security.apiKey'])
+        throw badRequest('The API key is set via the API_KEY environment variable and cannot be changed here');
       const apiKey = newApiKey();
       ctx.config.update({ security: { apiKey } });
       log.info('API key regenerated');
@@ -192,7 +227,8 @@ export const settingsRoutes =
 
     // Legacy endpoint of Paperless-AI ≤ 3.x
     app.post('/api/key-regenerate', { config: { auth: 'session' }, schema: { hide: true } }, async () => {
-      if (ctx.config.lockedPaths['security.apiKey']) throw badRequest('The API key is set via the API_KEY environment variable and cannot be changed here');
+      if (ctx.config.lockedPaths['security.apiKey'])
+        throw badRequest('The API key is set via the API_KEY environment variable and cannot be changed here');
       const apiKey = newApiKey();
       ctx.config.update({ security: { apiKey } });
       return { success: apiKey, apiKey };

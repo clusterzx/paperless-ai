@@ -11,7 +11,8 @@ test.describe.configure({ mode: 'serial' });
 // The support reminder would open on the dashboard in every test – it has a test of its own.
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
-    if (!sessionStorage.getItem('e2e-support-reminder')) localStorage.setItem('pai-support-snoozed-until', String(Date.now() + 86_400_000));
+    if (!sessionStorage.getItem('e2e-support-reminder'))
+      localStorage.setItem('pai-support-snoozed-until', String(Date.now() + 86_400_000));
   });
 });
 
@@ -42,7 +43,11 @@ async function login(page: Page) {
 }
 
 test('setup wizard configures Paperless-AI', async ({ page, request }) => {
-  const info = (await (await request.get('/__demo/info')).json()) as { paperlessUrl: string; paperlessToken: string; llmUrl: string };
+  const info = (await (await request.get('/__demo/info')).json()) as {
+    paperlessUrl: string;
+    paperlessToken: string;
+    llmUrl: string;
+  };
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
@@ -135,7 +140,11 @@ test('ask your archive answers with cited sources', async ({ page }) => {
   await expect(page.getByRole('dialog').getByText('Wie hoch war die letzte Stromrechnung der Stadtwerke?')).toBeVisible();
   await page.keyboard.press('Escape');
 
-  await page.getByRole('radio', { name: 'Search' }).or(page.getByRole('button', { name: 'Search', exact: true })).first().click();
+  await page
+    .getByRole('radio', { name: 'Search' })
+    .or(page.getByRole('button', { name: 'Search', exact: true }))
+    .first()
+    .click();
   await page.getByPlaceholder(/Search documents by meaning/).fill('Kfz Versicherung');
   await page.getByRole('button', { name: 'Search', exact: true }).last().click();
   await expect(page.getByText(/documents · (hybrid|keyword) search/)).toBeVisible();
@@ -171,7 +180,10 @@ test('documents page filters, opens and edits documents and bulk-tags a selectio
   await page.getByLabel('Search documents').fill('Mietvertrag');
   await expect(page).toHaveURL(/q=Mietvertrag/);
   await expect(page.getByRole('link', { name: /Krankenversicherung/ })).toHaveCount(0);
-  await page.getByRole('link', { name: /Mietvertrag/ }).first().click();
+  await page
+    .getByRole('link', { name: /Mietvertrag/ })
+    .first()
+    .click();
   await expect(page).toHaveURL(/\/documents\/3$/);
   await page.getByLabel('Title').fill('Mietvertrag Leopoldstraße 2021');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -228,7 +240,11 @@ test('ask survives "New" during an answer and reports interrupted answers', asyn
 
   // A stream that stops without a final event is reported instead of looking complete.
   await page.route('**/api/rag/chat', (route) =>
-    route.fulfill({ status: 200, contentType: 'text/event-stream', body: `data: ${JSON.stringify({ type: 'delta', text: 'Teilantwort' })}\n\n` }),
+    route.fulfill({
+      status: 200,
+      contentType: 'text/event-stream',
+      body: `data: ${JSON.stringify({ type: 'delta', text: 'Teilantwort' })}\n\n`,
+    }),
   );
   await composer.fill('Wie hoch war die letzte Stromrechnung?');
   await composer.press('Enter');
@@ -319,7 +335,9 @@ test('settings form controls are labelled and keep typed numbers', async ({ page
   await expect(parallel).toHaveValue(before);
 
   await page.getByRole('switch', { name: 'Only process documents with specific tags' }).click();
-  await expect(page.getByRole('combobox', { name: 'Trigger tags' }).or(page.getByRole('textbox', { name: 'Trigger tags' }))).toBeVisible();
+  await expect(
+    page.getByRole('combobox', { name: 'Trigger tags' }).or(page.getByRole('textbox', { name: 'Trigger tags' })),
+  ).toBeVisible();
 
   // Tabs: arrow keys move to the next tab.
   await page.getByRole('tab', { name: 'Prompt' }).click();
@@ -334,7 +352,7 @@ test('settings form controls are labelled and keep typed numbers', async ({ page
 test('OCR page finds documents with poor text, reads them and the AI renames them', async ({ page }) => {
   await login(page);
   await page.goto('/settings?tab=ocr');
-  await page.getByRole('switch', { name: 'Enable OCR with PaddleOCR' }).click();
+  await page.getByRole('switch', { name: 'Enable OCR' }).click();
   await page.getByLabel('When should OCR run?').selectOption('manual');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText(/Settings saved/)).toBeVisible();
@@ -587,7 +605,10 @@ test('support reminder opens on the dashboard, can be put off for 7 days and com
 });
 
 test('single sign-on: set up, link the account, sign in and out at the provider', async ({ page, request }) => {
-  const demoInfo = async () => (await (await request.get('/__demo/info')).json()) as { oidc: { issuer: string; clientId: string; clientSecret: string; logouts: number } };
+  const demoInfo = async () =>
+    (await (await request.get('/__demo/info')).json()) as {
+      oidc: { issuer: string; clientId: string; clientSecret: string; logouts: number };
+    };
   const { oidc } = await demoInfo();
   await login(page);
 
@@ -725,7 +746,12 @@ test('moves the archive from Paperless-ngx into the built-in archive', async ({ 
   await expect(page.getByText('The built-in archive is in use').first()).toBeVisible({ timeout: 30_000 });
   // The documents are there, with the same ids; the trash and libraries exist now.
   await page.goto('/documents');
-  await expect(page.getByRole('link').filter({ hasText: /Stromrechnung|Telekom/ }).first()).toBeVisible();
+  await expect(
+    page
+      .getByRole('link')
+      .filter({ hasText: /Stromrechnung|Telekom/ })
+      .first(),
+  ).toBeVisible();
   await page.goto('/libraries');
   await expect(page.getByText('Familie')).toBeVisible();
 });
