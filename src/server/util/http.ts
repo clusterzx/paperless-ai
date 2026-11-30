@@ -3,6 +3,7 @@
  * Provides timeouts, retries with exponential backoff (honouring Retry-After)
  * and a typed error that carries status code and response body.
  */
+import { trimEnd } from './trim.js';
 
 /** 429 responses that waiting does not fix. */
 export const QUOTA_EXHAUSTED = /insufficient_quota|exceeded your current quota|billing|credit balance|out of credits/i;
@@ -22,7 +23,8 @@ export class HttpError extends Error {
 
   /** Whether repeating the very same request may succeed. */
   get retryable(): boolean {
-    if (this.status === 429) return !QUOTA_EXHAUSTED.test(typeof this.body === 'string' ? this.body : JSON.stringify(this.body ?? ''));
+    if (this.status === 429)
+      return !QUOTA_EXHAUSTED.test(typeof this.body === 'string' ? this.body : JSON.stringify(this.body ?? ''));
     return this.status === 0 || this.status === 408 || this.status === 425 || this.status >= 500;
   }
 }
@@ -191,7 +193,13 @@ export async function request<T = unknown>(url: string, opts: RequestOptions = {
       if (!res.ok) {
         const errBody = await readBody(res);
         const wait = retryAfterMs(res, 3_600_000);
-        const err = new HttpError(`${method} ${redactUrl(finalUrl)} failed with HTTP ${res.status}`, res.status, errBody, finalUrl, wait);
+        const err = new HttpError(
+          `${method} ${redactUrl(finalUrl)} failed with HTTP ${res.status}`,
+          res.status,
+          errBody,
+          finalUrl,
+          wait,
+        );
         // Retry right here only when the server asks for a short wait – longer ones are the caller's business.
         if (err.retryable && attempt < retries && (wait === undefined || wait <= 60_000)) {
           attempt++;
@@ -214,7 +222,12 @@ export async function request<T = unknown>(url: string, opts: RequestOptions = {
           try {
             return JSON.parse(text) as T;
           } catch {
-            throw new HttpError(`${method} ${redactUrl(finalUrl)} returned invalid JSON`, res.status, text.slice(0, 500), finalUrl);
+            throw new HttpError(
+              `${method} ${redactUrl(finalUrl)} returned invalid JSON`,
+              res.status,
+              text.slice(0, 500),
+              finalUrl,
+            );
           }
         }
       }
@@ -262,5 +275,5 @@ export function redactUrl(url: string): string {
 
 /** Ensure a base URL has no trailing slash. */
 export function trimSlash(url: string): string {
-  return url.replace(/\/+$/, '');
+  return trimEnd(url);
 }

@@ -22,6 +22,7 @@ import { forbidden } from '../backend/types.js';
 import { statusOf } from '../backend/types.js';
 import { describeError } from '../util/http.js';
 import { logger } from '../logger.js';
+import { trimEnd } from '../util/trim.js';
 
 const log = logger.child({ module: 'webdav' });
 
@@ -73,7 +74,8 @@ export const davRoutes =
       const p = req.principal;
       return p?.kind === 'user' ? `user:${p.userId}` : (p?.kind ?? 'none');
     };
-    const recentOf = (req: FastifyRequest) => recentByCaller.get(callerOf(req)) ?? new Map<string, { size: number; at: number }>();
+    const recentOf = (req: FastifyRequest) =>
+      recentByCaller.get(callerOf(req)) ?? new Map<string, { size: number; at: number }>();
     const remember = (req: FastifyRequest, p: string, size: number) => {
       const now = Date.now();
       for (const [caller, files] of recentByCaller) {
@@ -89,10 +91,7 @@ export const davRoutes =
 
     const enabled = () => ctx.cfg.archive.builtin.webdav && ctx.archiveConfigured();
     /** Path segments below /dav/inbox/ (decoded, without empty ones). */
-    const segments = (req: FastifyRequest) =>
-      decoded(req.url.split('?')[0].slice(ROOT.length))
-        .split('/')
-        .filter(Boolean);
+    const segments = (req: FastifyRequest) => decoded(req.url.split('?')[0].slice(ROOT.length)).split('/').filter(Boolean);
     /** Libraries the caller may add to (built-in archive); null in companion mode. */
     const libraries = (req: FastifyRequest) => {
       if (!ctx.archive().capabilities.libraries) return null;
@@ -109,7 +108,9 @@ export const davRoutes =
       const lib = libs.find((l) => l.name.toLowerCase() === segs[0].toLowerCase());
       if (lib) return { libraryId: lib.id, tags: segs.slice(1) };
       // A library the caller sees but cannot add to: refused, instead of a tag "<library>" in another library.
-      const readOnly = ctx.repos.libraries.list().find((l) => l.name.toLowerCase() === segs[0].toLowerCase() && canRead(req.access!, l.id));
+      const readOnly = ctx.repos.libraries
+        .list()
+        .find((l) => l.name.toLowerCase() === segs[0].toLowerCase() && canRead(req.access!, l.id));
       if (readOnly) throw forbidden(`You cannot add documents to the library “${readOnly.name}”`);
       return { libraryId: undefined, tags: segs };
     };
@@ -128,11 +129,17 @@ export const davRoutes =
           const depth = String(req.headers.depth ?? '1');
           const recent = recentOf(req);
           const known = recent.get(href);
-          if (known) return reply.code(207).type('application/xml; charset=utf-8').send(multistatus(entry(href, false, known.size, new Date(known.at))));
+          if (known)
+            return reply
+              .code(207)
+              .type('application/xml; charset=utf-8')
+              .send(multistatus(entry(href, false, known.size, new Date(known.at))));
           // Everything else is a (virtual, empty) folder; the root lists the libraries.
-          let body = entry(`${href}/`.replace(/\/+$/, '/'), true);
+          let body = entry(`${trimEnd(href)}/`, true);
           if (depth !== '0' && !segs.length) for (const l of libraries(req) ?? []) body += entry(`${ROOT}/${l.name}/`, true);
-          if (depth !== '0') for (const [p, f] of recent) if (path.posix.dirname(p) === href.replace(/\/$/, '')) body += entry(p, false, f.size, new Date(f.at));
+          if (depth !== '0')
+            for (const [p, f] of recent)
+              if (path.posix.dirname(p) === href.replace(/\/$/, '')) body += entry(p, false, f.size, new Date(f.at));
           return reply.code(207).type('application/xml; charset=utf-8').send(multistatus(body));
         }
         case 'PUT': {
@@ -170,15 +177,33 @@ export const davRoutes =
           }
           try {
             const { libraryId, tags } = target(req, segs.slice(0, -1));
-            const res = await ctx.backend(req.access!).ingest({ path: tmp, filename: name }, 'webdav', { libraryId, tags: tags.length ? tags : undefined, context: { folder: segs.slice(0, -1).join('/') } });
-            if (res.status === 'rejected') return reply.code(415).type('text/plain').send(res.reason ?? 'Not accepted');
-            if (res.status === 'failed') return reply.code(503).header('Retry-After', '60').type('text/plain').send(res.reason ?? 'Could not be stored – try again');
+            const res = await ctx
+              .backend(req.access!)
+              .ingest({ path: tmp, filename: name }, 'webdav', {
+                libraryId,
+                tags: tags.length ? tags : undefined,
+                context: { folder: segs.slice(0, -1).join('/') },
+              });
+            if (res.status === 'rejected')
+              return reply
+                .code(415)
+                .type('text/plain')
+                .send(res.reason ?? 'Not accepted');
+            if (res.status === 'failed')
+              return reply
+                .code(503)
+                .header('Retry-After', '60')
+                .type('text/plain')
+                .send(res.reason ?? 'Could not be stored – try again');
             remember(req, href, size);
             log.info(`WebDAV: "${name}" ${res.status}${res.documentId ? ` (document ${res.documentId})` : ''}`);
             return reply.code(201).send();
           } catch (err) {
             const status = statusOf(err) ?? 500;
-            return reply.code(status === 404 || status === 403 ? 403 : status >= 500 ? 500 : 415).type('text/plain').send(describeError(err));
+            return reply
+              .code(status === 404 || status === 403 ? 403 : status >= 500 ? 500 : 415)
+              .type('text/plain')
+              .send(describeError(err));
           } finally {
             fs.rmSync(tmp, { force: true });
           }
@@ -194,7 +219,8 @@ export const davRoutes =
           // Uploads under a temporary name that are renamed afterwards are stored already.
           const dest = String(req.headers.destination ?? '');
           const known = recentOf(req).get(href);
-          if (dest && known && URL.canParse(dest, 'http://x')) remember(req, decoded(new URL(dest, 'http://x').pathname), known.size);
+          if (dest && known && URL.canParse(dest, 'http://x'))
+            remember(req, decoded(new URL(dest, 'http://x').pathname), known.size);
           return reply.code(201).send();
         }
         case 'LOCK': {
@@ -212,11 +238,18 @@ export const davRoutes =
           return reply.code(204).send();
         case 'PROPPATCH':
           await drain(req.body);
-          return reply.code(207).type('application/xml; charset=utf-8').send(multistatus(entry(href, segs.length === 0)));
+          return reply
+            .code(207)
+            .type('application/xml; charset=utf-8')
+            .send(multistatus(entry(href, segs.length === 0)));
         case 'GET':
         case 'HEAD': {
           if (recentOf(req).has(href)) return reply.code(404).send();
-          return reply.type('text/plain; charset=utf-8').send('Paperless-AI inbox – put files here (WebDAV). They are stored in the archive and do not stay in this folder.\n');
+          return reply
+            .type('text/plain; charset=utf-8')
+            .send(
+              'Paperless-AI inbox – put files here (WebDAV). They are stored in the archive and do not stay in this folder.\n',
+            );
         }
         default:
           return reply.code(405).send();

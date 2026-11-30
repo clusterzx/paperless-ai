@@ -22,6 +22,7 @@ import {
   OCR_QUALITY,
   OCR_RELEASE,
 } from '../../shared/ocr.js';
+import { trimEnd } from '../util/trim.js';
 
 const str = (def = '') => z.string().trim().default(def);
 
@@ -500,7 +501,7 @@ export const configSchema = z.object({
   auth: z
     .object({
       /** Address of Paperless-AI as the browser sees it, e.g. https://ai.example.com – for the OIDC callback. Empty: the address of the request. */
-      publicUrl: str().transform((v) => v.replace(/\/+$/, '')),
+      publicUrl: str().transform((v) => trimEnd(v)),
       /** Sign in with user name and password. Can only be switched off while OIDC is set up (otherwise nobody could sign in). */
       passwordLogin: bool(true),
       oidc: z

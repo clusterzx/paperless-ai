@@ -14,6 +14,7 @@ import { renderPages, type RenderOptions } from './render.js';
 import type { OcrEngine, OcrProgress, OcrResult } from './runner.js';
 import type { RawImage } from './image.js';
 import type { OcrPageSummary } from './worker.js';
+import { trimEnd } from '../util/trim.js';
 
 export type VisionSettings = AppConfig['ocr']['vision'];
 
@@ -50,8 +51,9 @@ async function toPng(image: RawImage): Promise<string> {
   return png.toString('base64');
 }
 
-function base(url: string): string {
-  return url.trim().replace(/\/+$/, '');
+/** The address without slashes at the end. */
+export function base(url: string): string {
+  return trimEnd(url.trim());
 }
 
 /** Read the text of one page image (PNG, base64) with the model. */

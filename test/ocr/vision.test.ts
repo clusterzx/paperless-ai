@@ -6,7 +6,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { cleanVisionText, testVision, VisionOcrEngine, type VisionSettings } from '../../src/server/ocr/vision.js';
+import { base, cleanVisionText, testVision, VisionOcrEngine, type VisionSettings } from '../../src/server/ocr/vision.js';
 import { SECRET_MASK } from '../../src/server/config/schema.js';
 import { createHarness, type Harness } from '../helpers/appHarness.js';
 import { makePdf, makeScanPdf } from '../helpers/pdf.js';
@@ -60,6 +60,18 @@ afterEach(async () => {
 });
 
 describe('vision model OCR', () => {
+  it('takes the slashes off the end of the address, also of a long run of them', () => {
+    expect([base(' http://ollama:11434/ '), base('http://llm:8000/v1///'), base('http://a')]).toEqual([
+      'http://ollama:11434',
+      'http://llm:8000/v1',
+      'http://a',
+    ]);
+    const many = `${'/'.repeat(200_000)}x`;
+    const started = Date.now();
+    expect(base(many)).toBe(many);
+    expect(Date.now() - started).toBeLessThan(200);
+  });
+
   it('cleans up the answer of a model', () => {
     expect(cleanVisionText('```text\nRechnung 4711\n```')).toBe('Rechnung 4711');
     expect(cleanVisionText('Here is the text of the page:\n\n# Stadtwerke\n**Betrag:** 12,00 EUR')).toBe(
