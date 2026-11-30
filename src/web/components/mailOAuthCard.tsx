@@ -4,7 +4,7 @@
  */
 import { KeyRound } from 'lucide-react';
 import type { MailOAuthInfo } from '@shared/api';
-import { Card, Field, Input } from './ui';
+import { Card, Field, HelpTip, Input } from './ui';
 import { SecretInput, type Config, type Locked } from './settingsForms';
 import { get } from '../lib/api';
 import { useAsync } from '../lib/hooks';
@@ -37,33 +37,31 @@ export function MailOAuthCard({
     </Field>
   );
   return (
-    <Card
-      title={t('E-mail sign-in (OAuth)')}
-      icon={<KeyRound className="size-4" />}
-      description={t(
-        'Outlook.com and Microsoft 365 take no passwords over IMAP, Gmail only app passwords. With an app registered here, e-mail accounts sign in with Microsoft or Google instead (Libraries → E-mail).',
-      )}
-    >
+    <Card title={t('E-mail sign-in (OAuth)')} icon={<KeyRound className="size-4" />}>
       <div className="space-y-5">
         <div className="rounded-xl border border-border bg-surface-2 p-3 text-sm">
-          <div className="text-xs text-muted">{t('Redirect URI to register at Microsoft and Google')}</div>
+          <div className="flex items-center gap-1.5 text-xs text-muted">
+            {t('Redirect URI to register at Microsoft and Google')}
+            <HelpTip>
+              {t(
+                'Google accepts it only with https:// (or http://localhost). Behind a reverse proxy, set the public address of Paperless-AI under Settings → Sign-in (single sign-on) first.',
+              )}
+            </HelpTip>
+          </div>
           <code className="mt-1 block font-mono text-[13px] break-all" aria-label={t('E-mail redirect URI')}>
             {redirectUri}
           </code>
-          <div className="mt-2 text-xs text-muted">
-            {t(
-              'Google accepts it only with https:// (or http://localhost). Behind a reverse proxy, set the public address of Paperless-AI under Settings → Sign-in (single sign-on) first.',
-            )}
-          </div>
         </div>
 
         <section className="space-y-3" aria-label="Microsoft">
-          <h4 className="text-sm font-semibold">Microsoft (Outlook.com, Microsoft 365)</h4>
-          <p className="text-xs text-muted">
-            {t(
-              'Microsoft Entra admin center → App registrations → New registration: account types “any organizational directory and personal Microsoft accounts” (or only yours), platform “Web” with the redirect URI above. Then Certificates & secrets → New client secret, and API permissions → Add → APIs my organization uses → “Office 365 Exchange Online” → Delegated → IMAP.AccessAsUser.All (plus offline_access, openid, email from Microsoft Graph).',
-            )}
-          </p>
+          <h4 className="flex items-center gap-1.5 text-sm font-semibold">
+            Microsoft (Outlook.com, Microsoft 365)
+            <HelpTip>
+              {t(
+                'Microsoft Entra admin center → App registrations → New registration: account types “any organizational directory and personal Microsoft accounts” (or only yours), platform “Web” with the redirect URI above. Then Certificates & secrets → New client secret, and API permissions → Add → APIs my organization uses → “Office 365 Exchange Online” → Delegated → IMAP.AccessAsUser.All (plus offline_access, openid, email from Microsoft Graph).',
+              )}
+            </HelpTip>
+          </h4>
           <div className="grid gap-4 sm:grid-cols-3">
             {field('microsoft.clientId', t('Application (client) ID'))}
             <Field label={t('Client secret')} locked={locked[path('microsoft.clientSecret')]}>
@@ -83,12 +81,14 @@ export function MailOAuthCard({
         </section>
 
         <section className="space-y-3" aria-label="Google">
-          <h4 className="text-sm font-semibold">Google (Gmail, Google Workspace)</h4>
-          <p className="text-xs text-muted">
-            {t(
-              'Google Cloud console → APIs & Services → OAuth consent screen (add the scope https://mail.google.com/ and, while the app is in testing, your accounts as test users) → Credentials → Create credentials → OAuth client ID, type “Web application”, with the redirect URI above.',
-            )}
-          </p>
+          <h4 className="flex items-center gap-1.5 text-sm font-semibold">
+            Google (Gmail, Google Workspace)
+            <HelpTip>
+              {t(
+                'Google Cloud console → APIs & Services → OAuth consent screen (add the scope https://mail.google.com/ and, while the app is in testing, your accounts as test users) → Credentials → Create credentials → OAuth client ID, type “Web application”, with the redirect URI above.',
+              )}
+            </HelpTip>
+          </h4>
           <div className="grid gap-4 sm:grid-cols-2">
             {field('google.clientId', t('Client ID'))}
             <Field label={t('Client secret')} locked={locked[path('google.clientSecret')]}>

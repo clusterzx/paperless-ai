@@ -1,6 +1,8 @@
 import {
+  Children,
   createContext,
   forwardRef,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
@@ -118,6 +120,7 @@ export function Spinner({ className }: { className?: string }) {
 export function Card({
   title,
   description,
+  help,
   actions,
   children,
   className,
@@ -125,13 +128,17 @@ export function Card({
   icon,
 }: {
   title?: ReactNode;
+  /** One short line under the title; a longer text goes behind the (?) next to the title. */
   description?: ReactNode;
+  /** Explanation behind the (?) next to the title. */
+  help?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
   className?: string;
   bodyClassName?: string;
   icon?: ReactNode;
 }) {
+  const [line, more] = splitHelp(description, help);
   return (
     <section className={cn('rounded-2xl border border-border bg-surface shadow-card', className)}>
       {(title || actions) && (
@@ -139,8 +146,13 @@ export function Card({
           <div className="flex min-w-0 items-center gap-3">
             {icon && <IconChip>{icon}</IconChip>}
             <div className="min-w-0">
-              {title && <h2 className="text-[15px] leading-tight font-semibold text-fg">{title}</h2>}
-              {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
+              {title && (
+                <div className="flex items-center gap-1.5">
+                  <h2 className="text-[15px] leading-tight font-semibold text-fg">{title}</h2>
+                  {more && <HelpTip>{more}</HelpTip>}
+                </div>
+              )}
+              {line && <p className="mt-0.5 text-[13px] text-muted">{line}</p>}
             </div>
           </div>
           {/* Actions wrap below the title on narrow screens instead of overflowing. */}
@@ -372,6 +384,7 @@ const FieldIdContext = createContext<string | undefined>(undefined);
 export function Field({
   label,
   hint,
+  help,
   error,
   locked,
   children,
@@ -379,7 +392,10 @@ export function Field({
   htmlFor,
 }: {
   label?: ReactNode;
+  /** One short line under the control; a longer text goes behind the (?) next to the label. */
   hint?: ReactNode;
+  /** Explanation behind the (?) next to the label. */
+  help?: ReactNode;
   error?: string | null;
   locked?: string;
   children: ReactNode;
@@ -388,24 +404,111 @@ export function Field({
 }) {
   const autoId = useId();
   const id = htmlFor ?? autoId;
+  const [line, more] = splitHelp(hint, help, Boolean(label));
   return (
     <div className={className}>
       {label && (
-        <label className="label flex items-center gap-1.5" htmlFor={id}>
-          {label}
-          {locked && (
-            <span
-              title={t('Set by the environment variable {name}', { name: locked })}
-              className="inline-flex items-center gap-1 text-xs font-normal text-warn"
-            >
-              <Lock className="size-3" /> {locked}
-            </span>
-          )}
-        </label>
+        <div className="label flex items-center gap-1.5">
+          <label className="flex items-center gap-1.5" htmlFor={id}>
+            {label}
+            {locked && (
+              <span
+                title={t('Set by the environment variable {name}', { name: locked })}
+                className="inline-flex items-center gap-1 text-xs font-normal text-warn"
+              >
+                <Lock className="size-3" /> {locked}
+              </span>
+            )}
+          </label>
+          {more && <HelpTip>{more}</HelpTip>}
+        </div>
       )}
       <FieldIdContext.Provider value={id}>{children}</FieldIdContext.Provider>
-      {error ? <p className="mt-1.5 text-xs text-danger">{error}</p> : hint ? <p className="hint">{hint}</p> : null}
+      {error ? <p className="mt-1.5 text-xs text-danger">{error}</p> : line ? <p className="hint">{line}</p> : null}
     </div>
+  );
+}
+
+/** Explanations longer than this (characters) are shown behind a (?) instead of under the control. */
+const INLINE_HELP_MAX = 90;
+
+/** The plain text of a React node (for its length). */
+function textOf(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join('');
+  if (isValidElement<{ children?: ReactNode }>(node)) return Children.toArray(node.props.children).map(textOf).join('');
+  return '';
+}
+
+/**
+ * The text shown under a control and the one behind its (?): a short hint stays where it is, a
+ * long one moves behind the (?), as long as there is a label to put the (?) next to.
+ */
+function splitHelp(hint: ReactNode, help: ReactNode, canMove = true): [ReactNode, ReactNode] {
+  if (!canMove || !hint || textOf(hint).length <= INLINE_HELP_MAX) return [hint, help];
+  return [
+    null,
+    help ? (
+      <>
+        <span className="block">{hint}</span>
+        <span className="mt-2 block">{help}</span>
+      </>
+    ) : (
+      hint
+    ),
+  ];
+}
+
+/** A (?) that shows an explanation next to a setting, instead of a paragraph under it. */
+export function HelpTip({ children, label }: { children: ReactNode; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return (
+    <span ref={box} className="relative inline-flex">
+      <button
+        type="button"
+        aria-label={label ?? t('More information')}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen((o) => !o);
+        }}
+        className={cn(
+          'inline-flex size-[18px] items-center justify-center rounded-full text-[11px] leading-none font-semibold ring-1 transition',
+          open ? 'bg-accent text-white ring-accent' : 'text-muted ring-border-strong hover:text-fg hover:ring-fg/40',
+        )}
+      >
+        ?
+      </button>
+      {open && (
+        <span
+          id={panelId}
+          role="note"
+          className="absolute top-full left-1/2 z-40 mt-2 w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-border bg-surface p-3 text-left text-[13px] leading-relaxed font-normal text-fg shadow-pop sm:left-0 sm:translate-x-[-0.5rem]"
+        >
+          {children}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -486,24 +589,31 @@ export function Switch({
   onChange,
   label,
   description,
+  help,
   disabled,
   locked,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label?: ReactNode;
+  /** One short line under the label; a longer text goes behind the (?) next to it. */
   description?: ReactNode;
+  /** Explanation behind the (?) next to the label. */
+  help?: ReactNode;
   disabled?: boolean;
   locked?: string;
 }) {
   const id = useId();
+  const [line, more] = splitHelp(description, help, Boolean(label));
   return (
     <div className={cn('flex items-start justify-between gap-4', (disabled || locked) && 'opacity-70')}>
-      {(label || description) && (
-        <label htmlFor={id} className="min-w-0 cursor-pointer">
+      {(label || line) && (
+        <div className="min-w-0">
           {label && (
             <span className="flex items-center gap-1.5 text-sm font-medium text-fg">
-              {label}
+              <label htmlFor={id} className="cursor-pointer">
+                {label}
+              </label>
               {locked && (
                 <span
                   title={t('Set by the environment variable {name}', { name: locked })}
@@ -512,10 +622,15 @@ export function Switch({
                   <Lock className="size-3" /> {locked}
                 </span>
               )}
+              {more && <HelpTip>{more}</HelpTip>}
             </span>
           )}
-          {description && <span className="mt-0.5 block text-xs text-muted">{description}</span>}
-        </label>
+          {line && (
+            <label htmlFor={id} className="mt-0.5 block cursor-pointer text-xs text-muted">
+              {line}
+            </label>
+          )}
+        </div>
       )}
       <button
         id={id}
@@ -713,7 +828,8 @@ export function Tabs<T extends string>({
   id: string;
   value: T;
   onChange: (v: T) => void;
-  tabs: { id: T; label: ReactNode; icon?: ReactNode }[];
+  /** `group`: a heading above the first tab of each group (vertical lists on large screens). */
+  tabs: { id: T; label: ReactNode; icon?: ReactNode; group?: string }[];
   /** A vertical list on large screens (settings navigation). */
   vertical?: boolean;
 }) {
@@ -737,7 +853,19 @@ export function Tabs<T extends string>({
         )
       }
     >
-      {tabs.map((tab) => (
+      {tabs.map((tab, i) => [
+        vertical && tab.group && tab.group !== tabs[i - 1]?.group ? (
+          <div
+            key={`group-${tab.group}`}
+            aria-hidden="true"
+            className={cn(
+              'hidden px-3 pb-1 text-[11px] font-semibold tracking-wide text-faint uppercase lg:block',
+              i > 0 && 'pt-4',
+            )}
+          >
+            {tab.group}
+          </div>
+        ) : null,
         <button
           key={tab.id}
           id={tabIds(id, tab.id).tab}
@@ -758,8 +886,8 @@ export function Tabs<T extends string>({
         >
           {tab.icon}
           {tab.label}
-        </button>
-      ))}
+        </button>,
+      ])}
     </div>
   );
 }

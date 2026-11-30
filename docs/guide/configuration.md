@@ -39,6 +39,7 @@ Environment variables **override** stored settings (the UI shows them as locked)
 | `OCR_ENABLED`, `OCR_MODE` (`manual`, `missing`, `poor`, `always`), `OCR_WRITE_BACK` | OCR on/off, when it runs automatically, replace the text in Paperless (default on) |
 | `OCR_API_SERVER` | [OCR API server](ocr.md#ocr-api-server): other apps – Paperless-ngx as its remote OCR engine – send files to be read (default off; works without `OCR_ENABLED`) |
 | `OCR_SEARCHABLE_PDF` | lay the OCR text into the PDF as an invisible text layer: archive PDF in the built-in archive, new version in Paperless-ngx ([searchable PDF](ocr.md#searchable-pdf), default off) |
+| `OCR_ENGINE` (`paddle`, `vision`), `OCR_VISION_PROVIDER` (`ollama`, `openai`), `OCR_VISION_URL`, `OCR_VISION_MODEL`, `OCR_VISION_API_KEY`, `OCR_VISION_PROMPT`, `OCR_VISION_TIMEOUT` | OCR with a [vision model](ocr.md#vision-models-ollama-openai-compatible) on another server instead of PaddleOCR (default `paddle`) |
 | `OCR_LANGUAGE` (`latin`, `en`, `multi`, `cyrillic`, `eslav`, `greek`, `arabic`, `devanagari`, `korean`, `thai`, `tamil`, `telugu`), `OCR_QUALITY` (`fast`, `balanced`, `accurate`) | OCR model |
 | `OCR_MODEL_VERSION` (`v5`, `v6`), `OCR_MODEL_SIZE` (`tiny`, `small`, `medium`) | OCR models: PP-OCRv5 (default, all languages) or [PP-OCRv6](ocr.md#models-pp-ocrv5-or-pp-ocrv6) in a size (Latin script, Chinese, Japanese – other languages keep v5) |
 | `OCR_DEVICE` (`auto`, `cpu`, `cuda`), `OCR_THREADS`, `OCR_MAX_PAGES` | OCR hardware and limits (`0` threads = automatic, `0` pages = all) |

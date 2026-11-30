@@ -56,7 +56,7 @@ export interface NewOcrResult {
   chars: number;
   pages: number;
   totalPages: number;
-  meanScore: number;
+  meanScore: number | null;
   provider: string;
   durationMs: number;
   sourceModified: string | null;

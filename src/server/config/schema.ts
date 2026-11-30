@@ -13,6 +13,8 @@ import {
 import { normalizePaperlessUrl } from './url.js';
 import {
   OCR_DEVICES,
+  OCR_ENGINES,
+  OCR_VISION_PROVIDERS,
   OCR_LANGUAGES,
   OCR_MODEL_SIZES,
   OCR_MODEL_VERSIONS,
@@ -20,6 +22,7 @@ import {
   OCR_QUALITY,
   OCR_RELEASE,
 } from '../../shared/ocr.js';
+import { trimEnd } from '../util/trim.js';
 
 const str = (def = '') => z.string().trim().default(def);
 
@@ -447,6 +450,22 @@ export const configSchema = z.object({
        * about the documents of Paperless-AI) and of the archive mode.
        */
       apiServer: bool(false),
+      /** PaddleOCR (local) or a vision model (Ollama / OpenAI-compatible), see OCR_ENGINES. */
+      engine: z.enum(OCR_ENGINES).default('paddle'),
+      /** The vision model that reads the pages when `engine` is "vision". */
+      vision: z
+        .object({
+          provider: z.enum(OCR_VISION_PROVIDERS).default('ollama'),
+          /** Ollama: http://host:11434; OpenAI-compatible: the base URL with /v1. */
+          url: str(),
+          model: str(),
+          apiKey: str(),
+          /** Instruction sent with each page; empty = the built-in one. */
+          prompt: z.string().max(4000).default(''),
+          /** Longest a page may take. */
+          timeoutSeconds: z.coerce.number().int().min(10).max(1800).default(180),
+        })
+        .prefault({}),
       language: z.enum(OCR_LANGUAGES).default('latin'),
       quality: z.enum(OCR_QUALITY).default('balanced'),
       /** PP-OCRv5 (all languages) or PP-OCRv6 (Latin script, Chinese, Japanese – falls back to v5 for the others). */
@@ -482,7 +501,7 @@ export const configSchema = z.object({
   auth: z
     .object({
       /** Address of Paperless-AI as the browser sees it, e.g. https://ai.example.com – for the OIDC callback. Empty: the address of the request. */
-      publicUrl: str().transform((v) => v.replace(/\/+$/, '')),
+      publicUrl: str().transform((v) => trimEnd(v)),
       /** Sign in with user name and password. Can only be switched off while OIDC is set up (otherwise nobody could sign in). */
       passwordLogin: bool(true),
       oidc: z
@@ -538,6 +557,7 @@ export const SECRET_PATHS = [
   'notifications.smtp.password',
   'archive.builtin.mailOAuth.microsoft.clientSecret',
   'archive.builtin.mailOAuth.google.clientSecret',
+  'ocr.vision.apiKey',
 ] as const;
 
 export const SECRET_MASK = '••••••••';

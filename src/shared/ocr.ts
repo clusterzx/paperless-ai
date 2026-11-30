@@ -41,6 +41,16 @@ export const OCR_QUALITY_PRESETS: Record<OcrQuality, { dpi: number; detMaxSide: 
   accurate: { dpi: 300, detMaxSide: 2560, detector: 'server', label: 'Accurate – small print and difficult scans (larger model, slow on CPU)' },
 };
 
+/**
+ * What reads the documents: PaddleOCR (local, the default) or a vision language model on another
+ * server (Ollama or an OpenAI-compatible API): text only, without the positions of the lines.
+ */
+export const OCR_ENGINES = ['paddle', 'vision'] as const;
+export type OcrEngineKind = (typeof OCR_ENGINES)[number];
+
+export const OCR_VISION_PROVIDERS = ['ollama', 'openai'] as const;
+export type OcrVisionProvider = (typeof OCR_VISION_PROVIDERS)[number];
+
 export const OCR_DEVICES = ['auto', 'cpu', 'cuda'] as const;
 export type OcrDevice = (typeof OCR_DEVICES)[number];
 

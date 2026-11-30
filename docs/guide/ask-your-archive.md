@@ -34,3 +34,12 @@ Retrieval quality, measured with `npx tsx e2e/rag-eval/run.ts` (49 German/Englis
 | Keyword only | 56 % | 70 % | 70 % |
 | Hybrid, local model | 81 % | 89 % | 93 % |
 | Hybrid, local model + smart search terms (`qwen2.5:3b` via Ollama) | 85 % | **100 %** | **100 %** |
+
+**Documents per answer** and **Context budget** decide what the AI reads. Every document found first gets its best passages (short documents completely). The budget left over then goes to the best documents: the whole document when it fits, otherwise more of its passages, those with the search terms first. A larger budget therefore helps with long documents such as annual bills of several pages, at the cost of more input tokens per question. Up to version 4.8.1 every document gave the AI at most three passages, so a larger budget changed nothing.
+
+Answers fully correct, measured on a German test archive (170 household documents with about 1,900 passages, 77 questions such as comparisons of annual bills; local embeddings, answers graded blind):
+
+| Context budget | `gpt-4.1-mini` up to 4.8.1 | `gpt-4.1-mini` now | `gpt-4o-mini` up to 4.8.1 | `gpt-4o-mini` now | Input tokens per question |
+| --- | --- | --- | --- | --- | --- |
+| 8,000 (default) | 80 % | 84 % | 74 % | 75 % | +21 % |
+| 24,000 | 80 % | **95 %** | 74 % | **88 %** | ≈ 3.3× |

@@ -30,14 +30,7 @@ export function TwoFactorCard() {
 
   const s = status.data;
   return (
-    <Card
-      title={t('Two-factor authentication')}
-      icon={<ShieldCheck className="size-4" />}
-      description={t(
-        'A code from an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden …) in addition to your password.',
-      )}
-      className="max-w-xl"
-    >
+    <Card title={t('Two-factor authentication')} icon={<ShieldCheck className="size-4" />} className="max-w-xl">
       {status.error && <Alert tone="danger">{status.error}</Alert>}
       {!s ? (
         <Skeleton className="h-16" />

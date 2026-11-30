@@ -52,7 +52,8 @@ export const accessRoutes =
 
     const userInfo = (): UserInfo[] => {
       const memberships = new Map<number, { id: number; name: string }[]>();
-      for (const g of groups.list()) for (const u of groups.members(g.id)) memberships.set(u, [...(memberships.get(u) ?? []), { id: g.id, name: g.name }]);
+      for (const g of groups.list())
+        for (const u of groups.members(g.id)) memberships.set(u, [...(memberships.get(u) ?? []), { id: g.id, name: g.name }]);
       return users.list().map((u) => ({
         id: u.id,
         username: u.username,
@@ -70,7 +71,8 @@ export const accessRoutes =
     };
 
     /** Admins that can still sign in, without `exceptId`. */
-    const otherActiveAdmins = (exceptId: number) => users.list().filter((u) => u.role === 'admin' && !u.disabled_at && u.id !== exceptId).length;
+    const otherActiveAdmins = (exceptId: number) =>
+      users.list().filter((u) => u.role === 'admin' && !u.disabled_at && u.id !== exceptId).length;
 
     // ---------------------------------------------------------------- users (admins)
 
@@ -134,9 +136,11 @@ export const accessRoutes =
         if (!user) throw notFound('User not found');
         const b = req.body;
         const self = req.principal?.kind === 'user' && req.principal.userId === user.id;
-        if (b.role === 'member' && user.role === 'admin' && !otherActiveAdmins(user.id)) throw badRequest('The last administrator cannot become a member');
+        if (b.role === 'member' && user.role === 'admin' && !otherActiveAdmins(user.id))
+          throw badRequest('The last administrator cannot become a member');
         if (b.disabled && self) throw badRequest('You cannot disable your own account');
-        if (b.disabled && user.role === 'admin' && !otherActiveAdmins(user.id)) throw badRequest('The last administrator cannot be disabled');
+        if (b.disabled && user.role === 'admin' && !otherActiveAdmins(user.id))
+          throw badRequest('The last administrator cannot be disabled');
         if (b.username && b.username !== user.username) {
           if (users.byUsername(b.username)) throw badRequest('This username is already taken');
           users.rename(user.id, b.username);
@@ -149,7 +153,8 @@ export const accessRoutes =
           users.setDisabled(user.id, b.disabled);
           audit(ctx, req.access, b.disabled ? 'user.disabled' : 'user.enabled', `user:${user.id}`, { username: user.username });
         }
-        if (b.displayName !== undefined || b.email !== undefined) users.setProfile(user.id, { displayName: b.displayName, email: b.email });
+        if (b.displayName !== undefined || b.email !== undefined)
+          users.setProfile(user.id, { displayName: b.displayName, email: b.email });
         if (b.password) {
           const problem = validatePassword(b.password);
           if (problem) throw badRequest(problem);
@@ -164,11 +169,14 @@ export const accessRoutes =
     app.delete('/api/users/:id', { config: sessionOnly, schema: { params: id } }, async (req) => {
       const user = users.byId(req.params.id);
       if (!user) throw notFound('User not found');
-      if (req.principal?.kind === 'user' && req.principal.userId === user.id) throw badRequest('You cannot delete your own account');
+      if (req.principal?.kind === 'user' && req.principal.userId === user.id)
+        throw badRequest('You cannot delete your own account');
       if (user.role === 'admin' && !otherActiveAdmins(user.id)) throw badRequest('The last administrator cannot be deleted');
       const orphaned = ctx.repos.libraries.orphanedWithout({ type: 'user', id: user.id });
       if (orphaned.length) {
-        throw badRequest(`${user.username} is the only owner of ${orphaned.map((l) => `“${l.name}”`).join(', ')} – give ${orphaned.length > 1 ? 'these libraries' : 'this library'} another owner first (Libraries → Members)`);
+        throw badRequest(
+          `${user.username} is the only owner of ${orphaned.map((l) => `“${l.name}”`).join(', ')} – give ${orphaned.length > 1 ? 'these libraries' : 'this library'} another owner first (Libraries → Members)`,
+        );
       }
       ctx.db.transaction(() => {
         ctx.db.prepare("DELETE FROM library_members WHERE principal_type = 'user' AND principal_id = ?").run(user.id);
@@ -183,17 +191,36 @@ export const accessRoutes =
     // ---------------------------------------------------------------- groups (admins)
 
     const groupInfo = (): GroupInfo[] =>
-      groups.list().map((g) => ({ id: g.id, name: g.name, sso: g.oidc_name !== null, members: groups.members(g.id), createdAt: g.created_at }));
+      groups
+        .list()
+        .map((g) => ({
+          id: g.id,
+          name: g.name,
+          sso: g.oidc_name !== null,
+          members: groups.members(g.id),
+          createdAt: g.created_at,
+        }));
 
     app.get('/api/groups', async (): Promise<GroupInfo[]> => groupInfo());
 
     app.post(
       '/api/groups',
-      { config: sessionOnly, schema: { body: z.object({ name: z.string().trim().min(1).max(100), members: z.array(z.number().int().positive()).max(10_000).default([]) }) } },
+      {
+        config: sessionOnly,
+        schema: {
+          body: z.object({
+            name: z.string().trim().min(1).max(100),
+            members: z.array(z.number().int().positive()).max(10_000).default([]),
+          }),
+        },
+      },
       async (req): Promise<GroupInfo> => {
         if (groups.byName(req.body.name)) throw badRequest('A group with this name exists already');
         const gid = groups.create(req.body.name);
-        groups.setMembers(gid, req.body.members.filter((u) => users.byId(u)));
+        groups.setMembers(
+          gid,
+          req.body.members.filter((u) => users.byId(u)),
+        );
         ctx.repos.libraries.invalidate();
         audit(ctx, req.access, 'group.created', `group:${gid}`, { name: req.body.name, members: req.body.members.length });
         return groupInfo().find((g) => g.id === gid)!;
@@ -206,7 +233,10 @@ export const accessRoutes =
         config: sessionOnly,
         schema: {
           params: id,
-          body: z.object({ name: z.string().trim().min(1).max(100).optional(), members: z.array(z.number().int().positive()).max(10_000).optional() }),
+          body: z.object({
+            name: z.string().trim().min(1).max(100).optional(),
+            members: z.array(z.number().int().positive()).max(10_000).optional(),
+          }),
         },
       },
       async (req): Promise<GroupInfo> => {
@@ -218,9 +248,16 @@ export const accessRoutes =
           if (other && other.id !== g.id) throw badRequest('A group with this name exists already');
           groups.rename(g.id, req.body.name);
         }
-        if (req.body.members) groups.setMembers(g.id, req.body.members.filter((u) => users.byId(u)));
+        if (req.body.members)
+          groups.setMembers(
+            g.id,
+            req.body.members.filter((u) => users.byId(u)),
+          );
         ctx.repos.libraries.invalidate();
-        audit(ctx, req.access, 'group.changed', `group:${g.id}`, { name: req.body.name ?? g.name, members: req.body.members?.length });
+        audit(ctx, req.access, 'group.changed', `group:${g.id}`, {
+          name: req.body.name ?? g.name,
+          members: req.body.members?.length,
+        });
         return groupInfo().find((x) => x.id === g.id)!;
       },
     );
@@ -230,7 +267,9 @@ export const accessRoutes =
       if (!g) throw notFound('Group not found');
       const orphaned = ctx.repos.libraries.orphanedWithout({ type: 'group', id: g.id });
       if (orphaned.length) {
-        throw badRequest(`The group “${g.name}” is the only owner of ${orphaned.map((l) => `“${l.name}”`).join(', ')} – give ${orphaned.length > 1 ? 'these libraries' : 'this library'} another owner first (Libraries → Members)`);
+        throw badRequest(
+          `The group “${g.name}” is the only owner of ${orphaned.map((l) => `“${l.name}”`).join(', ')} – give ${orphaned.length > 1 ? 'these libraries' : 'this library'} another owner first (Libraries → Members)`,
+        );
       }
       groups.delete(g.id);
       ctx.repos.libraries.invalidate();
@@ -276,7 +315,11 @@ export const accessRoutes =
           expiresAt: req.body.expiresInDays ? Date.now() + req.body.expiresInDays * 86_400_000 : null,
           rateLimit: req.body.rateLimit ?? null,
         });
-        audit(ctx, req.access, 'apikey.created', `apikey:${keyId}`, { name: req.body.name, scopes: req.body.scopes, rateLimit: req.body.rateLimit ?? null });
+        audit(ctx, req.access, 'apikey.created', `apikey:${keyId}`, {
+          name: req.body.name,
+          scopes: req.body.scopes,
+          rateLimit: req.body.rateLimit ?? null,
+        });
         return { key, info: keyInfo(ctx.repos.apiKeys.get(keyId)!) };
       },
     );
@@ -296,7 +339,9 @@ export const accessRoutes =
     // Admins: all keys of all users.
     app.get('/api/api-keys', async (): Promise<ApiKeyInfo[]> => {
       const names = new Map(users.list().map((u) => [u.id, u.username]));
-      return ctx.repos.apiKeys.list().map((k) => keyInfo(k, { id: k.user_id, username: names.get(k.user_id) ?? `#${k.user_id}` }));
+      return ctx.repos.apiKeys
+        .list()
+        .map((k) => keyInfo(k, { id: k.user_id, username: names.get(k.user_id) ?? `#${k.user_id}` }));
     });
 
     app.delete('/api/api-keys/:id', { schema: { params: id } }, async (req) => {
@@ -311,16 +356,25 @@ export const accessRoutes =
       '/api/account/profile',
       {
         config: { auth: 'session' },
-        schema: { body: z.object({ displayName: optionalText(200), email: optionalText(200), defaultLibraryId: z.number().int().positive().nullable().optional() }) },
+        schema: {
+          body: z.object({
+            displayName: optionalText(200),
+            email: optionalText(200),
+            defaultLibraryId: z.number().int().positive().nullable().optional(),
+          }),
+        },
       },
       async (req) => {
         const userId = me(req).userId;
-        users.setProfile(userId, { displayName: req.body.displayName, email: req.body.email });
+        // An empty field means "none" (the user name is shown).
+        const clean = (v: string | null | undefined) => (v === undefined ? undefined : v?.trim() || null);
+        users.setProfile(userId, { displayName: clean(req.body.displayName), email: clean(req.body.email) });
         if (req.body.defaultLibraryId !== undefined) {
           const libId = req.body.defaultLibraryId;
           if (libId !== null) {
             const lib = ctx.repos.libraries.get(libId);
-            if (!lib || lib.deleted_at || !canEdit(req.access!, libId)) throw badRequest('Choose a library you can add documents to');
+            if (!lib || lib.deleted_at || !canEdit(req.access!, libId))
+              throw badRequest('Choose a library you can add documents to');
           }
           users.setDefaultLibrary(userId, libId);
         }
@@ -332,7 +386,14 @@ export const accessRoutes =
 
     app.get(
       '/api/audit-log',
-      { schema: { querystring: z.object({ limit: z.coerce.number().int().min(1).max(500).default(100), before: z.coerce.number().int().positive().optional() }) } },
+      {
+        schema: {
+          querystring: z.object({
+            limit: z.coerce.number().int().min(1).max(500).default(100),
+            before: z.coerce.number().int().positive().optional(),
+          }),
+        },
+      },
       async (req): Promise<AuditEntryInfo[]> => {
         const scope = req.access!;
         let libraryIds: number[] | null = null;
@@ -360,7 +421,9 @@ export const accessRoutes =
       if (req.principal?.kind !== 'user') return { items: [], unread: 0 };
       const userId = req.principal.userId;
       return {
-        items: ctx.repos.notifications.list(userId).map((n) => ({ id: n.id, at: n.at, title: n.title, body: n.body, link: n.link, read: n.read_at !== null })),
+        items: ctx.repos.notifications
+          .list(userId)
+          .map((n) => ({ id: n.id, at: n.at, title: n.title, body: n.body, link: n.link, read: n.read_at !== null })),
         unread: ctx.repos.notifications.unread(userId),
       };
     });

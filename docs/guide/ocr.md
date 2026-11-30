@@ -15,6 +15,24 @@ The OCR text replaces the text in Paperless only when its text-quality score is 
 - **GPU memory:** on the GPU the OCR models are unloaded after each document (*Unload the OCR models: Automatic*), so a local model (Ollama, llama.cpp …) on the same GPU gets all of the memory back. Without such a model choose *After 10 idle minutes*.
 - **Models** are stored in `data/models/paddleocr` and downloaded once, pinned to a fixed version; behind a proxy or offline set `HF_ENDPOINT` to a Hugging Face mirror. ONNX Runtime telemetry is switched off.
 
+## Vision models (Ollama, OpenAI-compatible)
+
+Instead of PaddleOCR, a vision language model on another server can read the documents: *Settings → OCR → Engine → Vision model*. That helps when Paperless-AI runs on a small machine and a stronger one serves models, and with scans PaddleOCR reads poorly (old fonts, bad copies).
+
+- **Provider:** *Ollama* (address like `http://ollama:11434`) or an *OpenAI-compatible API* (address with `/v1`, e.g. vLLM, LM Studio, llama.cpp, OpenRouter or OpenAI; with an API key if the server needs one).
+- **Model:** one that reads images, e.g. `glm-ocr`, `qwen2.5vl`, `minicpm-v`. Models made for OCR often want their own short instruction (*Instruction*, e.g. `Text Recognition:` for glm-ocr); empty means "transcribe the page exactly, nothing else".
+- *Test with a sample page* sends a small printed page and shows what the model read.
+- Every page is sent as an image (PNG, longest side 2200 px), one after the other, with temperature 0. Markdown fences and a leading "Here is the text:" are removed from the answer.
+- **The same quality check** decides as with PaddleOCR: the text of the model replaces the existing one only when it scores better. Models tend to produce clean-looking text with invented or "corrected" numbers; a good text that is there stays.
+- **Text only:** a model gives no positions of the lines, so there is no [searchable PDF](#searchable-pdf) from it. The [OCR API server](#ocr-api-server) always reads with PaddleOCR.
+- With a cloud service, the page images of your documents leave your network.
+
+| Variable | Meaning |
+| --- | --- |
+| `OCR_ENGINE` (`paddle`, `vision`) | what reads the documents (default `paddle`) |
+| `OCR_VISION_PROVIDER` (`ollama`, `openai`), `OCR_VISION_URL`, `OCR_VISION_MODEL`, `OCR_VISION_API_KEY` | the vision model |
+| `OCR_VISION_PROMPT`, `OCR_VISION_TIMEOUT` | own instruction, seconds per page (default `180`) |
+
 ## OCR API server
 
 *Settings → OCR → OCR API server* lets other applications send files to Paperless-AI to be read: they get the text and a searchable PDF back. It works on its own – with Paperless-ngx or the built-in archive, and also while *Enable OCR with PaddleOCR* (reading the own documents) is off. A file comes in, the models load if they are not loaded yet, the file is read, the answer goes back; the models are unloaded as *Unload the OCR models* says. Model, language, quality, device and *Max. pages per document* are the ones of the OCR settings.

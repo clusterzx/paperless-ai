@@ -24,8 +24,8 @@ export interface OcrResult {
   totalPages: number;
   provider: string;
   durationMs: number;
-  /** Mean recognition confidence (0…1). */
-  meanScore: number;
+  /** Mean recognition confidence (0…1); null when the engine gives none (vision models). */
+  meanScore: number | null;
 }
 
 export type OcrProgress = (page: number, pages: number) => void;

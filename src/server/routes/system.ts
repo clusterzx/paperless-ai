@@ -28,6 +28,7 @@ import { request } from '../util/http.js';
 import { logBuffer, logger, type LogEntry } from '../logger.js';
 import { storedPaperlessToken, testAiConnection, testPaperlessConnection, withoutMaskedSecrets } from './connectionTests.js';
 import { avatarUrl } from '../avatars.js';
+import { trimEnd } from '../util/trim.js';
 
 const log = logger.child({ module: 'auth' });
 let dummy: Promise<string> | null = null;
@@ -409,7 +410,7 @@ export function archiveInfo(ctx: AppContext): ArchiveInfo | null {
   try {
     const backend = ctx.archive();
     // Paperless-ngx (2.10+) keeps deleted documents in its trash: the menu links there.
-    const base = (ctx.cfg.paperless.publicUrl || ctx.cfg.paperless.url).replace(/\/+$/, '');
+    const base = trimEnd(ctx.cfg.paperless.publicUrl || ctx.cfg.paperless.url);
     const trashUrl = backend.capabilities.trash === 'external' && base ? `${base}/trash` : null;
     const officeDocuments = backend.kind === 'builtin' ? ctx.cfg.archive.builtin.office.enabled : true;
     const shareLinks = backend.kind === 'builtin' && ctx.cfg.archive.builtin.shareLinks;

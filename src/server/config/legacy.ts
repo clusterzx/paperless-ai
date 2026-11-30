@@ -240,6 +240,13 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'OCR_WRITE_BACK', path: 'ocr.writeBack', parse: b },
   { env: 'OCR_SEARCHABLE_PDF', path: 'ocr.searchablePdf', parse: b },
   { env: 'OCR_API_SERVER', path: 'ocr.apiServer', parse: b },
+  { env: 'OCR_ENGINE', path: 'ocr.engine', parse: (v) => v.trim().toLowerCase() },
+  { env: 'OCR_VISION_PROVIDER', path: 'ocr.vision.provider', parse: (v) => v.trim().toLowerCase() },
+  { env: 'OCR_VISION_URL', path: 'ocr.vision.url', parse: s },
+  { env: 'OCR_VISION_MODEL', path: 'ocr.vision.model', parse: s },
+  { env: 'OCR_VISION_API_KEY', path: 'ocr.vision.apiKey', parse: s },
+  { env: 'OCR_VISION_PROMPT', path: 'ocr.vision.prompt', parse: s },
+  { env: 'OCR_VISION_TIMEOUT', path: 'ocr.vision.timeoutSeconds', parse: i },
   { env: 'OCR_LANGUAGE', path: 'ocr.language', parse: (v) => v.trim().toLowerCase() },
   { env: 'OCR_QUALITY', path: 'ocr.quality', parse: (v) => v.trim().toLowerCase() },
   // "v6", "6", "PP-OCRv6" …

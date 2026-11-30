@@ -29,6 +29,7 @@ import { logger } from '../logger.js';
 import { datePart } from '../processing/dates.js';
 import { normalizeName } from '../backend/metadata.js';
 import { chunkText } from './chunker.js';
+import { joinPassages, morePassages, termStems, type Passage } from './excerpts.js';
 import { archiveFacts } from './facts.js';
 import { readableLibraries, type AccessScope } from '../access/scope.js';
 import { LocalEmbedder, localEmbeddingsAvailable } from './localEmbedder.js';
@@ -688,26 +689,49 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     });
   }
 
-  /** Build the numbered context block within a token budget. Short documents are included completely. */
+  /**
+   * Build the numbered context block within a token budget. First every document gets its best
+   * passages (short documents completely); the budget left over then goes to the best documents:
+   * the whole document when it fits, otherwise more of its passages (see morePassages).
+   */
   private buildContext(result: SearchResult, budget: number): { text: string; used: number[] } {
-    const blocks: string[] = [];
-    const used: number[] = [];
+    const block = (header: string, text: string) => `${header}\n"""\n${text}\n"""`;
+    const parts: { n: number; header: string; chosen: Passage[]; text: string; tokens: number; complete: boolean; documentId: number }[] = [];
     let remaining = budget;
     result.documents.forEach((d, i) => {
       if (remaining < 150) return;
       const first = d.chunks[0];
-      let chunks = d.chunks;
-      if (first.chunkCount <= 3) chunks = this.store.documentChunks(d.documentId).map((c) => ({ ...first, ...c }));
-      const body = [...chunks].sort((a, b) => a.idx - b.idx).map((c) => c.text).join('\n…\n');
+      let chunks: Passage[] = d.chunks;
+      if (first.chunkCount <= 3) chunks = this.store.documentChunks(d.documentId);
       const header = `[${i + 1}] ${metaLine(first)}`;
       const allowance = Math.min(remaining, Math.max(400, Math.floor(budget / Math.min(result.documents.length, 4))));
-      const { text } = truncateToTokens(body, allowance - estimateTokens(header) - 10);
-      const block = `${header}\n"""\n${text}\n"""`;
-      remaining -= estimateTokens(block);
-      blocks.push(block);
-      used.push(i + 1);
+      const { text, truncated } = truncateToTokens(joinPassages(chunks), allowance - estimateTokens(header) - 10);
+      const tokens = estimateTokens(block(header, text));
+      remaining -= tokens;
+      parts.push({ n: i + 1, header, chosen: chunks, text, tokens, complete: !truncated && chunks.length >= first.chunkCount, documentId: d.documentId });
     });
-    return { text: blocks.join('\n\n'), used };
+
+    // The rest of the budget in rank order, at most a quarter of it per document and round.
+    const stems = termStems(result.terms);
+    for (let round = 0; round < 3 && remaining >= 300; round++) {
+      const open = parts.filter((p) => !p.complete);
+      let grew = false;
+      open.forEach((p, k) => {
+        if (remaining < 300) return;
+        const share = Math.floor(remaining / Math.min(open.length - k, 4));
+        const all = this.store.documentChunks(p.documentId);
+        const room = p.tokens + share - estimateTokens(block(p.header, '')) - 10;
+        const picked = morePassages(all, p.chosen, stems, room);
+        const { text, truncated } = truncateToTokens(joinPassages(picked), room);
+        const tokens = estimateTokens(block(p.header, text));
+        if (tokens <= p.tokens) return;
+        remaining -= tokens - p.tokens;
+        Object.assign(p, { chosen: picked, text, tokens, complete: !truncated && picked.length >= all.length });
+        grew = true;
+      });
+      if (!grew) break;
+    }
+    return { text: parts.map((p) => block(p.header, p.text)).join('\n\n'), used: parts.map((p) => p.n) };
   }
 
   // ------------------------------------------------------------------ chat

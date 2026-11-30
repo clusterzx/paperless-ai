@@ -1,5 +1,6 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
+  'Vision model: {model}': 'Vision-Modell: {model}',
   // pages/Dashboard.tsx
   '{n} document(s) queued again': '{n} Dokument(e) wieder in die Warteschlange gestellt',
   'Failed documents': 'Fehlgeschlagene Dokumente',

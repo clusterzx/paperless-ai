@@ -70,12 +70,7 @@ export function SingleSignOnCard({
     }
   };
   return (
-    <Card
-      title={t('Single sign-on')}
-      icon={<LogIn className="size-4" />}
-      description={t('Sign in with your account at the OpenID Connect provider (Authentik, Keycloak, Authelia …).')}
-      className="max-w-xl"
-    >
+    <Card title={t('Single sign-on')} icon={<LogIn className="size-4" />} className="max-w-xl">
       <div className="space-y-4">
         {error && <Alert tone="danger">{error}</Alert>}
         {sso.linked ? (

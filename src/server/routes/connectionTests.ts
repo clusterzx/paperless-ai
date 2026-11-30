@@ -7,6 +7,7 @@ import { ANTHROPIC_BASE } from '../ai/anthropic.js';
 import { createLlmClient } from '../ai/factory.js';
 import { PaperlessClient } from '../paperless/client.js';
 import { describeError } from '../util/http.js';
+import { trimEnd } from '../util/trim.js';
 
 /** Remove masked secret placeholders so the stored values are used instead. */
 export function withoutMaskedSecrets<T>(value: T): T {
@@ -24,7 +25,7 @@ const origin = (url: string) => {
   try {
     return new URL(url).origin.toLowerCase();
   } catch {
-    return url.trim().replace(/\/+$/, '').toLowerCase();
+    return trimEnd(url.trim()).toLowerCase();
   }
 };
 
@@ -68,13 +69,23 @@ export async function testPaperlessConnection(rawUrl: string, token: string): Pr
       }
     }
     if (missing.includes('documents') || missing.includes('tags')) {
-      return { ok: false, message: `Connected, but the user "${info.user.username}" cannot read: ${missing.join(', ')}. Grant the view/change permissions in Paperless.` };
+      return {
+        ok: false,
+        message: `Connected, but the user "${info.user.username}" cannot read: ${missing.join(', ')}. Grant the view/change permissions in Paperless.`,
+      };
     }
     const version = info.serverVersion ? `Paperless-ngx ${info.serverVersion}` : 'Paperless-ngx';
     return {
       ok: true,
       message: `Connected to ${version} (API v${info.apiVersion}) as "${info.user.username}" – ${documents} documents${missing.length ? `. Missing permissions: ${missing.join(', ')}` : ''}`,
-      details: { user: info.user, apiVersion: info.apiVersion, serverVersion: info.serverVersion, documents, missingPermissions: missing, aiEnabled: info.aiEnabled },
+      details: {
+        user: info.user,
+        apiVersion: info.apiVersion,
+        serverVersion: info.serverVersion,
+        documents,
+        missingPermissions: missing,
+        aiEnabled: info.aiEnabled,
+      },
     };
   } catch (err) {
     return { ok: false, message: describeError(err) };
@@ -99,7 +110,10 @@ export async function testAiConnection(
     const own = withoutMaskedSecrets(ai) as DeepPartial<AppConfig['ai']>;
     if (!own.custom?.apiKey && !sameServer(merged.custom.baseUrl, stored.custom.baseUrl)) merged.custom.apiKey = '';
     if (!own.azure?.apiKey && !sameServer(merged.azure.endpoint, stored.azure.endpoint)) merged.azure.apiKey = '';
-    if (!own.anthropic?.apiKey && !sameServer(merged.anthropic.baseUrl || ANTHROPIC_BASE, stored.anthropic.baseUrl || ANTHROPIC_BASE)) {
+    if (
+      !own.anthropic?.apiKey &&
+      !sameServer(merged.anthropic.baseUrl || ANTHROPIC_BASE, stored.anthropic.baseUrl || ANTHROPIC_BASE)
+    ) {
       merged.anthropic.apiKey = '';
     }
   }

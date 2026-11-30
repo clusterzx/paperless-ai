@@ -772,8 +772,10 @@ export interface OcrStatus {
   writeBack: boolean;
   /** The OCR text is laid into the PDF (archive PDF / new Paperless-ngx version). */
   searchablePdf: boolean;
-  /** Execution provider of the loaded models (cpu, cuda, dml) – null while not loaded. */
+  /** Execution provider of the loaded models (cpu, cuda, dml), null while not loaded; the model name with a vision model. */
   provider: string | null;
+  /** What reads the documents: PaddleOCR or a vision model. */
+  engine: 'paddle' | 'vision';
   /** The OCR models used with the settings (PP-OCRv6 falls back to v5 for languages it cannot read). */
   model: OcrModelChoice;
   analysis: { running: boolean; done: number; total: number; lastAt: number | null; error: string | null };

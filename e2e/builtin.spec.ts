@@ -442,6 +442,24 @@ test('sets a profile picture that shows in the account menu and removes it', asy
   await expect(menu.locator('img')).toHaveCount(0);
 });
 
+test('sets the own display name under Account', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings?tab=account');
+  await page.getByLabel('Display name').fill('Erika Muster');
+  await page.getByLabel('E-mail').fill('erika@example.com');
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(page.getByText('Profile saved')).toBeVisible();
+  // The account menu and the greeting use it at once.
+  await expect(page.getByRole('button', { name: /Account & appearance/ })).toContainText('Erika Muster');
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1, name: /, Erika Muster$/ })).toBeVisible();
+  // Empty again: the user name is shown.
+  await page.goto('/settings?tab=account');
+  await page.getByLabel('Display name').fill('');
+  await page.getByRole('button', { name: 'Save profile' }).click();
+  await expect(page.getByRole('button', { name: /Account & appearance/ })).toContainText(USER);
+});
+
 test('downloads the selected documents as one ZIP file', async ({ page }) => {
   await login(page);
   await page.goto('/documents?view=list');

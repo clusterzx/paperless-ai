@@ -37,7 +37,7 @@ async function main(): Promise<void> {
   wireDocumentEvents(ctx, { rag, ocr, engine });
   const workflows = new WorkflowEngine(ctx, engine);
   engine.workflows = workflows;
-  if (ctx.cfg.ocr.enabled && !(await ocr.isAvailable())) {
+  if (ctx.cfg.ocr.enabled && !(await ocr.canRead())) {
     log.warn('OCR is enabled, but its libraries are not installed (onnxruntime-node, sharp, @hyzyla/pdfium) – OCR is skipped');
   }
 

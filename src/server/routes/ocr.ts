@@ -41,7 +41,7 @@ export const ocrRoutes =
 
     const requireOcr = async () => {
       if (!ctx.cfg.ocr.enabled) throw new HttpProblem(409, 'OCR is disabled – enable it in Settings → OCR');
-      if (!(await ocr.isAvailable())) {
+      if (!(await ocr.canRead())) {
         throw new HttpProblem(409, 'OCR is not available in this installation (onnxruntime-node, sharp or @hyzyla/pdfium missing)');
       }
     };

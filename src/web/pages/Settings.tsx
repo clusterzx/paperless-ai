@@ -335,6 +335,70 @@ function UploadsCard({ account, onChange }: { account: AccountInfo; onChange: ()
   );
 }
 
+/** The own profile: picture, the name shown instead of the user name, the e-mail address for notifications. */
+function ProfileCard({ user, onChange }: { user: NonNullable<AccountInfo['user']>; onChange: () => void }) {
+  const toast = useToast();
+  const [displayName, setDisplayName] = useState(user.displayName ?? '');
+  const [email, setEmail] = useState(user.email ?? '');
+  const [busy, setBusy] = useState(false);
+  const changed = displayName.trim() !== (user.displayName ?? '') || email.trim() !== (user.email ?? '');
+  const save = async () => {
+    setBusy(true);
+    try {
+      await patch('/api/account/profile', { displayName: displayName.trim() || null, email: email.trim() || null });
+      toast.success(t('Profile saved'));
+      onChange();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card title={t('Profile')} icon={<ImageIcon className="size-4" />} className="max-w-xl">
+      <AvatarEditor
+        name={displayName.trim() || user.username}
+        url={user.avatarUrl}
+        endpoint="/api/account/avatar"
+        onChange={onChange}
+      />
+      <p className="mt-3 text-xs text-muted">
+        {t('PNG, JPEG or WebP up to 2 MB. Everyone signed in to Paperless-AI can see it.')}
+      </p>
+      <form
+        className="mt-5 space-y-4 border-t border-border pt-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <Field
+          label={t('Display name')}
+          hint={t('Shown instead of your user name ({name}) in the greeting, the menu, notes and lists.', {
+            name: user.username,
+          })}
+        >
+          <Input
+            value={displayName}
+            maxLength={200}
+            autoComplete="name"
+            onChange={(e) => setDisplayName(e.target.value)}
+            placeholder={user.username}
+          />
+        </Field>
+        <Field label={t('E-mail')} hint={t('For notifications from workflows.')}>
+          <Input type="email" value={email} maxLength={200} autoComplete="email" onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <div className="flex justify-end">
+          <Button type="submit" variant="primary" icon={<Save className="size-4" />} loading={busy} disabled={!changed}>
+            {t('Save profile')}
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
 /** Settings → Account: password, single sign-on, two-factor authentication. */
 function AccountTab() {
   const toast = useToast();
@@ -356,20 +420,13 @@ function AccountTab() {
   return (
     <div className="space-y-6">
       {a.user && (
-        <Card title={t('Profile picture')} icon={<ImageIcon className="size-4" />} className="max-w-xl">
-          <AvatarEditor
-            name={a.user.displayName || a.user.username}
-            url={a.user.avatarUrl}
-            endpoint="/api/account/avatar"
-            onChange={() => {
-              void account.reload();
-              void refresh();
-            }}
-          />
-          <p className="mt-3 text-xs text-muted">
-            {t('PNG, JPEG or WebP up to 2 MB. Everyone signed in to Paperless-AI can see it.')}
-          </p>
-        </Card>
+        <ProfileCard
+          user={a.user}
+          onChange={() => {
+            void account.reload();
+            void refresh();
+          }}
+        />
       )}
       {a.hasPassword ? (
         <PasswordCard />
@@ -400,7 +457,7 @@ function MemberSettings() {
   const tab = MEMBER_TABS.find((id) => id === requested) ?? 'account';
   return (
     <Page>
-      <PageHeader title={t('Settings')} description={t('Your account and your API keys.')} />
+      <PageHeader title={t('Settings')} />
       <div className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
         <div className="lg:sticky lg:top-6 lg:self-start">
           <Tabs
@@ -426,6 +483,26 @@ function MemberSettings() {
 export default function SettingsPage() {
   const { session } = useSession();
   return session?.user?.role === 'admin' ? <AdminSettings /> : <MemberSettings />;
+}
+
+/** The settings each tab shows (by their path): the note on environment variables only where they apply. */
+const TAB_PATHS: Partial<Record<TabId, string[]>> = {
+  archive: ['archive.'],
+  connection: ['paperless.'],
+  ai: ['ai.'],
+  processing: ['processing.'],
+  prompt: ['processing.systemPrompt', 'processing.promptTags', 'processing.usePromptTags', 'processing.promptWizard'],
+  fields: ['processing.customFields'],
+  ocr: ['ocr.'],
+  external: ['externalApi.'],
+  rag: ['rag.'],
+  signin: ['auth.'],
+  notifications: ['notifications.'],
+};
+
+function lockedOnTab(tab: TabId, locked: Record<string, string>): boolean {
+  const paths = TAB_PATHS[tab] ?? [];
+  return Object.keys(locked).some((p) => paths.some((prefix) => p === prefix || p.startsWith(prefix)));
 }
 
 function AdminSettings() {
@@ -515,33 +592,42 @@ function AdminSettings() {
 
   const locked = loaded.locked;
   const tagNames = meta.tags.map((tag) => tag.name);
-  const tabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
-    ...(builtin ? [{ id: 'archive' as const, label: t('Archive'), icon: <ArchiveIcon className="size-4" /> }] : []),
-    { id: 'connection', label: builtin ? t('Paperless-ngx (import)') : 'Paperless', icon: <Link2 className="size-4" /> },
-    { id: 'ai', label: t('AI provider'), icon: <Bot className="size-4" /> },
-    { id: 'processing', label: t('Processing'), icon: <ListChecks className="size-4" /> },
-    { id: 'prompt', label: t('Prompt'), icon: <MessageSquareQuote className="size-4" /> },
-    { id: 'fields', label: t('Custom fields'), icon: <FileCog className="size-4" /> },
-    { id: 'ocr', label: 'OCR', icon: <ScanText className="size-4" /> },
-    { id: 'external', label: t('External data'), icon: <Braces className="size-4" /> },
-    { id: 'rag', label: t('Ask your archive'), icon: <Sparkles className="size-4" /> },
-    { id: 'signin', label: t('Sign-in'), icon: <LogIn className="size-4" /> },
-    { id: 'notifications', label: t('Notifications'), icon: <Mail className="size-4" /> },
-    { id: 'integrations', label: t('API & webhooks'), icon: <Webhook className="size-4" /> },
-    { id: 'users', label: t('Users & groups'), icon: <Users className="size-4" /> },
-    { id: 'audit', label: t('Audit log'), icon: <ScrollText className="size-4" /> },
-    { id: 'keys', label: t('API keys'), icon: <KeyRound className="size-4" /> },
-    { id: 'account', label: t('Account'), icon: <UserCog className="size-4" /> },
+  // Grouped in the navigation; names, ids and addresses of the tabs stay as they are.
+  const archiveGroup = t('Archive');
+  const aiGroup = t('AI and processing');
+  const accessGroup = t('Access and connections');
+  const personalGroup = t('Personal');
+  const tabs: { id: TabId; label: string; icon: React.ReactNode; group: string }[] = [
+    ...(builtin
+      ? [{ id: 'archive' as const, label: t('Archive'), icon: <ArchiveIcon className="size-4" />, group: archiveGroup }]
+      : []),
+    {
+      id: 'connection',
+      label: builtin ? t('Paperless-ngx (import)') : 'Paperless',
+      icon: <Link2 className="size-4" />,
+      group: archiveGroup,
+    },
+    { id: 'ai', label: t('AI provider'), icon: <Bot className="size-4" />, group: aiGroup },
+    { id: 'processing', label: t('Processing'), icon: <ListChecks className="size-4" />, group: aiGroup },
+    { id: 'prompt', label: t('Prompt'), icon: <MessageSquareQuote className="size-4" />, group: aiGroup },
+    { id: 'fields', label: t('Custom fields'), icon: <FileCog className="size-4" />, group: aiGroup },
+    { id: 'ocr', label: 'OCR', icon: <ScanText className="size-4" />, group: aiGroup },
+    { id: 'external', label: t('External data'), icon: <Braces className="size-4" />, group: aiGroup },
+    { id: 'rag', label: t('Ask your archive'), icon: <Sparkles className="size-4" />, group: aiGroup },
+    { id: 'signin', label: t('Sign-in'), icon: <LogIn className="size-4" />, group: accessGroup },
+    { id: 'users', label: t('Users & groups'), icon: <Users className="size-4" />, group: accessGroup },
+    { id: 'integrations', label: t('API & webhooks'), icon: <Webhook className="size-4" />, group: accessGroup },
+    { id: 'notifications', label: t('Notifications'), icon: <Mail className="size-4" />, group: accessGroup },
+    { id: 'audit', label: t('Audit log'), icon: <ScrollText className="size-4" />, group: accessGroup },
+    { id: 'account', label: t('Account'), icon: <UserCog className="size-4" />, group: personalGroup },
+    { id: 'keys', label: t('API keys'), icon: <KeyRound className="size-4" />, group: personalGroup },
   ];
   const props = { draft, set, locked };
   const formTab = !['integrations', 'users', 'audit', 'keys', 'account'].includes(tab);
 
   return (
     <Page>
-      <PageHeader
-        title={t('Settings')}
-        description={t('All changes take effect immediately after saving – no restart required.')}
-      />
+      <PageHeader title={t('Settings')} />
       <div className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
         <div className="lg:sticky lg:top-6 lg:self-start">
           <Tabs
@@ -553,7 +639,7 @@ function AdminSettings() {
           />
         </div>
         <div className="mt-6 min-w-0 pb-24 lg:mt-0" {...tabPanelProps('settings', tab)}>
-          {Object.keys(locked).length > 0 && formTab && (
+          {formTab && lockedOnTab(tab, locked) && (
             <Alert tone="warn" className="mb-6">
               {t('Some settings are defined by environment variables (marked with a lock) and cannot be changed here.')}
             </Alert>
@@ -561,15 +647,12 @@ function AdminSettings() {
           {tab === 'archive' && <ArchiveSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'notifications' && <NotificationsSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'connection' && (
-            <Card
-              title={t('Paperless-ngx connection')}
-              description={t('Compatible with Paperless-ngx 2.x and 3.x (API version is detected automatically).')}
-            >
+            <Card title={t('Paperless-ngx connection')}>
               <ConnectionSection {...props} apiBase="settings" />
             </Card>
           )}
           {tab === 'ai' && (
-            <Card title={t('AI provider')} description={t('Used for document analysis and both chats.')}>
+            <Card title={t('AI provider')}>
               <AiSection {...props} apiBase="settings" />
             </Card>
           )}
@@ -589,15 +672,12 @@ function AdminSettings() {
             </Card>
           )}
           {tab === 'fields' && (
-            <Card title={t('Custom fields')} description={t('Values the AI should extract into Paperless custom fields.')}>
+            <Card title={t('Custom fields')}>
               <CustomFieldsSection {...props} />
             </Card>
           )}
           {tab === 'ocr' && (
-            <Card
-              title="OCR (PaddleOCR)"
-              description={t('Text recognition for scans and photos – runs locally on CPU or NVIDIA GPU.')}
-            >
+            <Card title="OCR">
               <OcrSection {...props} available={loaded.ocr.available} cudaAvailable={loaded.ocr.cudaAvailable} />
             </Card>
           )}
@@ -607,18 +687,12 @@ function AdminSettings() {
             </Card>
           )}
           {tab === 'rag' && (
-            <Card
-              title={t('Ask your archive (RAG)')}
-              description={t('Semantic search and question answering over all documents.')}
-            >
+            <Card title={t('Ask your archive (RAG)')}>
               <RagSection {...props} localEmbeddings={loaded.localEmbeddings} />
             </Card>
           )}
           {tab === 'signin' && (
-            <Card
-              title={t('Sign-in')}
-              description={t('How you sign in to Paperless-AI: user name and password, single sign-on (OpenID Connect) or both.')}
-            >
+            <Card title={t('Sign-in')}>
               <SignInSection {...props} linked={Boolean(account.data?.sso.linked)} />
             </Card>
           )}
