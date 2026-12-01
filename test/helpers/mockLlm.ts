@@ -43,6 +43,10 @@ export interface ChatReply {
   finishReason?: string;
   /** Ollama: separate thinking text (message.thinking). Anthropic: a thinking block before the text. */
   thinking?: string;
+  /** Ollama: wait this long before answering (a model that loads or reads a long prompt). */
+  delayMs?: number;
+  /** Ollama streams: wait this long between two pieces (a slow model). */
+  chunkDelayMs?: number;
   /** OpenAI: message.content exactly as given (e.g. a list of chunks like Mistral's reasoning models send). */
   rawContent?: unknown;
   /** OpenAI streams: delta.content values exactly as given (overrides chunks/content). */
@@ -288,6 +292,8 @@ export class MockLlm {
       const content = r.content ?? '';
       const usage = r.usage ?? { prompt_tokens: 100, completion_tokens: 20 };
       const model = String(b.model);
+      const wait = (ms: number | undefined) => (ms ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
+      await wait(r.delayMs);
       if (!info.stream) {
         return json(200, {
           model,
@@ -299,7 +305,10 @@ export class MockLlm {
         });
       }
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+      if (r.thinking) res.write(`${JSON.stringify({ model, message: { role: 'assistant', content: '', thinking: r.thinking }, done: false })}\n`);
       for (const p of r.chunks ?? split(content, r.chunkSize ?? 4)) {
+        await wait(r.chunkDelayMs);
+        if (res.destroyed) return;
         res.write(`${JSON.stringify({ model, message: { role: 'assistant', content: p }, done: false })}\n`);
       }
       res.write(
