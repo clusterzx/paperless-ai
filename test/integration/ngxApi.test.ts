@@ -10,6 +10,8 @@ import { makePdf } from '../helpers/pdf.js';
 import { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import { PaperlessClient } from '../../src/server/paperless/client.js';
+import { PaperlessBackend } from '../../src/server/backend/paperless.js';
+import { MetadataCache } from '../../src/server/backend/metadata.js';
 import { newTotpSecret, timeStep, totpCode } from '../../src/server/totp.js';
 import { documentDateOf, filterFromQuery, intakeIdOf, taskIdOf, takeDateRanges } from '../../src/server/ngx/format.js';
 
@@ -36,6 +38,17 @@ async function addDocument(title: string, text: string, hints: { tags?: string[]
   const res = await local().ingest(SYSTEM_SCOPE, { data: makePdf([lines]), filename: `${title}.pdf` }, 'upload', { title, skipAnalysis: true, ...hints });
   expect(res.status).toBe('stored');
   return res.documentId!;
+}
+
+async function addCustomField(name: string, data_type: string, extra_data: Record<string, unknown> = {}) {
+  const res = await h.inject({ method: 'POST', url: '/ngx/api/custom_fields/', headers: auth(), payload: { name, data_type, extra_data } });
+  expect(res.statusCode, res.body).toBe(201);
+  return res.json() as { id: number; extra_data: { select_options: { id: string; label: string }[] } };
+}
+
+async function setFields(id: number, custom_fields: { field: number; value: unknown }[]) {
+  const res = await h.inject({ method: 'PATCH', url: `/ngx/api/documents/${id}/`, headers: auth(), payload: { custom_fields } });
+  expect(res.statusCode, res.body).toBe(200);
 }
 
 describe('signing in like the apps', () => {
@@ -378,6 +391,99 @@ describe('documents', () => {
   });
 });
 
+describe('custom field queries', () => {
+  const query = (q: unknown, extra = '') =>
+    get(`/ngx/api/documents/?ordering=id${extra}&custom_field_query=${encodeURIComponent(typeof q === 'string' ? q : JSON.stringify(q))}`);
+
+  it('filters by custom field values as Paperless-ngx does', async () => {
+    const amount = await addCustomField('Betrag', 'monetary', { default_currency: 'EUR' });
+    const invoice = await addCustomField('Rechnungsnummer', 'string');
+    const due = await addCustomField('Fällig', 'date');
+    const paid = await addCustomField('Bezahlt', 'boolean');
+    const status = await addCustomField('Status', 'select', { select_options: [{ id: null, label: 'Offen' }, { id: null, label: 'Erledigt' }] });
+    const link = await addCustomField('Bezug', 'documentlink');
+    const [open, done] = status.extra_data.select_options;
+    const strom = await addDocument('Strom', 'Stadtwerke Strom');
+    const miete = await addDocument('Miete', 'Miete Wohnung');
+    const brief = await addDocument('Brief', 'Brief vom Amt');
+    await setFields(strom, [
+      { field: amount.id, value: 'EUR84.20' },
+      { field: invoice.id, value: 'INV-2024-17' },
+      { field: due.id, value: '2024-04-15' },
+      { field: paid.id, value: true },
+      { field: status.id, value: done.id },
+    ]);
+    await setFields(miete, [
+      { field: amount.id, value: 'EUR950.00' },
+      { field: invoice.id, value: 'M-03' },
+      { field: due.id, value: '2024-03-01' },
+      { field: paid.id, value: false },
+      { field: status.id, value: open.id },
+      { field: link.id, value: [strom, brief] },
+    ]);
+    await setFields(brief, [{ field: invoice.id, value: null }]);
+    const ids = async (q: unknown, extra = '') => {
+      const res = await query(q, extra);
+      expect(res.statusCode, res.body).toBe(200);
+      // The count takes the other form of the condition (starting from the values).
+      expect(res.json().count).toBe(res.json().results.length);
+      return res.json().results.map((d: { id: number }) => d.id);
+    };
+
+    expect(await ids(['Betrag', 'gte', 100])).toEqual([miete]);
+    expect(await ids([amount.id, 'exact', 'EUR84.20'])).toEqual([strom]);
+    expect(await ids(['Betrag', 'range', ['50', 1000]])).toEqual([strom, miete]);
+    expect(await ids(['Betrag', 'icontains', 'EUR950'])).toEqual([miete]);
+    expect(await ids(['Rechnungsnummer', 'istartswith', 'inv-'])).toEqual([strom]);
+    expect(await ids(['Rechnungsnummer', 'in', ['M-03', 'X']])).toEqual([miete]);
+    // A field set without a value: there, but null.
+    expect(await ids(['Rechnungsnummer', 'isnull', true])).toEqual([brief]);
+    expect(await ids(['Rechnungsnummer', 'exists', true])).toEqual([strom, miete, brief]);
+    expect(await ids(['NOT', ['Betrag', 'exists', true]])).toEqual([brief]);
+    expect(await ids(['Fällig', 'lt', '2024-04-01'])).toEqual([miete]);
+    expect(await ids(['Bezahlt', 'exact', 'false'])).toEqual([miete]);
+    // Select options by label or by id.
+    expect(await ids(['Status', 'exact', 'Offen'])).toEqual([miete]);
+    expect(await ids(['Status', 'in', [done.id, 'Offen']])).toEqual([strom, miete]);
+    expect(await ids(['Bezug', 'contains', [strom]])).toEqual([miete]);
+    expect(await ids(['Bezug', 'contains', [strom, miete]])).toEqual([]);
+    expect(await ids(['OR', [['Status', 'exact', 'Erledigt'], ['AND', [['Betrag', 'gt', 500], ['NOT', ['Bezahlt', 'exact', true]]]]]])).toEqual([strom, miete]);
+    // Together with the other filters; an empty query filters nothing.
+    expect(await ids(['Betrag', 'exists', true], `&id__in=${strom},${brief}`)).toEqual([strom]);
+    expect((await get('/ngx/api/documents/?custom_field_query=')).json().count).toBe(3);
+  });
+
+  it('refuses a query as Paperless-ngx refuses it', async () => {
+    await addCustomField('Betrag', 'monetary');
+    await addCustomField('Bezahlt', 'boolean');
+    await addCustomField('Fällig', 'date');
+    const refused = async (q: unknown) => {
+      const res = await query(q);
+      expect(res.statusCode, res.body).toBe(400);
+      return res.json().custom_field_query;
+    };
+    expect(await refused('["Betrag"')).toEqual(['Value must be valid JSON.']);
+    expect(await refused(['Betrag'])).toEqual(['Invalid custom field query expression']);
+    expect(await refused(['Nichts', 'exists', true])).toEqual({ 0: ["'Nichts' is not a valid custom field."] });
+    expect(await refused([999, 'exists', true])).toEqual({ 0: ['999 is not a valid custom field.'] });
+    expect(await refused(['Bezahlt', 'gt', 1])).toEqual({ 1: ["boolean does not support query expr 'gt'."] });
+    expect(await refused(['Fällig', 'year__exact', 2024])).toEqual({ 1: ["date does not support query expr 'year__exact'."] });
+    expect(await refused(['XOR', []])).toEqual({ 0: ["Invalid logical operator 'XOR'"] });
+    expect(await refused(['AND', []])).toEqual({ 1: ['Invalid expression list. Must be nonempty.'] });
+    expect(await refused(['AND', [['Betrag', 'gte', 1], ['Betrag', 'lte', 'viel']]])).toEqual({ 1: { 1: { 2: ['A valid number is required.'] } } });
+    expect(await refused(['Betrag', 'in', []])).toEqual({ 2: ['This list may not be empty.'] });
+    expect(await refused(['Fällig', 'range', ['2024-01-01']])).toEqual({ 2: ['Ensure this field has at least 2 elements.'] });
+    expect(await refused(['Fällig', 'range', ['2024-01-01', '1.2.2024']])).toEqual({ 2: { 1: ['Date has wrong format. Use one of these formats instead: YYYY-MM-DD.'] } });
+    expect(await refused(['Bezahlt', 'isnull', 'vielleicht'])).toEqual({ 2: ['Must be a valid boolean.'] });
+    expect(await refused(['OR', Array.from({ length: 21 }, () => ['Betrag', 'exists', true])])).toEqual({ 1: { 20: ['Maximum number of query conditions exceeded.'] } });
+    // Ten levels are allowed, not eleven.
+    const nested = (levels: number) => Array.from({ length: levels - 1 }).reduce<unknown>((e) => ['NOT', e], ['Betrag', 'exists', true]);
+    expect((await query(nested(10))).statusCode).toBe(200);
+    const tooDeep = Array.from({ length: 10 }).reduce<unknown>((inner) => ({ 1: inner }), ['Maximum nesting depth exceeded.']);
+    expect(await refused(nested(11))).toEqual(tooDeep);
+  });
+});
+
 describe('our own Paperless-ngx client against it', () => {
   it('connects, reads, writes and uploads over HTTP', async () => {
     await addDocument('Stromrechnung', 'Stadtwerke Strom', { tags: ['Rechnung'], correspondent: 'Stadtwerke', created: '2024-03-31' });
@@ -401,6 +507,21 @@ describe('our own Paperless-ngx client against it', () => {
     const file = await client.download(doc.id, true);
     expect(file.contentType).toBe('application/pdf');
     expect((await client.thumbnail(doc.id)).data.length).toBeGreaterThan(0);
+  });
+
+  it('filters by custom fields as the companion mode asks Paperless-ngx', async () => {
+    const strom = await addDocument('Stromrechnung', 'Stadtwerke Strom');
+    await addDocument('Mietvertrag', 'Mietvertrag Wohnung');
+    const field = await addCustomField('Betrag', 'monetary');
+    await setFields(strom, [{ field: field.id, value: 'EUR84.20' }]);
+    await h.app.listen({ port: 0, host: '127.0.0.1' });
+    const port = (h.app.server.address() as AddressInfo).port;
+    let meta: MetadataCache | undefined;
+    const backend: PaperlessBackend = new PaperlessBackend({ url: `http://127.0.0.1:${port}/ngx`, token, metadata: () => (meta ??= new MetadataCache(backend.metadataSource(), 0)) });
+    // Sent as custom_field_query (backend/paperless.ts).
+    const found = await backend.queryDocuments(SYSTEM_SCOPE, { filter: { customFields: [{ field: field.id, op: 'gte', value: 50 }] } });
+    expect(found.results.map((d) => d.id)).toEqual([strom]);
+    expect((await backend.queryDocuments(SYSTEM_SCOPE, { filter: { customFields: [{ field: field.id, op: 'lte', value: 50 }] } })).count).toBe(0);
   });
 });
 
