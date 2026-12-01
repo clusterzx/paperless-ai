@@ -4,7 +4,7 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| >4.x   | :white_check_mark: |
+| >4.8.1   | :white_check_mark: |
 | < 4.0   | :x: – please upgrade, see [Upgrading from 3.x](docs/guide/upgrading.md#upgrading-from-3x) |
 
 ## Reporting a Vulnerability
