@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Cron } from 'croner';
+import { insideQueue } from '../ai/gate.js';
 import type { AppContext } from '../context.js';
 import type { DocumentEvent } from '../events.js';
 import type { ArchiveDocument, DocumentFilter } from '../backend/types.js';
@@ -193,7 +194,7 @@ export class WorkflowEngine {
       const run = this.claim();
       if (!run) break;
       this.running++;
-      void this.execute(run)
+      void insideQueue(() => this.execute(run))
         .catch((err) => log.error(`Workflow run ${run.id} failed: ${describeError(err)}`))
         .finally(() => {
           this.running--;

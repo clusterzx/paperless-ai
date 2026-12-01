@@ -10,7 +10,8 @@
  */
 import type { AppConfig } from '../config/schema.js';
 import { ollamaContextSize } from '../ai/factory.js';
-import { HttpError, request } from '../util/http.js';
+import { waitForQueue } from '../ai/gate.js';
+import { describeError, HttpError, request } from '../util/http.js';
 import { renderPages, type RenderOptions } from './render.js';
 import type { OcrEngine, OcrProgress, OcrResult } from './runner.js';
 import type { RawImage } from './image.js';
@@ -130,6 +131,8 @@ export async function readPageImage(
     throw new Error('The vision model for OCR is not set up (address and model, Settings → OCR)');
   const prompt = v.prompt.trim() || DEFAULT_VISION_PROMPT;
   const timeoutMs = v.timeoutSeconds * 1000;
+  // Outside the processing queue (the settings test), wait until it is done: one model on the GPU at a time.
+  if (v.provider === 'ollama') await waitForQueue(`Reading a page with ${v.model.trim()}`, timeoutMs, signal);
   try {
     if (v.provider === 'ollama') {
       const res = await request<{ message?: { content?: string }; error?: string; done?: boolean; done_reason?: string }>(
@@ -217,6 +220,20 @@ export async function readPageImage(
 }
 
 /** The longest side that worked after the GPU ran out of memory, per server, model and setting (until a restart). */
+/** Unload the vision model from Ollama right away (frees the GPU for the analysis model). */
+export async function unloadVisionModel(v: VisionSettings): Promise<void> {
+  if (v.provider !== 'ollama' || !v.url.trim() || !v.model.trim()) return;
+  try {
+    await request(`${base(v.url).replace(/\/api$/, '')}/api/generate`, {
+      method: 'POST',
+      body: { model: v.model.trim(), keep_alive: 0 },
+      timeoutMs: 30_000,
+    });
+  } catch (err) {
+    log.warn(`Could not unload the OCR model ${v.model.trim()} from Ollama: ${describeError(err)}`);
+  }
+}
+
 const fittingSide = new Map<string, number>();
 
 export class VisionOcrEngine implements OcrEngine {
