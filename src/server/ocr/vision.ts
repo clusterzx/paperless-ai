@@ -56,6 +56,20 @@ export function base(url: string): string {
   return trimEnd(url.trim());
 }
 
+/**
+ * Parameters an OpenAI-compatible server refused for a model, per address and model: OpenAI's
+ * reasoning models take no temperature but the default and want max_completion_tokens.
+ */
+const refused = new Map<string, { temperature?: boolean; maxTokens?: boolean }>();
+
+function refusedParameter(err: unknown): 'temperature' | 'maxTokens' | null {
+  if (!(err instanceof HttpError) || err.status !== 400) return null;
+  const text = `${err.message} ${typeof err.body === 'string' ? err.body : JSON.stringify(err.body ?? '')}`;
+  if (/max_tokens/.test(text)) return 'maxTokens';
+  if (/temperature/.test(text)) return 'temperature';
+  return null;
+}
+
 /** Read the text of one page image (PNG, base64) with the model. */
 export async function readPageImage(v: VisionSettings, pngBase64: string, signal?: AbortSignal): Promise<string> {
   if (!v.url.trim() || !v.model.trim())
@@ -72,7 +86,7 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
             model: v.model.trim(),
             stream: false,
             messages: [{ role: 'user', content: prompt, images: [pngBase64] }],
-            options: { temperature: 0, num_predict: MAX_TOKENS },
+            options: { temperature: v.temperature, num_predict: MAX_TOKENS },
           },
           timeoutMs,
           signal,
@@ -81,26 +95,38 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
       return cleanVisionText(res?.message?.content ?? '');
     }
     const endpoint = /\/chat\/completions$/.test(base(v.url)) ? base(v.url) : `${base(v.url)}/chat/completions`;
-    const res = await request<{ choices?: { message?: { content?: string | { type: string; text?: string }[] } }[] }>(endpoint, {
-      method: 'POST',
-      headers: v.apiKey.trim() ? { authorization: `Bearer ${v.apiKey.trim()}` } : {},
-      body: {
-        model: v.model.trim(),
-        temperature: 0,
-        max_tokens: MAX_TOKENS,
-        messages: [
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: prompt },
-              { type: 'image_url', image_url: { url: `data:image/png;base64,${pngBase64}` } },
+    const key = `${endpoint}\n${v.model.trim()}`;
+    let res: { choices?: { message?: { content?: string | { type: string; text?: string }[] } }[] } | undefined;
+    for (let attempt = 0; ; attempt++) {
+      const skip = refused.get(key) ?? {};
+      try {
+        res = await request(endpoint, {
+          method: 'POST',
+          headers: v.apiKey.trim() ? { authorization: `Bearer ${v.apiKey.trim()}` } : {},
+          body: {
+            model: v.model.trim(),
+            ...(skip.temperature ? {} : { temperature: v.temperature }),
+            ...(skip.maxTokens ? { max_completion_tokens: MAX_TOKENS } : { max_tokens: MAX_TOKENS }),
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  { type: 'text', text: prompt },
+                  { type: 'image_url', image_url: { url: `data:image/png;base64,${pngBase64}` } },
+                ],
+              },
             ],
           },
-        ],
-      },
-      timeoutMs,
-      signal,
-    });
+          timeoutMs,
+          signal,
+        });
+        break;
+      } catch (err) {
+        const param = refusedParameter(err);
+        if (!param || skip[param] || attempt >= 2) throw err;
+        refused.set(key, { ...skip, [param]: true });
+      }
+    }
     const content = res?.choices?.[0]?.message?.content;
     return cleanVisionText(Array.isArray(content) ? content.map((c) => c.text ?? '').join('') : (content ?? ''));
   } catch (err) {

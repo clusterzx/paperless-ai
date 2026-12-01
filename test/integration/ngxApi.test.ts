@@ -447,6 +447,10 @@ describe('custom field queries', () => {
     expect(await ids(['Status', 'in', [done.id, 'Offen']])).toEqual([strom, miete]);
     expect(await ids(['Bezug', 'contains', [strom]])).toEqual([miete]);
     expect(await ids(['Bezug', 'contains', [strom, miete]])).toEqual([]);
+    expect(await ids(['Bezug', 'contains', [strom, brief, strom]])).toEqual([miete]);
+    // However many documents: one condition, not one per document (SQLite's expression depth).
+    const many = [strom, brief, ...Array.from({ length: 600 }, (_, i) => 100_000 + i)];
+    expect(await ids(['Bezug', 'contains', many])).toEqual([]);
     expect(await ids(['OR', [['Status', 'exact', 'Erledigt'], ['AND', [['Betrag', 'gt', 500], ['NOT', ['Bezahlt', 'exact', true]]]]]])).toEqual([strom, miete]);
     // Together with the other filters; an empty query filters nothing.
     expect(await ids(['Betrag', 'exists', true], `&id__in=${strom},${brief}`)).toEqual([strom]);

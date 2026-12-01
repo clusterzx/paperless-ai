@@ -221,7 +221,7 @@ function TextModal({
                 extra: <QualityBadge quality={d.originalQuality} />,
               },
               {
-                label: d.inPaperless ? t('PaddleOCR result – now saved') : t('PaddleOCR result'),
+                label: d.inPaperless ? t('OCR result, now saved') : t('OCR result'),
                 text: d.ocrText,
                 extra: <QualityBadge quality={d.ocrQuality} />,
               },
@@ -265,6 +265,14 @@ export default function OcrPage() {
   useEffect(() => setSelected(new Set()), [filter, q, page, pageSize]);
 
   const s = status.data;
+  // What reads the documents, for the texts "… with {engine}".
+  const engine = !s
+    ? 'OCR'
+    : s.engine === 'vision'
+      ? s.provider
+        ? t('the vision model {model}|after "with"', { model: s.provider })
+        : t('the vision model|after "with"')
+      : 'PaddleOCR';
   // Fast refresh while anything runs – the status and every listed document are checked, so a
   // moment between two jobs never looks like "idle".
   const working = Boolean((s && (s.queue > 0 || s.active || s.analysis.running)) || items.some((i) => i.job));
@@ -296,10 +304,14 @@ export default function OcrPage() {
         title: t('Read {n} document(s) with OCR?', { n: count }),
         message: writeBack
           ? t(
-              'PaddleOCR reads the documents and replace their text (can be reverted). Afterwards they run through the AI analysis again (title, tags, correspondent, …).',
+              'The documents are read with {engine} and their text is replaced (can be reverted). Afterwards they run through the AI analysis again (title, tags, correspondent, …).',
+              { engine },
             )
           : t(
-              'PaddleOCR reads the documents. Afterwards they run through the AI analysis again (title, tags, correspondent, …).',
+              'The documents are read with {engine}. Afterwards they run through the AI analysis again (title, tags, correspondent, …).',
+              {
+                engine,
+              },
             ),
         confirmLabel: t('Start OCR'),
       });
@@ -348,7 +360,10 @@ export default function OcrPage() {
       <PageHeader
         title="OCR"
         description={t(
-          'Find documents whose text is missing or garbled and read them again with PaddleOCR – locally, on CPU or GPU. Afterwards the AI names and tags them.',
+          'Find documents whose text is missing or garbled and read them again with {engine}. Afterwards the AI names and tags them.',
+          {
+            engine,
+          },
         )}
         actions={
           <>

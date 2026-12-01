@@ -359,11 +359,13 @@ test('OCR page finds documents with poor text, reads them and the AI renames the
 
   await page.getByRole('link', { name: 'OCR', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'OCR' })).toBeVisible();
+  await expect(page.getByText(/read them again with PaddleOCR\./)).toBeVisible();
   await page.getByRole('button', { name: 'Re-check text quality' }).click();
   await expect(page.getByRole('tab', { name: /Needs OCR [1-9]/ })).toBeVisible();
   await expect(page.getByText(/words look garbled|No text/).first()).toBeVisible();
 
   await page.getByRole('button', { name: /OCR all that need it/ }).click();
+  await expect(page.getByText(/The documents are read with PaddleOCR/)).toBeVisible();
   await page.getByRole('button', { name: 'Start OCR' }).click();
   await expect(page.getByRole('tab', { name: /Needs OCR 0/ })).toBeVisible({ timeout: 20_000 });
   await page.getByRole('tab', { name: /OCR done/ }).click();
@@ -373,10 +375,25 @@ test('OCR page finds documents with poor text, reads them and the AI renames the
   const dialog = page.getByRole('dialog');
   // Side by side: the text before the OCR and the OCR result that is in Paperless now.
   await expect(dialog.getByText('Before OCR', { exact: true })).toBeVisible();
-  await expect(dialog.getByText('PaddleOCR result – now saved', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('OCR result, now saved', { exact: true })).toBeVisible();
   // Renamed by the AI pipeline from the OCR text.
   await expect(dialog.getByRole('heading', { name: /Malermeister Kopp/ })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Restore the text before OCR' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // With a vision model the page names the model instead of PaddleOCR (#1055).
+  await page.goto('/settings?tab=ocr');
+  await page.getByLabel('Engine').selectOption('vision');
+  await page.getByRole('textbox', { name: 'Address' }).fill('http://127.0.0.1:9');
+  await page.getByRole('textbox', { name: 'Model' }).fill('glm-ocr');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText(/Settings saved/)).toBeVisible();
+  await page.goto('/ocr');
+  await expect(page.getByText(/read them again with the vision model glm-ocr\./)).toBeVisible();
+  await page.goto('/settings?tab=ocr');
+  await page.getByLabel('Engine').selectOption('paddle');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText(/Settings saved/)).toBeVisible();
 });
 
 test('prompt library keeps tested prompts with ratings per model and activates them', async ({ page }) => {

@@ -143,6 +143,13 @@ export function fieldLabel(f: string): string {
   return FIELD_LABEL[f] ?? f;
 }
 
+/** PaddleOCR stores the device it ran on, a vision model its name (#1055). */
+const PADDLE_DEVICES = new Set(['cpu', 'cuda', 'dml']);
+export function ocrActor(provider: string | null): string {
+  if (!provider) return 'PaddleOCR';
+  return PADDLE_DEVICES.has(provider) ? `PaddleOCR (${provider.toUpperCase()})` : provider;
+}
+
 export async function documentActivity(ctx: AppContext, documentId: number, libraryId: number | null): Promise<ActivityItem[]> {
   const items: ActivityItem[] = [];
   const history = ctx.repos.history.list({ documentId, includeReverted: true, pageSize: 200 }).items;
@@ -168,7 +175,7 @@ export async function documentActivity(ctx: AppContext, documentId: number, libr
         ocr.status === 'failed'
           ? `OCR failed: ${ocr.error ?? ''}`
           : `Read with OCR (${ocr.pages ?? '?'} page${ocr.pages === 1 ? '' : 's'}, quality ${ocr.score_before ?? '?'} → ${ocr.score_after ?? '?'})${ocr.written_back ? '' : ocr.kept_original ? ' – the existing text was kept' : ''}`,
-      actor: ocr.provider ? `PaddleOCR (${ocr.provider.toUpperCase()})` : 'PaddleOCR',
+      actor: ocrActor(ocr.provider),
       reverted: Boolean(ocr.reverted_at),
     });
   }

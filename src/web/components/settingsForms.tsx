@@ -1705,6 +1705,9 @@ function VisionOcrSettings({ draft, set, locked }: SectionProps) {
         <Field label={t('Time per page (seconds)')} locked={locked['ocr.vision.timeoutSeconds']}>
           <NumberInput min={10} max={1800} {...bindNumber(draft, set, locked, 'ocr.vision.timeoutSeconds')} />
         </Field>
+        <Field label={t('Temperature')} locked={locked['ocr.vision.temperature']} hint={t('0 reads most exactly.')}>
+          <NumberInput min={0} max={2} step={0.1} {...bindNumber(draft, set, locked, 'ocr.vision.temperature')} />
+        </Field>
         <Field label={t('Max. pages per document')} locked={locked['ocr.maxPages']} hint={t('0 = all pages.')}>
           <NumberInput min={0} max={2000} {...bindNumber(draft, set, locked, 'ocr.maxPages')} />
         </Field>

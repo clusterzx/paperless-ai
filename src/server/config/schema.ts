@@ -464,6 +464,8 @@ export const configSchema = z.object({
           prompt: z.string().max(4000).default(''),
           /** Longest a page may take. */
           timeoutSeconds: z.coerce.number().int().min(10).max(1800).default(180),
+          /** 0 reads most exactly; some models want a higher value. */
+          temperature: z.coerce.number().min(0).max(2).default(0),
         })
         .prefault({}),
       language: z.enum(OCR_LANGUAGES).default('latin'),

@@ -139,6 +139,7 @@ const de: Record<string, string> = {
   "Reserved for the model's answer.": 'Für die Antwort des Modells reserviert.',
   Temperature: 'Temperatur',
   'Low values = consistent results.': 'Niedrige Werte = gleichbleibende Ergebnisse.',
+  '0 reads most exactly.': '0 liest am genauesten.',
   'Timeout (seconds)': 'Timeout (Sekunden)',
   'Test AI connection': 'KI-Verbindung testen',
   'Every 5 minutes': 'Alle 5 Minuten',

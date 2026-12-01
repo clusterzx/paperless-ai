@@ -247,6 +247,7 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'OCR_VISION_API_KEY', path: 'ocr.vision.apiKey', parse: s },
   { env: 'OCR_VISION_PROMPT', path: 'ocr.vision.prompt', parse: s },
   { env: 'OCR_VISION_TIMEOUT', path: 'ocr.vision.timeoutSeconds', parse: i },
+  { env: 'OCR_VISION_TEMPERATURE', path: 'ocr.vision.temperature', parse: (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined) },
   { env: 'OCR_LANGUAGE', path: 'ocr.language', parse: (v) => v.trim().toLowerCase() },
   { env: 'OCR_QUALITY', path: 'ocr.quality', parse: (v) => v.trim().toLowerCase() },
   // "v6", "6", "PP-OCRv6" …
