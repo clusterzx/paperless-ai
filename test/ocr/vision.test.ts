@@ -51,6 +51,7 @@ const settings = (s: Partial<VisionSettings>): VisionSettings => ({
   apiKey: '',
   prompt: '',
   timeoutSeconds: 60,
+  temperature: 0,
   ...s,
 });
 let closers: (() => Promise<unknown>)[] = [];
@@ -114,11 +115,22 @@ describe('vision model OCR', () => {
     const m = await fakeModel('openai', ['Kontoauszug März']);
     closers.push(m.close);
     const engine = new VisionOcrEngine(
-      settings({ provider: 'openai', url: `${m.url}/v1`, model: 'qwen2.5-vl', apiKey: 'sk-test', prompt: 'Text Recognition:' }),
+      settings({
+        provider: 'openai',
+        url: `${m.url}/v1`,
+        model: 'qwen2.5-vl',
+        apiKey: 'sk-test',
+        prompt: 'Text Recognition:',
+        temperature: 0.3,
+      }),
     );
     const res = await engine.run(makeScanPdf(1), { dpi: 150, maxPages: 0 });
     expect(res.text).toBe('Kontoauszug März');
-    expect(m.seen[0]).toMatchObject({ path: '/v1/chat/completions', auth: 'Bearer sk-test' });
+    expect(m.seen[0]).toMatchObject({
+      path: '/v1/chat/completions',
+      auth: 'Bearer sk-test',
+      body: { temperature: 0.3, max_tokens: 8192 },
+    });
     const content = (
       m.seen[0].body as {
         temperature: number;
@@ -127,6 +139,44 @@ describe('vision model OCR', () => {
     ).messages[0].content;
     expect(content[0]).toEqual({ type: 'text', text: 'Text Recognition:' });
     expect(content[1].image_url?.url).toMatch(/^data:image\/png;base64,iVBOR/);
+  });
+
+  it('leaves out parameters a model refuses (temperature, max_tokens) and remembers that', async () => {
+    const seen: Record<string, unknown>[] = [];
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const body = JSON.parse(raw) as Record<string, unknown>;
+        seen.push(body);
+        const refuse = (message: string) => {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message, type: 'invalid_request_error' } }));
+        };
+        if ('temperature' in body)
+          return refuse(
+            "Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) value is supported.",
+          );
+        if ('max_tokens' in body)
+          return refuse(
+            "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+          );
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: `Seite ${seen.length}` } }] }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+    const engine = new VisionOcrEngine(settings({ provider: 'openai', url, model: 'reasoning-model' }));
+    const res = await engine.run(makeScanPdf(2), { dpi: 150, maxPages: 0 });
+    expect(res.pages).toHaveLength(2);
+    // Page 1: refused twice, then read; page 2 goes out right away without both.
+    expect(seen).toHaveLength(4);
+    expect(seen[2]).not.toHaveProperty('temperature');
+    expect(seen[2]).toMatchObject({ max_completion_tokens: 8192 });
+    expect(seen[3]).not.toHaveProperty('temperature');
+    expect(seen[3]).not.toHaveProperty('max_tokens');
   });
 
   it('tests the connection with a printed test page', async () => {
@@ -184,6 +234,12 @@ describe('vision model OCR in the archive', () => {
       engine: 'vision',
       provider: 'glm-ocr',
     });
+    // The history names the model, not PaddleOCR.
+    const activity = (await h.inject({ method: 'GET', url: `/api/documents/${id}/activity`, headers: { cookie } })).json() as {
+      kind: string;
+      actor: string | null;
+    }[];
+    expect(activity.find((a) => a.kind === 'ocr')).toMatchObject({ actor: 'glm-ocr' });
 
     // A document with a good text of its own keeps it when the model reads less.
     m.seen.length = 0;
