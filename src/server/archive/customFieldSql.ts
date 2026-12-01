@@ -62,11 +62,12 @@ export function customFieldSql(
         params.push(LIKE[t.op](String(t.value).replace(/[%_\\]/g, (m) => `\\${m}`)));
         return `${col} LIKE ? ESCAPE '\\'`;
       case 'contains': {
-        // Links to all these documents (with none: any links at all).
-        const ids = t.value as number[];
+        // Links to all these documents (with none: any links at all). One subquery however many
+        // there are: a condition per document goes past SQLite's expression depth from about 500.
+        const ids = [...new Set(t.value as number[])];
         if (!ids.length) return `${col} IS NOT NULL`;
-        params.push(...ids);
-        return ids.map(() => `EXISTS (SELECT 1 FROM json_each(${col}) WHERE value = ?)`).join(' AND ');
+        params.push(JSON.stringify(ids), ids.length);
+        return `(SELECT COUNT(DISTINCT j.value) FROM json_each(${col}) j WHERE j.value ${IN_JSON}) = ?`;
       }
       default:
         params.push(stored(t.value));
