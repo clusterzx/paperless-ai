@@ -111,6 +111,8 @@ export interface DocumentFilter {
   modifiedFrom?: string;
   /** Custom field conditions. */
   customFields?: { field: number; op: 'exists' | 'eq' | 'gte' | 'lte' | 'contains'; value?: string | number | boolean }[];
+  /** Built-in archive: a checked `custom_field_query` of the Paperless-ngx compatible API. */
+  customFieldQuery?: CustomFieldCondition;
   /** Search syntax (title:, text:, -word, -tag: …): words in the title / in the text. */
   titleQuery?: string;
   contentQuery?: string;
@@ -123,6 +125,33 @@ export interface DocumentFilter {
   asn?: number;
   /** true: only documents with a tag; false: only documents without any tag. */
   tagged?: boolean;
+}
+
+/** Conditions on custom field values combined with AND, OR and NOT (`custom_field_query` of Paperless-ngx). */
+export type CustomFieldCondition =
+  { and: CustomFieldCondition[] } | { or: CustomFieldCondition[] } | { not: CustomFieldCondition } | CustomFieldTest;
+
+/** One test on a custom field, its value already checked and typed (a date as YYYY-MM-DD, an amount as a number). */
+export interface CustomFieldTest {
+  /** The field's ids: a name is a field in every library that has one by that name. */
+  fields: number[];
+  dataType: CustomFieldType;
+  op:
+    | 'exists'
+    | 'isnull'
+    | 'exact'
+    | 'in'
+    | 'icontains'
+    | 'istartswith'
+    | 'iendswith'
+    | 'gt'
+    | 'gte'
+    | 'lt'
+    | 'lte'
+    | 'range'
+    | 'contains';
+  /** A boolean for `exists` / `isnull`, a list for `in`, `range` and `contains`, else one value. */
+  value: unknown;
 }
 
 export type DocumentSort =

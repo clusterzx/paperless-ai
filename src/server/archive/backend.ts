@@ -40,6 +40,7 @@ import { cleanName, normalizeName } from '../backend/metadata.js';
 import { buildFtsQuery, queryTerms, stem } from '../rag/text.js';
 import { BlobStore } from './blobs.js';
 import { displayValue, fromColumns, parseOptions, toColumns, type FieldColumns } from './fields.js';
+import { customFieldSql } from './customFieldSql.js';
 import { LibraryMetadataSource, METADATA_TABLE } from './metadataSource.js';
 import { PLACEHOLDER_THUMB, renderThumbnail, textThumbnail } from './files.js';
 import { FolderView } from './folderView.js';
@@ -545,6 +546,11 @@ export class LocalBackend implements DocumentBackend {
         conds.push(`${base} AND v.${col} ${op} ?)`);
         params.push(c.field, v);
       }
+    }
+    if (f.customFieldQuery) {
+      const c = customFieldSql(f.customFieldQuery, viaIn ? 'in' : 'exists');
+      conds.push(c.sql);
+      params.push(...c.params);
     }
     const match = f.query ? ftsMatch(f.query) : null;
     if (f.query && !match) conds.push('0');

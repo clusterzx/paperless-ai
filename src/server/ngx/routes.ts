@@ -30,6 +30,7 @@ import { statusOf } from '../backend/types.js';
 import { HttpProblem } from '../http/helpers.js';
 import { sendFile, sendThumbnail } from '../routes/documentOps.js';
 import { postDocumentHandler } from './postDocument.js';
+import { CustomFieldQueryError, parseCustomFieldQuery } from './customFieldQuery.js';
 import { verifyPassword, hashPassword } from '../auth.js';
 import { passwordLoginAllowed } from '../oidc.js';
 import { checkSecondFactor, secondFactorError } from '../twoFactor.js';
@@ -794,6 +795,17 @@ export const ngxRoutes =
       });
     };
 
+    /** `custom_field_query` over the custom fields the caller can read, refused as Paperless-ngx refuses it. */
+    const customFieldQueryOf = async (scope: AccessScope, raw: string) => {
+      const fields = (await labelLists(scope)).customField.map((e) => e.item);
+      try {
+        return parseCustomFieldQuery(raw, fields);
+      } catch (err) {
+        if (err instanceof CustomFieldQueryError) throw new NgxError(400, err.message, { custom_field_query: err.detail });
+        throw err;
+      }
+    };
+
     /** The document list: Paperless-ngx filters, ordering and pages. */
     app.get('/ngx/api/documents/', auth, async (req) => {
       local();
@@ -801,6 +813,7 @@ export const ngxRoutes =
       const q = req.query as Query;
       const { page, pageSize } = pageParams(q, 25, 100_000);
       const filter: DocumentFilter = filterFromQuery(q);
+      if (q.custom_field_query) filter.customFieldQuery = await customFieldQueryOf(scope, q.custom_field_query);
       if (q.more_like_id) {
         // "More like this": documents sharing its words – the title as a full text query.
         const ref = await ctx
