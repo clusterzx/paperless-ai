@@ -194,7 +194,7 @@ export class OcrService {
 
   // ------------------------------------------------------------ reading
 
-  /** Download a file PaddleOCR can read: the original if it is a PDF or an image, else the archived PDF. */
+  /** Download a file OCR can read: the original if it is a PDF or an image, else the archived PDF. */
   private async documentFile(id: number, signal?: AbortSignal): Promise<Uint8Array> {
     const backend = this.ctx.backend();
     const original = await backend.download(id, { original: true, signal });
@@ -204,7 +204,7 @@ export class OcrService {
     throw new UserError(`OCR cannot read this file type (${original.contentType}) and there is no archived PDF of it`);
   }
 
-  /** Read a document with PaddleOCR. Writes the text back to Paperless when enabled. */
+  /** Read a document with the engine of the settings (PaddleOCR or a vision model). Writes the text back to Paperless when enabled. */
   async read(doc: ArchiveDocument, opts: { onProgress?: OcrProgress; signal?: AbortSignal } = {}): Promise<ReadResult> {
     if (!(await this.canRead()))
       throw new UserError('OCR is not available in this installation (onnxruntime-node, sharp or @hyzyla/pdfium missing)');

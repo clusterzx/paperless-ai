@@ -22,6 +22,7 @@ Instead of PaddleOCR, a vision language model on another server can read the doc
 - **Provider:** *Ollama* (address like `http://ollama:11434`) or an *OpenAI-compatible API* (address with `/v1`, e.g. vLLM, LM Studio, llama.cpp, OpenRouter or OpenAI; with an API key if the server needs one).
 - **Model:** one that reads images, e.g. `glm-ocr`, `qwen2.5vl`, `minicpm-v`. Models made for OCR often want their own short instruction (*Instruction*, e.g. `Text Recognition:` for glm-ocr); empty means "transcribe the page exactly, nothing else".
 - *Test with a sample page* sends a small printed page and shows what the model read.
+- **Used everywhere documents are read:** the automatic OCR before the analysis, *Documents → OCR* and *OCR → Run OCR* all use the chosen engine. With the mode *Every document*, every page of every new document goes to the model; *No text or poor text* is usually the better choice.
 - Every page is sent as an image (PNG, longest side 2200 px), one after the other, with temperature 0. Markdown fences and a leading "Here is the text:" are removed from the answer.
 - **The same quality check** decides as with PaddleOCR: the text of the model replaces the existing one only when it scores better. Models tend to produce clean-looking text with invented or "corrected" numbers; a good text that is there stays.
 - **Text only:** a model gives no positions of the lines, so there is no [searchable PDF](#searchable-pdf) from it. The [OCR API server](#ocr-api-server) always reads with PaddleOCR.

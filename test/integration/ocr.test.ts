@@ -193,6 +193,11 @@ describe('OCR page API', () => {
     expect(hh.paperless.docs.get(2)!.title).toBe('Stromrechnung November 2026');
     const list = (await hh.inject({ method: 'GET', url: '/api/ocr/documents?filter=done', headers: { cookie } })).json();
     expect(list.items[0]).toMatchObject({ id: 2, ocr: { status: 'done', writtenBack: true, provider: 'cpu' } });
+    const activity = (await hh.inject({ method: 'GET', url: '/api/documents/2/activity', headers: { cookie } })).json() as {
+      kind: string;
+      actor: string | null;
+    }[];
+    expect(activity.find((a) => a.kind === 'ocr')).toMatchObject({ actor: 'PaddleOCR (CPU)' });
     expect(list.counts.needs).toBe(0);
 
     // Side by side: the text before the OCR, not the (identical) current Paperless text.
