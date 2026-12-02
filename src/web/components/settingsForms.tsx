@@ -577,7 +577,17 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
           <Field label={t('Temperature')} locked={locked['ai.temperature']} hint={t('Low values = consistent results.')}>
             <NumberInput min={0} max={2} step={0.1} {...bindNumber(draft, set, locked, 'ai.temperature')} />
           </Field>
-          <Field label={t('Timeout (seconds)')} locked={locked['ai.timeoutSeconds']}>
+          <Field
+            label={t('Timeout (seconds)')}
+            locked={locked['ai.timeoutSeconds']}
+            hint={
+              draft.ai.provider === 'ollama'
+                ? t(
+                    'Longest time Ollama may stay silent (loading the model, reading the document). A model that keeps answering is not cut off.',
+                  )
+                : undefined
+            }
+          >
             <NumberInput min={10} {...bindNumber(draft, set, locked, 'ai.timeoutSeconds')} />
           </Field>
         </FormGrid>

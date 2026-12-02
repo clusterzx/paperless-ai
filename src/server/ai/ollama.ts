@@ -10,6 +10,7 @@ import { describeError, HttpError, request, trimSlash } from '../util/http.js';
 import { extractJsonObject } from './json.js';
 import { wrapError } from './openai.js';
 import { parseNdjson, ThinkFilter } from './stream.js';
+import { waitForQueue } from './gate.js';
 import { estimateTokens } from './tokens.js';
 import {
   AiError,
@@ -55,6 +56,19 @@ const thinkingModels = new Set<string>();
 const thinkUnsupported = new Set<string>();
 /** Extra num_predict for the thinking of such models. */
 const THINKING_RESERVE = 8192;
+/**
+ * The timeout of the settings is how long Ollama may stay silent (loading the model, reading the
+ * prompt, between two tokens). A request that keeps answering may take this many times as long.
+ */
+const MAX_TOTAL_FACTOR = 6;
+
+/** Ollama sent nothing for the whole timeout. */
+class SilenceTimeout extends Error {
+  constructor(readonly seconds: number) {
+    super(`Ollama sent nothing for ${seconds}s`);
+    this.name = 'TimeoutError';
+  }
+}
 
 export class OllamaClient implements LlmClient {
   readonly provider = 'ollama';
@@ -130,6 +144,7 @@ export class OllamaClient implements LlmClient {
   }
 
   async complete(messages: ChatMessage[], opts: CompletionOptions = {}): Promise<CompletionResult> {
+    await waitForQueue(`A request to ${this.model}`, opts.timeoutMs ?? this.opts.timeoutMs ?? 600_000, opts.signal);
     const started = Date.now();
     let res = await this.chat(messages, opts);
     if (!res.message?.content?.trim() && res.done_reason === 'length' && !this.thinks && this.opts.think !== 'off') {
@@ -137,6 +152,8 @@ export class OllamaClient implements LlmClient {
       thinkingModels.add(this.key);
       res = await this.chat(messages, opts);
     }
+    // A model that thinks without being asked to (think "auto") needs room for it next time.
+    if (res.message?.thinking?.trim() && this.opts.think !== 'off') thinkingModels.add(this.key);
     let text = res.message?.content ?? '';
     if (!text.trim() && res.message?.thinking && (opts.json || opts.jsonSchema)) {
       // Some models (gpt-oss) occasionally put the structured answer into their thinking.
@@ -154,12 +171,16 @@ export class OllamaClient implements LlmClient {
     return { text, usage: usage(res), model: res.model ?? this.model, durationMs: Date.now() - started, truncated: res.done_reason === 'length' };
   }
 
+  /**
+   * One chat request. The answer is streamed although it is used as a whole: a slow model that keeps
+   * answering is not cut off by the timeout, only a silent one (see MAX_TOTAL_FACTOR).
+   */
   private async chat(messages: ChatMessage[], opts: CompletionOptions): Promise<OllamaChatResponse> {
-    const body = this.buildBody(messages, opts, false);
+    const body = this.buildBody(messages, opts, true);
     let res: OllamaChatResponse | undefined;
     for (let attempt = 0; !res; attempt++) {
       try {
-        res = await this.post<OllamaChatResponse>('/api/chat', body, opts);
+        res = await this.streamedChat(body, opts);
       } catch (err) {
         if (attempt < 2 && this.rejectedThink(err, body)) continue;
         // Ollama < 0.5 does not support JSON schemas in `format` – fall back to plain JSON mode.
@@ -172,6 +193,58 @@ export class OllamaClient implements LlmClient {
     }
     if (res.error) throw new AiError(`Ollama: ${res.error}`);
     return res;
+  }
+
+  private async streamedChat(body: Record<string, unknown>, opts: CompletionOptions): Promise<OllamaChatResponse> {
+    const silenceMs = opts.timeoutMs ?? this.opts.timeoutMs ?? 600_000;
+    const silence = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const quiet = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => silence.abort(new SilenceTimeout(Math.round(silenceMs / 1000))), silenceMs);
+    };
+    quiet();
+    const signal = opts.signal ? AbortSignal.any([opts.signal, silence.signal]) : silence.signal;
+    try {
+      const res = await request<Response>(`${this.base}/api/chat`, {
+        method: 'POST',
+        headers: this.headers(),
+        body,
+        timeoutMs: silenceMs * MAX_TOTAL_FACTOR,
+        retries: 1,
+        retryDelayMs: 3000,
+        signal,
+        responseType: 'response',
+      });
+      if (!res.body) throw new AiError('Ollama returned an empty stream');
+      let content = '';
+      let thinking = '';
+      let last: OllamaChatResponse = {};
+      for await (const chunk of parseNdjson<OllamaChatResponse>(res.body)) {
+        quiet();
+        if (chunk.error) return { error: chunk.error };
+        content += chunk.message?.content ?? '';
+        thinking += chunk.message?.thinking ?? '';
+        last = chunk;
+        if (chunk.done) break;
+      }
+      if (!last.done) throw new AiError('Ollama ended the answer before it was complete – the model may have crashed (see the Ollama log)', true);
+      return { ...last, message: { role: 'assistant', content, ...(thinking ? { thinking } : {}) } };
+    } catch (err) {
+      if (silence.signal.aborted && !opts.signal?.aborted) {
+        const s = Math.round(silenceMs / 1000);
+        throw new AiError(
+          `POST ${this.base}/api/chat timed out after ${s}s without a word from the model. ` +
+            'Ollama is reachable but did not finish in time (loading the model, a long document or a busy GPU) - ' +
+            'raise the timeout under Settings → AI provider, switch thinking off or use a smaller context size.',
+          true,
+        );
+      }
+      if (err instanceof HttpError && err.status === 400) throw err;
+      throw wrapOllamaError(err, this.model);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Unload the model from memory right away (keep_alive 0). */
@@ -188,25 +261,8 @@ export class OllamaClient implements LlmClient {
     }
   }
 
-  private async post<T>(path: string, body: unknown, opts: CompletionOptions): Promise<T> {
-    try {
-      return await request<T>(`${this.base}${path}`, {
-        method: 'POST',
-        headers: this.headers(),
-        body,
-        // Local models can be slow, especially on the first (cold) request.
-        timeoutMs: opts.timeoutMs ?? this.opts.timeoutMs ?? 600_000,
-        retries: 1,
-        retryDelayMs: 3000,
-        signal: opts.signal,
-      });
-    } catch (err) {
-      if (err instanceof HttpError && err.status === 400) throw err;
-      throw wrapOllamaError(err, this.model);
-    }
-  }
-
   async *stream(messages: ChatMessage[], opts: CompletionOptions = {}): AsyncGenerator<StreamChunk> {
+    await waitForQueue(`A request to ${this.model}`, opts.timeoutMs ?? this.opts.timeoutMs ?? 600_000, opts.signal);
     const body = this.buildBody(messages, opts, true);
     let res: Response | undefined;
     for (let attempt = 0; !res; attempt++) {
@@ -284,6 +340,7 @@ export class OllamaEmbeddingClient implements EmbeddingClient {
     const base = trimSlash(this.opts.baseUrl).replace(/\/(v1|api)$/, '');
     const headers = this.opts.apiKey ? { Authorization: `Bearer ${this.opts.apiKey}` } : undefined;
     const batch = this.opts.batchSize ?? 32;
+    await waitForQueue(`Embedding with ${this.opts.model}`, 600_000, signal);
     const out: Float32Array[] = [];
     for (let i = 0; i < texts.length; i += batch) {
       const slice = texts.slice(i, i + batch);

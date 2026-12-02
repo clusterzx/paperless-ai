@@ -63,7 +63,8 @@ describe('OllamaClient.complete', () => {
     expect(req.body).toEqual({
       model: 'llama3.2',
       messages,
-      stream: false,
+      // Streamed although used as a whole: a slow but working model is not cut off by the timeout.
+      stream: true,
       options: { num_ctx: 2048, temperature: 0.1, num_predict: 300 },
       format: schema.schema,
       keep_alive: '10m',
@@ -147,6 +148,36 @@ describe('OllamaClient.complete', () => {
     llm.reply({ content: '', thinking: 'Let me see. {"title":"from thinking"}' });
     const res = await client({ model: 'gpt-oss:20b', think: 'low' }).complete(messages, { jsonSchema: schema });
     expect(JSON.parse(res.text)).toEqual({ title: 'from thinking' });
+  });
+
+  it('learns from the thinking in an answer that the model thinks (think "auto")', async () => {
+    llm.reply({ content: '{"title":"x"}', thinking: 'Let me look at the document first.' });
+    const c = client({ model: 'gemma4:12b' });
+    await c.complete(messages, { maxTokens: 300, jsonSchema: schema });
+    await c.complete(messages, { maxTokens: 300, jsonSchema: schema });
+    expect(chatBodies().map((b) => (b.options as { num_predict: number }).num_predict)).toEqual([300, 300 + 8192]);
+    // …but not when thinking is switched off
+    llm.clearRequests();
+    const off = client({ model: 'gemma4:e4b', think: 'off' });
+    await off.complete(messages, { maxTokens: 300 });
+    await off.complete(messages, { maxTokens: 300 });
+    expect(chatBodies().map((b) => (b.options as { num_predict: number }).num_predict)).toEqual([300, 300]);
+  });
+
+  it('waits for a slow model as long as it keeps answering', async () => {
+    // 12 pieces 60 ms apart: 720 ms in total – longer than the timeout of 400 ms, but never silent for long.
+    llm.reply({ content: '{"title":"slow but steady"}', chunks: Array.from({ length: 12 }, (_, i) => (i === 0 ? '{"title":"slow but steady"}' : ' ')), chunkDelayMs: 60 });
+    const res = await client({ timeoutMs: 400 }).complete(messages, { jsonSchema: schema });
+    expect(res.text.trim()).toBe('{"title":"slow but steady"}');
+  });
+
+  it('gives up on a silent model and says that it is slow, not unreachable', async () => {
+    llm.reply({ content: '{"title":"too late"}', delayMs: 600 });
+    const err = (await client({ timeoutMs: 200 }).complete(messages).catch((e: unknown) => e)) as AiError;
+    expect(err).toBeInstanceOf(AiError);
+    expect(err.message).toMatch(/timed out after 0s without a word from the model\. Ollama is reachable but did not finish in time/);
+    expect(err.message).not.toContain('Is Ollama running');
+    expect(err.retryable).toBe(true);
   });
 
   it('unloads the model', async () => {

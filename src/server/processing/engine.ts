@@ -14,6 +14,8 @@ import { AiError } from '../ai/types.js';
 import { describeError } from '../util/http.js';
 import { logger } from '../logger.js';
 import type { OcrService } from '../ocr/service.js';
+import { unloadVisionModel } from '../ocr/vision.js';
+import { insideQueue, setQueueBusy } from '../ai/gate.js';
 import { analyzeContent } from './analyzer.js';
 import { applyPlannedUpdate, planAutomaticUpdate } from './applier.js';
 import { planAnalysis, planFromAction, type AnalysisPlan } from '../workflows/analysis.js';
@@ -59,6 +61,28 @@ interface Job extends EnqueueOptions {
   documentId: number;
 }
 
+/** What the read stage of a job hands to its analysis. */
+interface JobState {
+  doc?: ArchiveDocument;
+  content: string;
+  /** OCR was run for the document (successfully or not). */
+  ocrTried: boolean;
+  ocrError: string | null;
+}
+
+/** Whether two Ollama addresses point to the same server (and so most likely to the same GPU). */
+export function sameOllamaServer(a: string, b: string): boolean {
+  try {
+    const host = (u: string) => {
+      const url = new URL(u.trim());
+      return `${url.hostname.toLowerCase()}:${url.port || (url.protocol === 'https:' ? '443' : '80')}`;
+    };
+    return host(a) === host(b);
+  } catch {
+    return false;
+  }
+}
+
 /** `deferred`: the AI provider rate-limited the request – the document goes back into the queue. */
 export type JobOutcome = 'processed' | 'unchanged' | 'skipped' | 'failed' | 'deferred';
 
@@ -99,6 +123,8 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
   private cooldownTimer: NodeJS.Timeout | null = null;
   private rateLimitStreak = 0;
   private lastPruneAt = 0;
+  /** A batch (all documents read first, then all analysed) is running. */
+  private batching = false;
 
   constructor(
     private readonly ctx: AppContext,
@@ -126,6 +152,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     this.cooldownTimer = null;
     this.queue.length = 0;
     this.queued.clear();
+    setQueueBusy(false);
     const deadline = Date.now() + 15_000;
     while (this.active.size && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
   }
@@ -154,6 +181,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
 
   pause(): void {
     this.paused = true;
+    if (!this.active.size) setQueueBusy(false);
     log.info('Processing paused');
   }
 
@@ -362,8 +390,20 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     return this.queue.length;
   }
 
+  /**
+   * OCR and analysis by two models of the same Ollama server: one GPU, so every switch between the
+   * models unloads one and loads the other. In batches, all queued documents are read first and
+   * analysed after that – one switch per batch instead of two per document.
+   */
+  private batchMode(): boolean {
+    const o = this.ctx.cfg.ocr;
+    const ai = this.ctx.cfg.ai;
+    if (!this.ocr || !o.enabled || o.engine !== 'vision' || o.vision.provider !== 'ollama' || ai.provider !== 'ollama') return false;
+    return sameOllamaServer(o.vision.url, ai.ollama.url);
+  }
+
   private pump(): void {
-    if (this.paused || this.stopped) return;
+    if (this.paused || this.stopped || this.batching) return;
     const wait = this.cooldownUntil - Date.now();
     if (wait > 0) {
       this.cooldownTimer ??= setTimeout(() => {
@@ -373,32 +413,101 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       this.cooldownTimer.unref?.();
       return;
     }
+    if (this.queue.length && this.batchMode()) {
+      if (!this.active.size) void this.runBatch();
+      return;
+    }
     const limit = this.ctx.cfg.processing.concurrency;
     while (this.active.size < limit && this.queue.length) {
       const job = this.queue.shift()!;
       this.queued.delete(job.documentId);
-      const info: ProcessingJob = { documentId: job.documentId, title: null, source: job.source, startedAt: Date.now(), stage: 'loading' };
-      this.active.set(job.documentId, info);
-      this.running.set(job.documentId, job);
+      const info = this.startJob(job);
+      setQueueBusy(true);
       void this.run(job, info)
-        .then((outcome) => {
-          if (outcome === 'deferred') {
-            // Back to the front of the queue – it is retried after the pause, without counting an attempt.
-            if (!this.queued.has(job.documentId)) {
-              this.queue.unshift(job);
-              this.queued.add(job.documentId);
-            }
-            return;
-          }
-          if (outcome !== 'failed') this.rateLimitStreak = 0;
-          this.emit('job', job.documentId, outcome);
-        })
-        .finally(() => {
-          this.active.delete(job.documentId);
-          this.running.delete(job.documentId);
-          if (!this.active.size && !this.queue.length) this.onIdle();
-          this.pump();
-        });
+        .then((outcome) => this.settleJob(job, outcome))
+        .finally(() => this.endJob(job));
+    }
+  }
+
+  private startJob(job: Job): ProcessingJob {
+    const info: ProcessingJob = { documentId: job.documentId, title: null, source: job.source, startedAt: Date.now(), stage: 'loading' };
+    this.active.set(job.documentId, info);
+    this.running.set(job.documentId, job);
+    return info;
+  }
+
+  private settleJob(job: Job, outcome: JobOutcome): void {
+    if (outcome === 'deferred') {
+      // Back to the front of the queue – it is retried after the pause, without counting an attempt.
+      if (!this.queued.has(job.documentId)) {
+        this.queue.unshift(job);
+        this.queued.add(job.documentId);
+      }
+      return;
+    }
+    if (outcome !== 'failed') this.rateLimitStreak = 0;
+    this.emit('job', job.documentId, outcome);
+  }
+
+  private endJob(job: Job, pump = true): void {
+    this.active.delete(job.documentId);
+    this.running.delete(job.documentId);
+    if (!this.active.size && (!this.queue.length || this.paused || this.stopped)) {
+      setQueueBusy(false);
+      if (!this.queue.length) this.onIdle();
+    }
+    if (pump) this.pump();
+  }
+
+  /** Read all queued documents, unload the OCR model, then analyse them (see batchMode). */
+  private async runBatch(): Promise<void> {
+    this.batching = true;
+    setQueueBusy(true);
+    const entries = this.queue.splice(0).map((job) => {
+      this.queued.delete(job.documentId);
+      const info = this.startJob(job);
+      info.stage = 'queued';
+      return { job, info, state: { content: '', ocrTried: false, ocrError: null } as JobState, outcome: null as JobOutcome | null, done: false };
+    });
+    const finish = (e: (typeof entries)[number], outcome: JobOutcome) => {
+      e.done = true;
+      this.settleJob(e.job, outcome);
+      this.endJob(e.job, false);
+    };
+    const halted = () => this.paused || this.stopped || this.cooldownUntil > Date.now();
+    try {
+      await insideQueue(async () => {
+        let read = 0;
+        for (const e of entries) {
+          if (halted()) break;
+          const outcome = await this.guarded(e.job, e.state, () => this.read(e.job, e.info, e.state));
+          if (e.state.ocrTried) read++;
+          if (outcome !== null) finish(e, outcome);
+          else e.info.stage = 'waiting for analysis';
+        }
+        const vision = this.ctx.cfg.ocr.vision;
+        if (read && entries.some((e) => !e.done) && !halted()) {
+          log.info(`Read ${read} document(s) with ${vision.model} – unloading it from Ollama before the analysis`);
+          await unloadVisionModel(vision);
+        }
+        for (const e of entries) {
+          if (e.done || halted()) continue;
+          finish(e, await this.guarded(e.job, e.state, () => this.analyze(e.job, e.info, e.state)) ?? 'failed');
+        }
+      });
+    } finally {
+      // Paused, stopped or rate limited: what was not done goes back to the front of the queue.
+      const rest = entries.filter((e) => !e.done).reverse();
+      for (const e of rest) {
+        this.endJob(e.job, false);
+        if (!this.stopped && !this.queued.has(e.job.documentId)) {
+          this.queue.unshift(e.job);
+          this.queued.add(e.job.documentId);
+        }
+      }
+      this.batching = false;
+      if (!this.active.size && (!this.queue.length || this.paused || this.stopped)) setQueueBusy(false);
+      this.pump();
     }
   }
 
@@ -425,123 +534,19 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
 
   /** Process a single document. Never throws. */
   async run(job: Job, info?: ProcessingJob): Promise<JobOutcome> {
+    return insideQueue(async () => {
+      const state: JobState = { content: '', ocrTried: false, ocrError: null };
+      const early = await this.guarded(job, state, () => this.read(job, info, state));
+      if (early !== null) return early;
+      return (await this.guarded(job, state, () => this.analyze(job, info, state))) ?? 'failed';
+    });
+  }
+
+  /** Run a stage of a job; a failure is recorded (or the job deferred) instead of thrown. */
+  private async guarded(job: Job, state: JobState, stage: () => Promise<JobOutcome | null>): Promise<JobOutcome | null> {
     const { documentId } = job;
-    const repo = this.ctx.repos.documents;
-    let doc: ArchiveDocument | undefined;
     try {
-      // A new document: its document.added workflows may move it or skip the analysis first.
-      if (this.workflows && job.source === 'ingest') {
-        if (info) info.stage = 'workflows';
-        await this.workflows.settle(documentId);
-      }
-      if (!job.force) {
-        const state = repo.get(documentId);
-        if (state?.status === 'processed') return 'unchanged';
-      }
-      doc = await this.ctx.backend().getDocument(documentId);
-      if (info) info.title = doc.title;
-      // Exclude tags guard automatic processing (scan and Paperless workflow webhook). Documents
-      // requested explicitly – manual review, OCR page, API queue – are still processed.
-      if (job.source === 'scan' || job.source === 'webhook') {
-        const excluded = await this.excludeTag(doc);
-        if (excluded) {
-          repo.markSkipped(documentId, doc.title, `Has the exclude tag "${excluded}"`, doc.modified ?? null);
-          log.info(`Skipping document ${documentId}: exclude tag "${excluded}"`);
-          return 'skipped';
-        }
-      }
-      if (doc.user_can_change === false) {
-        repo.markSkipped(documentId, doc.title, 'The Paperless user of Paperless-AI has no permission to change this document', doc.modified ?? null);
-        log.info(`Skipping document ${documentId}: no change permission`);
-        return 'skipped';
-      }
-      let content = doc.content ?? '';
-      let ocrTried = false;
-      let ocrError: string | null = null;
-      if (this.ocr && (job.ocr || this.ocr.autoNeeded(doc))) {
-        // OCR first, so the AI sees the text it produces.
-        ocrTried = true;
-        if (info) info.stage = 'ocr';
-        try {
-          const read = await this.ocr.read(doc, {
-            onProgress: (page, pages) => {
-              if (info) info.stage = `ocr ${page}/${pages}`;
-            },
-          });
-          // A worse OCR text (e.g. of handwriting) does not replace a usable Paperless text for the AI either.
-          if (read.better && read.text.trim().length >= 10) content = read.text;
-          doc = read.doc;
-        } catch (err) {
-          // The Paperless text (if any) is still worth an analysis.
-          ocrError = describeError(err);
-          log.warn(`OCR of document ${documentId} failed – continuing with the text from Paperless: ${ocrError}`);
-        }
-      } else if (this.ocr) {
-        content = this.ocr.storedText(doc) ?? content;
-        if (this.ctx.cfg.ocr.enabled) this.ocr.assess(doc);
-      }
-      const skippedBy = this.workflows?.takeSkip(documentId) ?? null;
-      if (skippedBy && !job.force) {
-        repo.markSkipped(documentId, doc.title, skippedBy, doc.modified ?? null);
-        log.info(`Document ${documentId}: ${skippedBy}`);
-        return 'skipped';
-      }
-      if (job.analyze === false) {
-        // A new version of an analysed document keeps its analysis; new documents wait for one.
-        if (repo.get(documentId)?.status === 'processed') repo.markProcessed(documentId, doc.title, doc.modified ?? null);
-        else repo.markSkipped(documentId, doc.title, ANALYSIS_SKIPPED_REASON, doc.modified ?? null);
-        log.info(`Document ${documentId} stored without AI analysis (intake option)`);
-        return 'skipped';
-      }
-      if (content.trim().length < 10) {
-        // A failed OCR run is an error (retried up to maxAttempts), not a document without text.
-        if (ocrError) throw new Error(`OCR failed: ${ocrError}`);
-        const reason = ocrTried ? NO_TEXT_AFTER_OCR : NO_TEXT_REASON;
-        repo.markSkipped(documentId, doc.title, reason, doc.modified ?? null);
-        log.info(`Skipping document ${documentId}: ${reason.toLowerCase()}`);
-        return 'skipped';
-      }
-      if (info) info.stage = 'analyzing';
-      // A prompt sent with the request (webhook, API) wins; then the "analyze" action that queued the
-      // job; otherwise the workflows before the analysis (prompt rules).
-      let shaping: AnalysisPlan | null = null;
-      if (job.analysis) shaping = planFromAction(this.ctx, job.analysis.prompt, job.analysis.overrides, job.analysis.workflow);
-      else if (!job.prompt) shaping = await planAnalysis(this.ctx, doc, { record: true, intake: job.intake });
-      if (shaping?.skip) {
-        repo.markSkipped(documentId, doc.title, shaping.skip, doc.modified ?? null);
-        log.info(`Document ${documentId}: ${shaping.skip}`);
-        return 'skipped';
-      }
-      const processing = shaping?.processing ?? this.ctx.cfg.processing;
-      this.modelsUsed.add(shaping?.model ?? null);
-      log.info(`Analyzing document ${documentId} "${doc.title}"${shaping?.source ? ` with ${shaping.prompt ? `the prompt "${shaping.prompt.name}"` : 'the system prompt'} (workflow "${shaping.source.name}")` : ''}`);
-      const analysis = await analyzeContent(this.ctx, content, {
-        feature: 'process',
-        documentId,
-        customPrompt: job.prompt ?? shaping?.prompt?.prompt,
-        filename: doc.original_file_name,
-        processing: shaping?.processing,
-        model: shaping?.model ?? undefined,
-        libraryId: doc.library_id ?? null,
-      });
-      if (info) info.stage = 'saving';
-      const plan = await planAutomaticUpdate(this.ctx, doc, analysis.suggestion, processing);
-      const updated = await applyPlannedUpdate(this.ctx, doc, plan, {
-        source: job.source,
-        analysis,
-        prompt: shaping?.prompt ? { id: shaping.prompt.id, name: shaping.prompt.name } : null,
-      });
-      // Our own change must not make the OCR text look outdated; the OCR page shows the new title.
-      this.ctx.repos.ocr.followVersion(documentId, doc.modified ?? null, updated.modified ?? null);
-      if (processing.functions.events) {
-        const found = this.ctx.repos.calendar.replaceForDocument(documentId, updated.title ?? null, analysis.suggestion.events ?? []);
-        if (found) log.info(`Found ${found} date(s) for the calendar in document ${documentId}`);
-      }
-      this.ocr?.assess({ ...updated, content: updated.content ?? doc.content });
-      log.info(
-        `Processed document ${documentId} → "${updated.title}" (${analysis.usage.totalTokens} tokens, ${(analysis.durationMs / 1000).toFixed(1)}s${analysis.truncated ? ', content truncated' : ''})`,
-      );
-      return 'processed';
+      return await stage();
     } catch (err) {
       if (err instanceof AiError && err.rateLimited) {
         const pause = this.startCooldown(err);
@@ -549,11 +554,142 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
         return 'deferred';
       }
       const reason = describeError(err);
-      const attempts = repo.markFailed(documentId, doc?.title ?? null, reason, doc?.modified ?? null);
+      const attempts = this.ctx.repos.documents.markFailed(documentId, state.doc?.title ?? null, reason, state.doc?.modified ?? null);
       log.error(`Processing document ${documentId} failed (attempt ${attempts}/${this.ctx.cfg.processing.maxAttempts}): ${reason}`);
       this.lastError = `Document ${documentId}: ${reason}`;
       return 'failed';
     }
+  }
+
+  /**
+   * First stage: load the document and read it with OCR when needed. Returns the outcome when the
+   * job ends here (skipped, unchanged), null when the document goes on to the analysis.
+   */
+  private async read(job: Job, info: ProcessingJob | undefined, state: JobState): Promise<JobOutcome | null> {
+    const { documentId } = job;
+    const repo = this.ctx.repos.documents;
+    // A new document: its document.added workflows may move it or skip the analysis first.
+    if (this.workflows && job.source === 'ingest') {
+      if (info) info.stage = 'workflows';
+      await this.workflows.settle(documentId);
+    }
+    if (!job.force) {
+      const current = repo.get(documentId);
+      if (current?.status === 'processed') return 'unchanged';
+    }
+    let doc = await this.ctx.backend().getDocument(documentId);
+    state.doc = doc;
+    if (info) info.title = doc.title;
+    // Exclude tags guard automatic processing (scan and Paperless workflow webhook). Documents
+    // requested explicitly – manual review, OCR page, API queue – are still processed.
+    if (job.source === 'scan' || job.source === 'webhook') {
+      const excluded = await this.excludeTag(doc);
+      if (excluded) {
+        repo.markSkipped(documentId, doc.title, `Has the exclude tag "${excluded}"`, doc.modified ?? null);
+        log.info(`Skipping document ${documentId}: exclude tag "${excluded}"`);
+        return 'skipped';
+      }
+    }
+    if (doc.user_can_change === false) {
+      repo.markSkipped(documentId, doc.title, 'The Paperless user of Paperless-AI has no permission to change this document', doc.modified ?? null);
+      log.info(`Skipping document ${documentId}: no change permission`);
+      return 'skipped';
+    }
+    state.content = doc.content ?? '';
+    if (this.ocr && (job.ocr || this.ocr.autoNeeded(doc))) {
+      // OCR first, so the AI sees the text it produces.
+      state.ocrTried = true;
+      if (info) info.stage = 'ocr';
+      try {
+        const read = await this.ocr.read(doc, {
+          onProgress: (page, pages) => {
+            if (info) info.stage = `ocr ${page}/${pages}`;
+          },
+        });
+        // A worse OCR text (e.g. of handwriting) does not replace a usable Paperless text for the AI either.
+        if (read.better && read.text.trim().length >= 10) state.content = read.text;
+        doc = read.doc;
+        state.doc = doc;
+      } catch (err) {
+        // The Paperless text (if any) is still worth an analysis.
+        state.ocrError = describeError(err);
+        log.warn(`OCR of document ${documentId} failed – continuing with the text from Paperless: ${state.ocrError}`);
+      }
+    } else if (this.ocr) {
+      state.content = this.ocr.storedText(doc) ?? state.content;
+      if (this.ctx.cfg.ocr.enabled) this.ocr.assess(doc);
+    }
+    const skippedBy = this.workflows?.takeSkip(documentId) ?? null;
+    if (skippedBy && !job.force) {
+      repo.markSkipped(documentId, doc.title, skippedBy, doc.modified ?? null);
+      log.info(`Document ${documentId}: ${skippedBy}`);
+      return 'skipped';
+    }
+    if (job.analyze === false) {
+      // A new version of an analysed document keeps its analysis; new documents wait for one.
+      if (repo.get(documentId)?.status === 'processed') repo.markProcessed(documentId, doc.title, doc.modified ?? null);
+      else repo.markSkipped(documentId, doc.title, ANALYSIS_SKIPPED_REASON, doc.modified ?? null);
+      log.info(`Document ${documentId} stored without AI analysis (intake option)`);
+      return 'skipped';
+    }
+    if (state.content.trim().length < 10) {
+      // A failed OCR run is an error (retried up to maxAttempts), not a document without text.
+      if (state.ocrError) throw new Error(`OCR failed: ${state.ocrError}`);
+      const reason = state.ocrTried ? NO_TEXT_AFTER_OCR : NO_TEXT_REASON;
+      repo.markSkipped(documentId, doc.title, reason, doc.modified ?? null);
+      log.info(`Skipping document ${documentId}: ${reason.toLowerCase()}`);
+      return 'skipped';
+    }
+    return null;
+  }
+
+  /** Second stage: analyse the text with the AI and apply the result. */
+  private async analyze(job: Job, info: ProcessingJob | undefined, state: JobState): Promise<JobOutcome> {
+    const { documentId } = job;
+    const repo = this.ctx.repos.documents;
+    const doc = state.doc!;
+    const content = state.content;
+    if (info) info.stage = 'analyzing';
+    // A prompt sent with the request (webhook, API) wins; then the "analyze" action that queued the
+    // job; otherwise the workflows before the analysis (prompt rules).
+    let shaping: AnalysisPlan | null = null;
+    if (job.analysis) shaping = planFromAction(this.ctx, job.analysis.prompt, job.analysis.overrides, job.analysis.workflow);
+    else if (!job.prompt) shaping = await planAnalysis(this.ctx, doc, { record: true, intake: job.intake });
+    if (shaping?.skip) {
+      repo.markSkipped(documentId, doc.title, shaping.skip, doc.modified ?? null);
+      log.info(`Document ${documentId}: ${shaping.skip}`);
+      return 'skipped';
+    }
+    const processing = shaping?.processing ?? this.ctx.cfg.processing;
+    this.modelsUsed.add(shaping?.model ?? null);
+    log.info(`Analyzing document ${documentId} "${doc.title}"${shaping?.source ? ` with ${shaping.prompt ? `the prompt "${shaping.prompt.name}"` : 'the system prompt'} (workflow "${shaping.source.name}")` : ''}`);
+    const analysis = await analyzeContent(this.ctx, content, {
+      feature: 'process',
+      documentId,
+      customPrompt: job.prompt ?? shaping?.prompt?.prompt,
+      filename: doc.original_file_name,
+      processing: shaping?.processing,
+      model: shaping?.model ?? undefined,
+      libraryId: doc.library_id ?? null,
+    });
+    if (info) info.stage = 'saving';
+    const plan = await planAutomaticUpdate(this.ctx, doc, analysis.suggestion, processing);
+    const updated = await applyPlannedUpdate(this.ctx, doc, plan, {
+      source: job.source,
+      analysis,
+      prompt: shaping?.prompt ? { id: shaping.prompt.id, name: shaping.prompt.name } : null,
+    });
+    // Our own change must not make the OCR text look outdated; the OCR page shows the new title.
+    this.ctx.repos.ocr.followVersion(documentId, doc.modified ?? null, updated.modified ?? null);
+    if (processing.functions.events) {
+      const found = this.ctx.repos.calendar.replaceForDocument(documentId, updated.title ?? null, analysis.suggestion.events ?? []);
+      if (found) log.info(`Found ${found} date(s) for the calendar in document ${documentId}`);
+    }
+    this.ocr?.assess({ ...updated, content: updated.content ?? doc.content });
+    log.info(
+      `Processed document ${documentId} → "${updated.title}" (${analysis.usage.totalTokens} tokens, ${(analysis.durationMs / 1000).toFixed(1)}s${analysis.truncated ? ', content truncated' : ''})`,
+    );
+    return 'processed';
   }
 
   private startCooldown(err: AiError): number {

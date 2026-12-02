@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { analysisJson, createHarness, type Harness, type HarnessOptions } from '../helpers/appHarness.js';
+import { makeScanPdf } from '../helpers/pdf.js';
+import { queueBusy } from '../../src/server/ai/gate.js';
+import { sameOllamaServer } from '../../src/server/processing/engine.js';
 import type { ChatRequestInfo } from '../helpers/mockLlm.js';
 
 let h: Harness | null = null;
@@ -624,6 +627,51 @@ describe('automatic processing', () => {
     // nothing to do → nothing to unload
     await scan(hh);
     expect(hh.llm.requests.filter((r) => r.path === '/api/generate')).toHaveLength(1);
+  });
+
+  it('reads all documents first and analyses them after, when OCR and analysis share one Ollama server', async () => {
+    const visionOn = (url: string) => ({
+      ai: { ollama: { contextSize: 8192 } },
+      ocr: { enabled: true, engine: 'vision' as const, mode: 'missing' as const, vision: { provider: 'ollama' as const, url, model: 'glm-ocr' } },
+    });
+    const hh = await harness({ aiProvider: 'ollama' });
+    hh.ctx.config.update(visionOn(hh.llm.url));
+    const scanned = { data: makeScanPdf(1), contentType: 'application/pdf' };
+    hh.paperless.addDocument({ id: 1, content: '', file: scanned });
+    hh.paperless.addDocument({ id: 2, content: '', file: scanned });
+    let busyDuringRequests = true;
+    hh.llm.reply((req) => {
+      busyDuringRequests &&= queueBusy();
+      const text = req.body.model === 'glm-ocr' ? `Rechnung Nr. 4711 der Stadtwerke über 106,72 EUR vom 03.11.2026` : analysisJson({ title: 'Batched' });
+      return text;
+    });
+    await scan(hh);
+    // glm-ocr for both documents, unloaded once, then the analysis model for both.
+    const calls = hh.llm.requests
+      .filter((r) => r.path === '/api/chat' || r.path === '/api/generate')
+      .map((r) => `${r.path === '/api/generate' ? 'unload' : 'chat'} ${String(r.body!.model)}`);
+    expect(calls).toEqual(['chat glm-ocr', 'chat glm-ocr', 'unload glm-ocr', 'chat llama3.2', 'chat llama3.2']);
+    expect(hh.paperless.docs.get(1)!.title).toBe('Batched');
+    expect(hh.paperless.docs.get(2)!.title).toBe('Batched');
+    expect(busyDuringRequests).toBe(true);
+    expect(queueBusy()).toBe(false);
+
+    // Another server for OCR (another GPU): no batches, every document is read and analysed in turn.
+    hh.llm.clearRequests();
+    hh.ctx.config.update(visionOn(hh.llm.url.replace('127.0.0.1', 'localhost')));
+    hh.paperless.addDocument({ id: 3, content: '', file: scanned });
+    hh.paperless.addDocument({ id: 4, content: '', file: scanned });
+    await scan(hh);
+    const models = hh.llm.requests.filter((r) => r.path === '/api/chat').map((r) => String(r.body!.model));
+    expect(models).toEqual(['glm-ocr', 'llama3.2', 'glm-ocr', 'llama3.2']);
+    expect(hh.llm.requests.some((r) => r.path === '/api/generate')).toBe(false);
+  });
+
+  it('tells whether two Ollama addresses are the same server', () => {
+    expect(sameOllamaServer('http://gpu:11434', 'http://GPU:11434/api')).toBe(true);
+    expect(sameOllamaServer('http://gpu', 'http://gpu:80/')).toBe(true);
+    expect(sameOllamaServer('http://gpu:11434', 'http://gpu:11435')).toBe(false);
+    expect(sameOllamaServer('http://gpu:11434', 'not a url')).toBe(false);
   });
 
   it('works with Paperless-ngx 2.x (API v7, created_date)', async () => {
