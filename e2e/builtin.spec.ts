@@ -615,6 +615,37 @@ test('shares a document with a link that works without an account', async ({ pag
   await stranger.close();
 });
 
+test('lists the shared documents in the menu under the inbox and revokes a link there', async ({ page }) => {
+  await login(page);
+  const api = appRequest(page);
+  const upload = await api.post('/api/documents/upload', {
+    multipart: {
+      file: { name: 'flyer.pdf', mimeType: 'application/pdf', buffer: makePdf([['Flyer Tag der offenen Tür']]) },
+      skipAnalysis: 'true',
+      title: 'Flyer Tag der offenen Tür',
+    },
+  });
+  const id = (await upload.json()).results[0].documentId as number;
+  expect((await api.post(`/api/documents/${id}/share-links`, { data: { expiresInDays: 7 } })).status()).toBe(200);
+
+  await page.goto('/');
+  const menu = page.getByRole('navigation', { name: 'Main' });
+  const entries = await menu.getByRole('link').allInnerTexts();
+  expect(entries.indexOf('Share links')).toBe(entries.indexOf('Inbox') + 1);
+  await menu.getByRole('link', { name: 'Share links' }).click();
+  await expect(page).toHaveURL(/\/share-links$/);
+  const list = page.getByRole('list', { name: 'Share links' });
+  const row = list.getByRole('listitem').filter({ hasText: 'Flyer Tag der offenen Tür' });
+  await expect(row.getByRole('textbox', { name: 'Link' })).toHaveValue(/\/share\/[A-Za-z0-9_-]{43}$/);
+
+  await row.getByRole('button', { name: 'Revoke link' }).click();
+  await page.getByRole('dialog', { name: 'Revoke this link?' }).getByRole('button', { name: 'Revoke' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText('No share links')).toBeVisible();
+  await page.getByLabel('Show').selectOption('ended');
+  await expect(page.getByText('No share links')).toBeVisible();
+});
+
 test('splits a scanned stack at separator pages', async ({ page }) => {
   await login(page);
   await page.goto('/settings?tab=archive');
