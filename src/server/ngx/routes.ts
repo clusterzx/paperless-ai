@@ -123,7 +123,7 @@ const placeholder = () =>
     .toBuffer());
 
 export const ngxRoutes =
-  ({ ctx, engine }: Services): FastifyPluginAsync =>
+  ({ ctx, engine, rag }: Services): FastifyPluginAsync =>
   async (app: FastifyInstance) => {
     const auth = { config: { auth: 'user' as const } };
     const local = (): LocalBackend => {
@@ -814,28 +814,52 @@ export const ngxRoutes =
       const { page, pageSize } = pageParams(q, 25, 100_000);
       const filter: DocumentFilter = filterFromQuery(q);
       if (q.custom_field_query) filter.customFieldQuery = await customFieldQueryOf(scope, q.custom_field_query);
+      // "More like this": the documents closest in meaning with AI search, else those sharing its
+      // words (its title as a full text query).
+      let similar: Map<number, number> | null = null;
       if (q.more_like_id) {
-        // "More like this": documents sharing its words – the title as a full text query.
         const ref = await ctx
           .backend(scope)
           .getDocument(Number(q.more_like_id))
           .catch(() => null);
         if (ref) {
-          filter.query = ref.title;
-          filter.ids = undefined;
+          const near = await rag.similarDocuments(ref.id, { scope }).catch((err: unknown) => {
+            log.warn(`More like ${ref.id}: AI search unavailable, by words instead: ${describeError(err)}`);
+            return null;
+          });
+          if (near) {
+            similar = new Map(near.filter((s) => !filter.ids || filter.ids.includes(s.documentId)).map((s) => [s.documentId, s.score]));
+            filter.ids = similar.size ? [...similar.keys()] : [-1];
+          } else {
+            filter.query = ref.title;
+            filter.ids = undefined;
+          }
         }
       }
       if (matchesNothing(filter)) return paginate(req, [], 0, page, pageSize, []);
       const view = ctx.backend(scope);
-      const sort = sortFromOrdering(q.ordering, Boolean(filter.query));
-      // Large pages (apps read all ids with page_size=25000) in parts the archive reads at once.
-      let chunk = Math.min(CHUNK, pageSize);
-      while (pageSize % chunk) chunk--;
-      const first = ((page - 1) * pageSize) / chunk + 1;
-      const res = await view.queryDocuments({ filter, sort, limit: chunk, page: first, withCount: true });
-      const found = [...res.results];
-      for (let part = 1; part < pageSize / chunk && found.length === part * chunk; part++) {
-        found.push(...(await view.queryDocuments({ filter, sort, limit: chunk, page: first + part })).results);
+      const sort = sortFromOrdering(q.ordering, Boolean(filter.query || similar));
+      let found: ArchiveDocument[];
+      let count: number | null;
+      let snippets: Record<number, string> | undefined;
+      if (similar) {
+        // At most a hundred: all in one read, then most similar first unless an ordering is asked for.
+        const all = (await view.queryDocuments({ filter, sort: sort === 'relevance' ? '-created' : sort, limit: similar.size })).results;
+        if (sort === 'relevance') all.sort((a, b) => similar.get(b.id)! - similar.get(a.id)!);
+        found = all.slice((page - 1) * pageSize, page * pageSize);
+        count = all.length;
+      } else {
+        // Large pages (apps read all ids with page_size=25000) in parts the archive reads at once.
+        let chunk = Math.min(CHUNK, pageSize);
+        while (pageSize % chunk) chunk--;
+        const first = ((page - 1) * pageSize) / chunk + 1;
+        const res = await view.queryDocuments({ filter, sort, limit: chunk, page: first, withCount: true });
+        found = [...res.results];
+        for (let part = 1; part < pageSize / chunk && found.length === part * chunk; part++) {
+          found.push(...(await view.queryDocuments({ filter, sort, limit: chunk, page: first + part })).results);
+        }
+        count = res.count ?? null;
+        snippets = res.snippets;
       }
       let docs = found.filter((d) => !q.more_like_id || d.id !== Number(q.more_like_id));
       const wantsContent = !q.fields || q.fields.split(',').includes('content');
@@ -851,12 +875,12 @@ export const ngxRoutes =
       const results = docs.map((d) => {
         const json = documentJson(req, d);
         // Full text matches: their place in the result, as Paperless-ngx sends it with a query.
-        if (filter.query)
-          json.__search_hit__ = { score: 1, highlights: res.snippets?.[d.id] ?? '', note_highlights: '', rank: null };
+        if (filter.query || similar)
+          json.__search_hit__ = { score: similar?.get(d.id) ?? 1, highlights: snippets?.[d.id] ?? '', note_highlights: '', rank: null };
         return json;
       });
       // No `all`: computing every matching id for each page would cost more than it helps.
-      return paginate(req, results, res.count ?? results.length, page, pageSize);
+      return paginate(req, results, count ?? results.length, page, pageSize);
     });
 
     const documentOf = async (req: FastifyRequest) => {

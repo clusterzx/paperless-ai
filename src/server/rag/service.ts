@@ -45,6 +45,8 @@ const CANDIDATES = 80;
 const FETCH_BATCH = 25;
 const EMBED_BATCH = 64;
 const VECTOR_LOAD_BATCH = 2000;
+/** Documents "more like this" lists at most. */
+const SIMILAR = 100;
 
 /** Remove [n] citation markers (and the space before them) from earlier answers. */
 const stripCitations = (text: string) => text.replace(/\s*\[\d+\](\[\d+\])*/g, '');
@@ -668,6 +670,27 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     }
     const documents = [...byDoc.values()].sort((a, b) => b.score - a.score);
     return { query: question, terms, documents, mode, tookMs: Date.now() - started };
+  }
+
+  /**
+   * Documents close in meaning to a document ("more like this"): the passages nearest to the mean
+   * of its passage vectors, each document with its best one, most similar first. null when there is
+   * nothing to compare: AI search off, no vectors, or the document not embedded yet.
+   */
+  async similarDocuments(documentId: number, opts: { limit?: number; scope?: AccessScope } = {}): Promise<{ documentId: number; score: number }[] | null> {
+    if (!this.enabled) return null;
+    await this.ensureVectors();
+    const own = this.store.embeddings(this.store.documentChunks(documentId).map((c) => c.id));
+    if (!own.size || !this.vectors.count) return null;
+    const mean = new Float32Array(own.values().next().value!.length);
+    for (const v of own.values()) for (let i = 0; i < v.length; i++) mean[i] += v[i];
+    const limit = opts.limit ?? SIMILAR;
+    const libs = opts.scope ? readableLibraries(opts.scope) : null;
+    // Its own passages come first; a few per document for the others.
+    const hits = await this.vectors.search(mean, own.size + limit * 4, libs ? this.store.documentsInLibraries(libs) : null);
+    const best = new Map<number, number>();
+    for (const h of hits) if (h.documentId !== documentId && !best.has(h.documentId)) best.set(h.documentId, h.score);
+    return [...best].slice(0, limit).map(([id, score]) => ({ documentId: id, score }));
   }
 
   /** Convert search results into numbered sources with snippets. */

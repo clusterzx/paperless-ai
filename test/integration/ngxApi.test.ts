@@ -382,6 +382,28 @@ describe('documents', () => {
     expect(dup.statusCode).toBe(400);
   });
 
+  it('lists documents "more like this" by meaning with AI search, by the words of the title without', async () => {
+    const car = await addDocument('Car insurance', 'Allianz car insurance for your vehicle');
+    const kfz = await addDocument('Kfz Versicherung', 'Versicherungsschein automobile Haftpflicht', { created: '2020-01-01' });
+    const doctor = await addDocument('Doctor appointment', 'The physician confirms the appointment', { created: '2024-01-01' });
+    const titles = async (query: string) =>
+      (await get(`/ngx/api/documents/?more_like_id=${car}${query}`)).json().results.map((d: { title: string }) => d.title);
+    // Words: the other title shares none.
+    expect(await titles('')).toEqual([]);
+
+    h.ctx.config.update({ rag: { embeddingProvider: 'custom', embeddingModel: 'mock-embed' } });
+    await h.rag.sync();
+    const near = (await get(`/ngx/api/documents/?more_like_id=${car}`)).json();
+    expect(near.results.map((d: { id: number }) => d.id)).toEqual([kfz, doctor]);
+    const [first, second] = near.results.map((d: { __search_hit__: { score: number } }) => d.__search_hit__.score);
+    expect(first).toBeGreaterThan(second);
+    expect(near.count).toBe(2);
+    // An ordering of the app, other filters and pages as for any list.
+    expect(await titles('&ordering=-created')).toEqual(['Doctor appointment', 'Kfz Versicherung']);
+    expect(await titles('&page_size=1&page=2')).toEqual(['Doctor appointment']);
+    expect(await titles(`&id__in=${doctor}`)).toEqual(['Doctor appointment']);
+  });
+
   it('answers what does not exist here in the API format and only with the built-in archive', async () => {
     expect((await get('/ngx/api/storage_paths/?page_size=100000')).json()).toMatchObject({ count: 0, results: [] });
     expect((await get('/ngx/api/saved_views/')).json().results).toEqual([]);
