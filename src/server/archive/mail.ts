@@ -154,6 +154,8 @@ export interface MailCheckResult {
 
 export class MailWatcher {
   private timer: NodeJS.Timeout | null = null;
+  /** The first check shortly after the start. */
+  private first: NodeJS.Timeout | null = null;
   private running: Promise<unknown> | null = null;
   private lastRunAt = 0;
   /** Replaced by tests. */
@@ -172,10 +174,19 @@ export class MailWatcher {
     // A tick every minute checks once the interval (Settings → Archive) has passed, so a changed
     // interval applies right away instead of after the old one.
     this.timer = setInterval(() => {
-      if (this.due()) void this.checkAll();
+      if (this.due()) this.checkInBackground();
     }, 60_000);
     this.timer.unref();
-    setTimeout(() => void this.checkAll(), 15_000).unref();
+    this.first = setTimeout(() => {
+      this.first = null;
+      this.checkInBackground();
+    }, 15_000);
+    this.first.unref();
+  }
+
+  /** A check of the timers: a failure (e.g. the database already closed) is logged, not thrown. */
+  private checkInBackground(): void {
+    this.checkAll().catch((err: unknown) => log.warn(`E-mail check: ${describeError(err)}`));
   }
 
   /** Whether the next automatic check is due (a few seconds early, so timer drift skips no tick). */
@@ -185,7 +196,9 @@ export class MailWatcher {
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    // Also the first check: stopped within 15 s of the start, it would run on a closed database.
+    if (this.first) clearTimeout(this.first);
+    this.timer = this.first = null;
   }
 
   password(row: Pick<MailAccountRow, 'password_enc'>): string {

@@ -3,7 +3,7 @@
  * fetched again), rules add tags / skip the analysis / ignore senders, messages are marked or
  * moved afterwards, and the password is stored encrypted.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHarness, type Harness } from '../helpers/appHarness.js';
 import { makePdf } from '../helpers/pdf.js';
 import { makeDocx } from '../helpers/office.js';
@@ -460,6 +460,29 @@ describe('e-mail intake', () => {
     h.ctx.config.update({ archive: { builtin: { mailPollMinutes: 5 } } });
     expect(mail.due(start + 4 * 60_000)).toBe(false);
     expect(mail.due(start + 5 * 60_000)).toBe(true);
+  });
+
+  it('runs no check once stopped, also not the first one after the start', async () => {
+    const mail = local().mail;
+    let checks = 0;
+    mail.checkAll = async () => {
+      checks++;
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      // Closed within 15 s of the start (an account added, then the server stops): the first check
+      // would run on a closed database.
+      mail.start();
+      mail.stop();
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(checks).toBe(0);
+      mail.start();
+      vi.advanceTimersByTime(15_000);
+      expect(checks).toBe(1);
+      mail.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('tests the connection, keeps the password on updates and reports errors on the account', async () => {

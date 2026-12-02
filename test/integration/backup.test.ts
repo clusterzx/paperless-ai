@@ -55,8 +55,11 @@ describe('backups over the API', () => {
     expect(s.backups.map((b) => b.name)).toEqual([s.lastSuccess!.file]);
     expect(fs.existsSync(path.join(dir, s.lastSuccess!.file))).toBe(true);
 
-    const first = await h.inject({ method: 'POST', url: '/api/backup/run', headers: { cookie } });
-    const second = await h.inject({ method: 'POST', url: '/api/backup/run', headers: { cookie } });
+    // Both at once, so that the second arrives while the first runs (a small backup is done quickly).
+    const [first, second] = await Promise.all([
+      h.inject({ method: 'POST', url: '/api/backup/run', headers: { cookie } }),
+      h.inject({ method: 'POST', url: '/api/backup/run', headers: { cookie } }),
+    ]);
     expect([first.statusCode, second.statusCode].sort()).toEqual([202, 409]);
     await waitFor(async () => !(await status(h, cookie)).running, 15_000, 50);
     // Recorded in the audit log.
