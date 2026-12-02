@@ -13,6 +13,8 @@
 | OpenAI / OpenAI-compatible / Azure | e.g. `text-embedding-3-small` |
 | None | keyword search only (BM25) – smallest footprint |
 
+**A server of its own for the embeddings:** *Embedding server* and its *API key* (`RAG_EMBEDDING_BASE_URL`, `RAG_EMBEDDING_API_KEY`) send the embeddings somewhere else than the analysis and the chat, e.g. a small embedding model on a second llama.cpp or Ollama next to a large model for the analysis. Empty, the address and key of the AI provider are used. Changing only the server embeds nothing again: the same model gives the same vectors.
+
 Changing the embedding model re-embeds the passages automatically; the keyword search keeps working meanwhile.
 
 ## Embedding prompts

@@ -12,7 +12,7 @@ import { Cron } from 'croner';
 import type { ChatStreamEvent, ChatTurn, RagSource, RagStatus } from '../../shared/api.js';
 import type { AppContext } from '../context.js';
 import type { AppConfig } from '../config/schema.js';
-import { contextBudget, createRemoteEmbeddingClient, embeddingSpec, legacyEmbeddingPrompts } from '../ai/factory.js';
+import { contextBudget, createRemoteEmbeddingClient, embeddingConnection, embeddingSpec, legacyEmbeddingPrompts } from '../ai/factory.js';
 import {
   applyDocumentPrompt,
   applyQueryPrompt,
@@ -214,9 +214,12 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
   }
 
   private async getEmbedder(): Promise<EmbeddingClient | null> {
-    const key = this.embeddingKey(this.cfg);
-    if (key === 'none') return null;
+    if (this.embeddingKey(this.cfg) === 'none') return null;
+    // A remote client also changes with the server it talks to (the stored embeddings do not).
+    const remote = embeddingSpec(this.cfg).provider !== 'local';
+    const key = `${this.embeddingKey(this.cfg)}\n${remote ? embeddingConnection(this.cfg) : ''}`;
     if (this.embedder?.key === key) return this.embedder.client;
+    if (this.embedder) void this.embedder.client.dispose?.();
     const spec = embeddingSpec(this.cfg);
     let client: EmbeddingClient | null;
     if (spec.provider === 'local') {

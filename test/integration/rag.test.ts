@@ -18,7 +18,7 @@ function createConfigOnlyContext(config: DeepPartial<AppConfig>): { ctx: AppCont
     },
   };
 }
-import type { ChatRequestInfo } from '../helpers/mockLlm.js';
+import { MockLlm, type ChatRequestInfo } from '../helpers/mockLlm.js';
 import { RagService } from '../../src/server/rag/service.js';
 import { estimateTokens } from '../../src/server/ai/tokens.js';
 
@@ -108,6 +108,28 @@ describe('RAG with embeddings (hybrid search)', () => {
     expect(inputs.find((t) => t.includes('City Power electricity'))).toBe(
       'Title: Electricity bill | From: City Power | Type: Invoice | Date: 2024-03-31 | Tags: Energy\nCity Power electricity invoice. Total amount 89.50 EUR for the consumption in March 2024.',
     );
+  });
+
+  it('sends the embeddings to a server of their own when one is set, without embedding again', async () => {
+    const embedServer = await new MockLlm().start();
+    try {
+      const before = h.rag.status().embedded;
+      h.llm.clearRequests();
+      h.ctx.config.update({ rag: { embeddingUrl: embedServer.openaiUrl, embeddingApiKey: 'sk-embed-only' } });
+      // The next question goes to the new server at once, with its key; the answer still to the AI provider.
+      expect((await search(h, { query: 'electricity bill' })).sources[0].documentId).toBe(1);
+      const req = embedServer.embeddingRequests()[0];
+      expect(req).toMatchObject({ path: '/v1/embeddings', body: { model: 'mock-embed' } });
+      expect(req.headers.authorization).toBe('Bearer sk-embed-only');
+      expect(h.llm.embeddingRequests()).toHaveLength(0);
+      // Same model, same vectors: nothing is embedded again.
+      await h.rag.sync();
+      expect(h.rag.status().embedded).toBe(before);
+      expect(embedServer.embeddingRequests()).toHaveLength(1);
+    } finally {
+      h.ctx.config.update({ rag: { embeddingUrl: '', embeddingApiKey: '' } });
+      await embedServer.close();
+    }
   });
 
   it('finds documents by keyword', async () => {

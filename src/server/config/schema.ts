@@ -415,6 +415,12 @@ export const configSchema = z.object({
       /** Empty = provider default. */
       embeddingModel: str(),
       /**
+       * A server of its own for the embeddings (e.g. a small model on another llama.cpp or Ollama).
+       * Empty = the address of the AI provider; the key likewise.
+       */
+      embeddingUrl: str(),
+      embeddingApiKey: str(),
+      /**
        * Prompts in front of questions / passages when embedding ({query}, {text}, {title}). Empty =
        * automatic for the model. Not trimmed: a prefix such as "query: " needs its space.
        */
@@ -562,6 +568,7 @@ export const SECRET_PATHS = [
   'archive.builtin.mailOAuth.microsoft.clientSecret',
   'archive.builtin.mailOAuth.google.clientSecret',
   'ocr.vision.apiKey',
+  'rag.embeddingApiKey',
 ] as const;
 
 export const SECRET_MASK = '••••••••';
