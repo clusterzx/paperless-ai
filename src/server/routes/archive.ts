@@ -514,7 +514,7 @@ export const archiveRoutes =
       rules: z.array(mailRule).max(50).default([]),
       after: z.enum(['seen', 'move', 'delete', 'leave']).default('seen'),
       afterFolder: z.string().trim().max(300).nullable().default(null),
-      /** Gmail: a label added to processed messages, besides `after`. */
+      /** A label (Gmail) or IMAP keyword added to processed messages, besides `after`. */
       afterLabel: z.string().trim().max(300).nullable().default(null),
       enabled: z.boolean().default(true),
       skipExisting: z.boolean().default(false),

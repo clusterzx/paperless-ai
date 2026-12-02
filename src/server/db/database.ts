@@ -628,9 +628,12 @@ const MIGRATIONS: Migration[] = [
   },
   {
     version: 27,
-    name: 'e-mail intake: Gmail label for processed messages',
-    // Added besides what `after` does (Gmail's X-GM-LABELS); NULL: none.
-    up: (db) => db.exec('ALTER TABLE intake_mail_accounts ADD COLUMN after_label TEXT'),
+    name: 'e-mail intake: label or keyword for processed messages',
+    up: (db) =>
+      db.exec(`
+        -- a label (Gmail) or IMAP keyword added to processed messages, besides "after"; NULL: none
+        ALTER TABLE intake_mail_accounts ADD COLUMN after_label TEXT;
+      `),
   },
 ];
 

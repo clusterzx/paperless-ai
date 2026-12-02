@@ -923,7 +923,7 @@ export interface MailAccountInfo {
   /** What happens to a processed message: marked read, moved, deleted – or left untouched (unread). */
   after: 'seen' | 'move' | 'delete' | 'leave';
   afterFolder: string | null;
-  /** Gmail: a label added to processed messages, besides `after`. */
+  /** A label (Gmail) or IMAP keyword added to processed messages, besides `after`. */
   afterLabel: string | null;
   enabled: boolean;
   /** The first check skips the messages already in the folders. */
