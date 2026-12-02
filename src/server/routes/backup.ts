@@ -87,9 +87,11 @@ export const backupRoutes =
       },
       async (req) => {
         fresh();
-        const file = path.join(backupDir(ctx), req.body.name);
-        if (!fs.existsSync(file)) throw new HttpProblem(404, 'This backup is not in the backup folder');
-        const staged = await stage(file, req.body.password);
+        // The file as the folder lists it: only a backup that is there, never a path from the request.
+        const dir = backupDir(ctx);
+        const found = (await listBackups(dir)).find((b) => b.name === req.body.name);
+        if (!found) throw new HttpProblem(404, 'This backup is not in the backup folder');
+        const staged = await stage(path.join(dir, found.name), req.body.password);
         audit(ctx, req.access, 'backup.restore_prepared', req.body.name);
         return restored(staged);
       },

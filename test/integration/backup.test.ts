@@ -128,6 +128,7 @@ describe('restoring in the setup', () => {
 
     // Only names of backup files: nothing else of the server.
     expect((await fresh.inject({ method: 'POST', url: '/api/setup/restore', payload: { name: '../config.json' } })).statusCode).toBe(400);
+    expect((await fresh.inject({ method: 'POST', url: '/api/setup/restore', payload: { name: 'paperless-ai-backup-20200101-000000.tar' } })).statusCode).toBe(404);
     const noPassword = await fresh.inject({ method: 'POST', url: '/api/setup/restore', payload: { name: s.lastSuccess!.file } });
     expect(noPassword.statusCode).toBe(400);
     expect(noPassword.json()).toMatchObject({ details: { code: 'backup_password' } });
