@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import type { ActivityItem, DocumentNote } from '../../shared/api.js';
 import type { AppContext } from '../context.js';
 import type { AppConfig } from '../config/schema.js';
-import { canEdit, canRead, hasScope, readableLibraries, roleIn, userIdOf, type AccessScope } from '../access/scope.js';
+import { canEdit, canRead, editableLibraries, hasScope, readableLibraries, roleIn, userIdOf, type AccessScope } from '../access/scope.js';
 import {
   ArchiveError,
   forbidden,
@@ -276,11 +276,7 @@ export class LocalBackend implements DocumentBackend {
 
   /** Ids of the libraries the scope can add documents to (oldest first); null = all. */
   writableLibraries(scope: AccessScope): number[] | null {
-    if (!scope.libraries) return null;
-    return [...scope.libraries.entries()]
-      .filter(([, role]) => role !== 'viewer')
-      .map(([id]) => id)
-      .sort((a, b) => a - b);
+    return editableLibraries(scope)?.sort((a, b) => a - b) ?? null;
   }
 
   /**

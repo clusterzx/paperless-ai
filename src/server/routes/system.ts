@@ -29,6 +29,7 @@ import { logBuffer, logger, type LogEntry } from '../logger.js';
 import { storedPaperlessToken, testAiConnection, testPaperlessConnection, withoutMaskedSecrets } from './connectionTests.js';
 import { avatarUrl } from '../avatars.js';
 import { trimEnd } from '../util/trim.js';
+import { editableLibraries, type AccessScope } from '../access/scope.js';
 
 const log = logger.child({ module: 'auth' });
 let dummy: Promise<string> | null = null;
@@ -70,7 +71,7 @@ export const systemRoutes =
             : undefined,
         version: ctx.version,
         features: { rag: ctx.cfg.rag.enabled, calendar: ctx.cfg.processing.functions.events },
-        archive: archiveInfo(ctx),
+        archive: archiveInfo(ctx, req.access ?? undefined),
         login: {
           password: passwordLoginAllowed(ctx.cfg),
           sso: oidcUsable(ctx.cfg) ? ctx.cfg.auth.oidc.buttonLabel || 'Sign in with SSO' : null,
@@ -404,8 +405,11 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
-/** Archive mode and capabilities for the UI; null while the archive is not configured. */
-export function archiveInfo(ctx: AppContext): ArchiveInfo | null {
+/**
+ * Archive mode and capabilities for the UI; null while the archive is not configured. With the
+ * caller's scope, the list of share links only for those who may change a library.
+ */
+export function archiveInfo(ctx: AppContext, scope?: AccessScope): ArchiveInfo | null {
   if (!ctx.archiveConfigured()) return null;
   try {
     const backend = ctx.archive();
@@ -421,7 +425,7 @@ export function archiveInfo(ctx: AppContext): ArchiveInfo | null {
       trashUrl,
       officeDocuments,
       shareLinks,
-      shareLinkList: backend.kind === 'builtin',
+      shareLinkList: backend.kind === 'builtin' && (!scope || editableLibraries(scope)?.length !== 0),
     };
   } catch {
     return null;

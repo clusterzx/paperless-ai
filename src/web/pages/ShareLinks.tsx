@@ -1,8 +1,8 @@
 /**
  * All share links (built-in archive): which documents anyone with the link can open, in the
- * libraries the user may change – to copy a link again or revoke the ones no longer needed.
+ * libraries the user may change, to copy a link again or revoke the ones no longer needed.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'wouter';
 import { Copy, Link2, Trash2 } from 'lucide-react';
 import type { ShareLinkListResponse } from '@shared/api';
@@ -12,6 +12,7 @@ import { ShareLinkMeta, useShareLinkActions } from '../components/shareLinks';
 import { errorMessage, get } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { t } from '../lib/i18n';
+import { useSession } from '../lib/session';
 
 type Status = 'active' | 'ended' | 'all';
 
@@ -19,8 +20,12 @@ const EXPIRED: Record<Status, string> = { active: '&expired=false', ended: '&exp
 
 export default function ShareLinksPage() {
   const toast = useToast();
+  const { session } = useSession();
   const { copy, revoke } = useShareLinkActions();
   const [status, setStatus] = useState<Status>('active');
+  // The filter a "Load more" was started for: its answer is dropped when the filter changed meanwhile.
+  const current = useRef(status);
+  current.current = status;
   const [loadingMore, setLoadingMore] = useState(false);
   const url = (cursor?: string) => `/api/share-links?limit=50${EXPIRED[status]}${cursor ? `&cursor=${cursor}` : ''}`;
   const links = useAsync((signal) => get<ShareLinkListResponse>(url(), signal), [status]);
@@ -28,9 +33,11 @@ export default function ShareLinksPage() {
 
   const loadMore = async () => {
     if (!data?.nextCursor) return;
+    const forStatus = status;
     setLoadingMore(true);
     try {
       const next = await get<ShareLinkListResponse>(url(data.nextCursor));
+      if (current.current !== forStatus) return;
       links.setData((d) => d && { count: next.count, results: [...d.results, ...next.results], nextCursor: next.nextCursor });
     } catch (err) {
       toast.error(errorMessage(err));
@@ -44,7 +51,7 @@ export default function ShareLinksPage() {
       <PageHeader
         title={t('Share links')}
         description={t(
-          'Documents anyone with the link can open – without an account – in the libraries you can change. Revoke links that are no longer needed.',
+          'Documents anyone with the link can open, without an account, in the libraries you can change. Revoke links that are no longer needed.',
         )}
         actions={
           <Select aria-label={t('Show')} value={status} onChange={(e) => setStatus(e.target.value as Status)} className="w-40">
@@ -54,6 +61,11 @@ export default function ShareLinksPage() {
           </Select>
         }
       />
+      {session?.archive?.shareLinks === false && (
+        <Alert tone="warn" className="mb-4">
+          {t('Share links are switched off (Settings → Archive): none of these links opens until they are switched on again.')}
+        </Alert>
+      )}
       {links.error && <Alert tone="danger">{links.error}</Alert>}
       {!data ? (
         <Skeleton className="h-48 rounded-2xl" />
@@ -70,7 +82,7 @@ export default function ShareLinksPage() {
               <li key={l.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
                 <div className="min-w-0 flex-1">
                   <Link href={`/documents/${l.documentId}`} className="block truncate font-medium hover:underline">
-                    {l.documentTitle}
+                    {l.documentTitle || t('Document {id}', { id: l.documentId })}
                   </Link>
                   <input
                     readOnly

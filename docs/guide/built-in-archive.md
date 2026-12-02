@@ -16,7 +16,7 @@ Files are stored content-addressed in `data/library` – or on another disk with
 
 ## Share links
 
-*Share* on the document page (editors of the library) gives a document to someone without an account: a secret address `https://<your address>/share/<random>` that opens the file – the PDF as shown, or the original file. The link ends after 1, 7, 30 days or a year, or stays valid until it is revoked. The dialog lists the links of the document with how often each was opened; *Revoke* stops one at once. *Share links* in the menu (under *Inbox*) lists the links of all documents in the libraries you can change – active, ended or all – to copy or revoke them without opening each document.
+*Share* on the document page (editors of the library) gives a document to someone without an account: a secret address `https://<your address>/share/<random>` that opens the file: the PDF as shown, or the original file. The link ends after 1, 7, 30 days or a year, or stays valid until it is revoked. The dialog lists the links of the document with how often each was opened; *Revoke* stops one at once. *Share links* in the menu (under *Inbox*, for those who can change a library) lists the links of all documents in the libraries you can change (active, ended or all), to copy or revoke them without opening each document.
 
 - A link works only while the document exists (not in the trash) and *Settings → Archive → Share links* is on – switching it off stops every link (`PAPERLESS_AI_SHARE_LINKS=false`).
 - Whoever has the address can open the document: send it only to the person it is meant for. The address cannot be guessed (32 random bytes); requests are limited to 60 per minute and address. Creating and revoking are recorded in the audit log.
