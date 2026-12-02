@@ -657,6 +657,32 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     expect(inbox.get(photoOnly)!.flags.has('\\Seen')).toBe(false);
   });
 
+  it('stores the e-mail itself when the rule takes no attachment of it and asks for that', async () => {
+    const lib = local().ensureDefaultLibrary();
+    const photo = await image(1280, 960, 'jpeg');
+    const photoOnly = imap.add(
+      message({
+        from: 'kim@example.com',
+        subject: 'Nur Fotos',
+        attachments: [{ name: 'IMG_2000.jpg', data: photo, type: 'image/jpeg' }],
+      }),
+    );
+    const account = await createAccount(lib, {
+      after: 'seen',
+      rules: [{ attachmentNames: ['*.pdf'], storeMail: 'no_attachments' }],
+    });
+    expect(await check(account.id)).toMatchObject({ messages: 1, stored: 1, errors: [] });
+    const files = (
+      h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail'").all() as {
+        original_filename: string;
+      }[]
+    ).map((d) => d.original_filename);
+    // The photo does not match the rule: the message counts as one without attachments.
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/\.eml$/);
+    expect(imap.folders.get('INBOX')!.messages.get(photoOnly)!.flags.has('\\Seen')).toBe(true);
+  });
+
   it('leaves messages untouched when asked – unread, in their folder – and reads each one once', async () => {
     const lib = local().ensureDefaultLibrary();
     const first = imap.add(

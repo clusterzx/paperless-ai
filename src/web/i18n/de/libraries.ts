@@ -145,6 +145,7 @@ const de: Record<string, string> = {
   'Remove rule': 'Regel entfernen',
   'Tags for these documents': 'Tags für diese Dokumente',
   'Only attachments named like *.pdf': 'Nur Anhänge mit Namen wie *.pdf',
+  'Attachment file names': 'Dateinamen der Anhänge',
   'What is stored': 'Was gespeichert wird',
   'the attachments': 'die Anhänge',
   'the attachments – or the e-mail when it has none': 'die Anhänge – oder die E-Mail, wenn sie keine hat',

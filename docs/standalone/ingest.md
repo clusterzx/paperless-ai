@@ -243,8 +243,8 @@ Behaviour:
   the Message-ID, which is missing or reused by some senders); a rebuilt folder is read again
   without duplicates.
 * Rules: sender / subject contains → tags, "store only" (no analysis), ignore, and another
-  library ("into Family") – one mailbox for several libraries. A rule can take only the
-  attachments with certain file names (`attachmentNames`: `*.pdf`, `scan*` – `*` and `?`, case
+  library ("into Family"), so one mailbox serves several libraries. A rule can take only the
+  attachments with certain file names (`attachmentNames`: `*.pdf`, `scan*`, with `*` and `?`, case
   does not matter), as Paperless-ngx's attachment filter: the others count as no documents, so
   with `storeMail` "only without attachments" the e-mail itself is stored instead. One account
   per mailbox (server + user name): a second account would take the messages away from the
