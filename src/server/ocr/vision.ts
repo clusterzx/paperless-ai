@@ -9,6 +9,7 @@
  * text with invented or "corrected" numbers; the check keeps a better text that is already there).
  */
 import type { AppConfig } from '../config/schema.js';
+import { ollamaContextSize } from '../ai/factory.js';
 import { HttpError, request } from '../util/http.js';
 import { renderPages, type RenderOptions } from './render.js';
 import type { OcrEngine, OcrProgress, OcrResult } from './runner.js';
@@ -25,15 +26,36 @@ export type VisionSettings = AppConfig['ocr']['vision'];
 export const DEFAULT_VISION_PROMPT =
   'Transcribe all text on this page exactly as it is written, in reading order. Keep the original language, numbers, dates and line breaks. Do not translate, correct, summarise or explain anything. Output only the text.';
 
-/** Most text a page may produce (tokens). */
-const MAX_TOKENS = 8192;
-/**
- * Context of a page request on Ollama: the image (a few thousand tokens), the instruction and the
- * text. Without it Ollama takes its default (often 4096) and silently cuts off dense pages.
- */
-const OLLAMA_NUM_CTX = 16_384;
+/** Most text a page may produce (tokens); a dense A4 page needs less than 3,000. */
+const MAX_TOKENS = 4096;
 /** The automatic size reduction stops here: below it, ordinary print gets hard to read. */
 const MIN_SIDE = 1000;
+
+/**
+ * Context (num_ctx) of the page requests on Ollama for pages of at most `side` px: the image of an
+ * A4 page that large (about one token per 28 × 28 px, as glm-ocr and Qwen-VL count), the
+ * instruction and 3,072 tokens of text, rounded up to 2,048. Without it Ollama takes its default
+ * (often 4096) and cuts off dense pages; much more only costs GPU memory. It follows the size limit,
+ * not the size of each page: a different num_ctx makes Ollama load the model again.
+ */
+export function visionContext(side: number): number {
+  const imageTokens = Math.ceil((side * Math.round(side / Math.SQRT2)) / 784);
+  return Math.ceil((imageTokens + 300 + 3072) / 2048) * 2048;
+}
+
+/**
+ * The fixed num_ctx of the analysis when it uses the same model on the same Ollama server (else 0):
+ * the page requests then take it, so that Ollama does not load the model again for every switch.
+ */
+export function sharedOllamaContext(ai: AppConfig['ai'], v: VisionSettings): number {
+  const server = (url: string) =>
+    base(url)
+      .replace(/\/api$/, '')
+      .toLowerCase();
+  if (v.provider !== 'ollama' || ai.provider !== 'ollama') return 0;
+  if (server(ai.ollama.url) !== server(v.url) || ai.ollama.model.trim() !== v.model.trim()) return 0;
+  return ollamaContextSize(ai);
+}
 
 /** The model ran out of memory on a page or gave no complete answer: a smaller image may work. */
 export class PageTooLargeError extends Error {}
@@ -41,6 +63,9 @@ export class PageTooLargeError extends Error {}
 /** Errors of a server whose GPU had too little memory for the image (Ollama, llama.cpp, vLLM). */
 const OUT_OF_MEMORY =
   /out of memory|cudaMalloc|failed to allocate|insufficient memory|OutOfMemory|runner process has terminated|unexpectedly stopped/i;
+/** Errors of an OpenAI-compatible server whose context is too small for the request (vLLM, llama.cpp). */
+const CONTEXT_TOO_SMALL =
+  /maximum context length|exceeds? the (?:available )?context|exceed_context_size|context (?:length|size|window) (?:is |was )?exceeded|prompt is too long|too many tokens/i;
 
 /** The model's answer without Markdown fences and a leading "Here is the text:". */
 export function cleanVisionText(raw: string): string {
@@ -74,20 +99,33 @@ export function base(url: string): string {
 
 /**
  * Parameters an OpenAI-compatible server refused for a model, per address and model: OpenAI's
- * reasoning models take no temperature but the default and want max_completion_tokens.
+ * reasoning models take no temperature but the default and want max_completion_tokens; a server
+ * with a small context (vLLM, llama.cpp) refuses a token limit that does not fit next to the image.
  */
-const refused = new Map<string, { temperature?: boolean; maxTokens?: boolean }>();
+const refused = new Map<string, { temperature?: boolean; maxTokens?: boolean; noLimit?: boolean }>();
 
-function refusedParameter(err: unknown): 'temperature' | 'maxTokens' | null {
+const errorText = (err: HttpError) =>
+  `${err.message} ${typeof err.body === 'string' ? err.body : JSON.stringify(err.body ?? '')}`;
+
+function refusedParameter(err: unknown): 'temperature' | 'maxTokens' | 'noLimit' | null {
   if (!(err instanceof HttpError) || err.status !== 400) return null;
-  const text = `${err.message} ${typeof err.body === 'string' ? err.body : JSON.stringify(err.body ?? '')}`;
+  const text = errorText(err);
+  if (CONTEXT_TOO_SMALL.test(text)) return 'noLimit';
   if (/max_tokens/.test(text)) return 'maxTokens';
   if (/temperature/.test(text)) return 'temperature';
   return null;
 }
 
-/** Read the text of one page image (PNG, base64) with the model. */
-export async function readPageImage(v: VisionSettings, pngBase64: string, signal?: AbortSignal): Promise<string> {
+/**
+ * Read the text of one page image (PNG, base64) with the model. `numCtx`: the context of the
+ * requests on Ollama (see visionContext).
+ */
+export async function readPageImage(
+  v: VisionSettings,
+  pngBase64: string,
+  signal?: AbortSignal,
+  numCtx = visionContext(v.maxSide),
+): Promise<string> {
   if (!v.url.trim() || !v.model.trim())
     throw new Error('The vision model for OCR is not set up (address and model, Settings → OCR)');
   const prompt = v.prompt.trim() || DEFAULT_VISION_PROMPT;
@@ -102,7 +140,7 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
             model: v.model.trim(),
             stream: false,
             messages: [{ role: 'user', content: prompt, images: [pngBase64] }],
-            options: { temperature: v.temperature, num_predict: MAX_TOKENS, num_ctx: OLLAMA_NUM_CTX },
+            options: { temperature: v.temperature, num_predict: MAX_TOKENS, num_ctx: numCtx },
           },
           timeoutMs,
           signal,
@@ -126,7 +164,7 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
           body: {
             model: v.model.trim(),
             ...(skip.temperature ? {} : { temperature: v.temperature }),
-            ...(skip.maxTokens ? { max_completion_tokens: MAX_TOKENS } : { max_tokens: MAX_TOKENS }),
+            ...(skip.noLimit ? {} : skip.maxTokens ? { max_completion_tokens: MAX_TOKENS } : { max_tokens: MAX_TOKENS }),
             messages: [
               {
                 role: 'user',
@@ -143,7 +181,15 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
         break;
       } catch (err) {
         const param = refusedParameter(err);
-        if (!param || skip[param] || attempt >= 2) throw err;
+        // Without a token limit the context is still too small: the image is too large for it.
+        if (param === 'noLimit' && skip.noLimit)
+          throw new PageTooLargeError(
+            `The page needs more context than the server has: ${(err as Error).message.slice(0, 200)}`,
+            {
+              cause: err,
+            },
+          );
+        if (!param || skip[param] || attempt >= 3) throw err;
         refused.set(key, { ...skip, [param]: true });
       }
     }
@@ -152,7 +198,7 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
     const content = res?.choices?.[0]?.message?.content;
     return cleanVisionText(Array.isArray(content) ? content.map((c) => c.text ?? '').join('') : (content ?? ''));
   } catch (err) {
-    if (err instanceof HttpError && err.status >= 500 && OUT_OF_MEMORY.test(`${err.message} ${JSON.stringify(err.body ?? '')}`)) {
+    if (err instanceof HttpError && err.status >= 500 && OUT_OF_MEMORY.test(errorText(err))) {
       throw new PageTooLargeError(`The model ran out of memory on the page: ${err.message.slice(0, 200)}`, { cause: err });
     }
     if (err instanceof HttpError && err.timedOut) {
@@ -174,7 +220,17 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
 const fittingSide = new Map<string, number>();
 
 export class VisionOcrEngine implements OcrEngine {
-  constructor(private readonly settings: VisionSettings) {}
+  /** `sharedContext`: the num_ctx of the analysis on the same model and server (see sharedOllamaContext). */
+  constructor(
+    private readonly settings: VisionSettings,
+    private readonly sharedContext = 0,
+  ) {}
+
+  /** The context of the page requests for pages of at most `side` px. */
+  private contextFor(side: number): number {
+    const needed = visionContext(side);
+    return this.sharedContext >= needed ? this.sharedContext : needed;
+  }
 
   get provider(): string {
     return this.settings.model.trim() || 'vision';
@@ -194,7 +250,8 @@ export class VisionOcrEngine implements OcrEngine {
     for (;;) {
       const png = await toPng(image, side);
       try {
-        return { text: await readPageImage(this.settings, png.data, signal), width: png.width, height: png.height };
+        const text = await readPageImage(this.settings, png.data, signal, this.contextFor(side));
+        return { text, width: png.width, height: png.height };
       } catch (err) {
         if (!(err instanceof PageTooLargeError)) throw err;
         const sent = Math.max(png.width, png.height);
@@ -270,7 +327,7 @@ const TEST_LINES = [
  */
 export async function testVision(
   v: VisionSettings,
-  opts: { dpi: number },
+  opts: { dpi: number; sharedContext?: number },
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; message: string; text?: string; ms?: number }> {
   const { PDFDocument, StandardFonts } = await import('pdf-lib');
@@ -280,7 +337,8 @@ export async function testVision(
   TEST_LINES.forEach((line, i) => page.drawText(line, { x: 60, y: 770 - i * 24, size: i === 0 ? 16 : 12, font }));
   const started = Date.now();
   try {
-    const res = await new VisionOcrEngine(v).run(await doc.save(), { dpi: opts.dpi, maxPages: 1 }, undefined, signal);
+    const engine = new VisionOcrEngine(v, opts.sharedContext);
+    const res = await engine.run(await doc.save(), { dpi: opts.dpi, maxPages: 1 }, undefined, signal);
     const { text, width, height } = res.pages[0];
     const ms = Date.now() - started;
     const ok = text.includes('4711') && /1\.234,56/.test(text);

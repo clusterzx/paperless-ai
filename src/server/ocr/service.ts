@@ -21,7 +21,7 @@ import { ocrAvailable, OcrWorkerEngine, type OcrEngine, type OcrProgress, type O
 import { kindOf } from '../../shared/fileTypes.js';
 import { LocalBackend } from '../archive/backend.js';
 import { makeSearchablePdf } from './searchablePdf.js';
-import { VisionOcrEngine } from './vision.js';
+import { sharedOllamaContext, VisionOcrEngine } from './vision.js';
 
 const log = logger.child({ module: 'ocr' });
 
@@ -85,7 +85,8 @@ export class OcrService {
 
   /** What reads the documents: PaddleOCR, or the vision model of the settings (#1055). */
   private documentEngine(): OcrEngine {
-    return this.cfg.engine === 'vision' ? new VisionOcrEngine(this.cfg.vision) : this.getEngine();
+    if (this.cfg.engine !== 'vision') return this.getEngine();
+    return new VisionOcrEngine(this.cfg.vision, sharedOllamaContext(this.ctx.cfg.ai, this.cfg.vision));
   }
 
   /** The documents can be read: a vision model only needs the page rendering (PDFium, sharp), not the OCR models. */
