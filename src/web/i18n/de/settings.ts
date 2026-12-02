@@ -493,6 +493,8 @@ const de: Record<string, string> = {
   'Support on {name}': 'Auf {name} unterstützen',
   '“Maybe later” hides this for {n} days. You can find it again in the account menu.':
     '„Vielleicht später“ blendet das für {n} Tage aus. Du findest es jederzeit im Kontomenü wieder.',
+  'Longest time Ollama may stay silent (loading the model, reading the document). A model that keeps answering is not cut off.':
+    'Längste Zeit, die Ollama nichts sendet (Modell laden, Dokument lesen). Ein Modell, das weiter antwortet, wird nicht abgebrochen.',
 };
 
 export default de;

@@ -276,13 +276,19 @@ function Diagnostics() {
       {ocr.data && (
         <Card title="OCR" icon={<ScanText className="size-4" />} bodyClassName="flex flex-wrap gap-x-6 gap-y-1 px-5 py-4 text-sm">
           <span>{tr('Enabled: {value}', { value: <b className="font-medium">{ocr.data.enabled ? t('yes') : t('no')}</b> })}</span>
-          <span>{tr('Model: {model}', { model: <b className="font-medium">{ocr.data.model.label}</b> })}</span>
-          <span>
-            {tr('Device: {device}', {
-              device: <b className="font-medium">{ocr.data.provider ? ocr.data.provider.toUpperCase() : t('not loaded')}</b>,
-            })}
-          </span>
-          {ocr.data.model.note && <span className="basis-full text-warn">{ocr.data.model.note}</span>}
+          {ocr.data.engine === 'vision' ? (
+            <span>{tr('Vision model: {model}', { model: <b className="font-medium">{ocr.data.provider ?? '…'}</b> })}</span>
+          ) : (
+            <>
+              <span>{tr('Model: {model}', { model: <b className="font-medium">{ocr.data.model.label}</b> })}</span>
+              <span>
+                {tr('Device: {device}', {
+                  device: <b className="font-medium">{ocr.data.provider ? ocr.data.provider.toUpperCase() : t('not loaded')}</b>,
+                })}
+              </span>
+              {ocr.data.model.note && <span className="basis-full text-warn">{ocr.data.model.note}</span>}
+            </>
+          )}
         </Card>
       )}
       <Card
