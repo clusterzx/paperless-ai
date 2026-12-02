@@ -24,6 +24,7 @@ const DocumentPage = lazy(() => import('./pages/Document'));
 const InboxPage = lazy(() => import('./pages/Inbox'));
 const MetadataPage = lazy(() => import('./pages/Metadata'));
 const TrashPage = lazy(() => import('./pages/Trash'));
+const ShareLinksPage = lazy(() => import('./pages/ShareLinks'));
 const LibrariesPage = lazy(() => import('./pages/Libraries'));
 const WorkflowsPage = lazy(() => import('./pages/Workflows'));
 const MigrationPage = lazy(() => import('./pages/Migration'));
@@ -122,6 +123,7 @@ function Routes() {
             <Route path="/inbox" component={InboxPage} />
             <Route path="/metadata" component={MetadataPage} />
             <Route path="/trash" component={TrashPage} />
+            <Route path="/share-links" component={ShareLinksPage} />
             <Route path="/libraries" component={LibrariesPage} />
             <Route path="/workflows" component={WorkflowsPage} />
             <Route path="/workflows/:id" component={WorkflowsPage} />

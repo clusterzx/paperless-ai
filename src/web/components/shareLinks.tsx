@@ -1,6 +1,7 @@
 /**
  * Share links of a document (built-in archive): a secret, public address for people without an
- * account – ending after a time or valid until revoked.
+ * account – ending after a time or valid until revoked. The modal of a document, and the parts the
+ * overview of all links (pages/ShareLinks.tsx) shares with it.
  */
 import { useState } from 'react';
 import { Copy, Link2, Trash2 } from 'lucide-react';
@@ -19,18 +20,66 @@ const LIFETIMES = [
   { value: '', label: t('Until revoked') },
 ];
 
-export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () => void }) {
+/** Copy a link, and revoke one after asking (true once it is revoked). */
+export function useShareLinkActions() {
   const toast = useToast();
   const confirm = useConfirm();
-  const links = useAsync((signal) => get<ShareLinkInfo[]>(`/api/documents/${doc.id}/share-links`, signal), [doc.id]);
-  const [days, setDays] = useState('7');
-  const [fileVersion, setFileVersion] = useState<'archive' | 'original'>('archive');
-  const [busy, setBusy] = useState(false);
   const copy = (url: string) =>
     navigator.clipboard.writeText(url).then(
       () => toast.success(t('Link copied')),
       () => toast.error(t('Copying failed – select the link and copy it by hand')),
     );
+  const revoke = async (l: ShareLinkInfo): Promise<boolean> => {
+    if (
+      !(await confirm({
+        title: t('Revoke this link?'),
+        message: t('Whoever has it can no longer open the document.'),
+        confirmLabel: t('Revoke'),
+        danger: true,
+      }))
+    )
+      return false;
+    try {
+      await del(`/api/share-links/${l.id}`);
+      return true;
+    } catch (err) {
+      toast.error(errorMessage(err));
+      return false;
+    }
+  };
+  return { copy, revoke };
+}
+
+/** Until when a link works, which file it serves, how often it was opened and by whom it was made. */
+export function ShareLinkMeta({ link: l }: { link: ShareLinkInfo }) {
+  return (
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+      {l.expired ? (
+        <Badge tone="danger">{t('ended')}</Badge>
+      ) : l.expiresAt ? (
+        <span>{t('until {date}', { date: formatDate(l.expiresAt, true) })}</span>
+      ) : (
+        <span>{t('until revoked')}</span>
+      )}
+      {l.fileVersion === 'original' && <span>· {t('original file')}</span>}
+      <span>
+        ·{' '}
+        {l.lastAccessAt
+          ? t('opened {n}×, last {date}', { n: l.downloads, date: formatDate(l.lastAccessAt, true) })
+          : t('opened {n}×', { n: l.downloads })}
+      </span>
+      {l.createdBy && <span>· {t('by {name}', { name: l.createdBy })}</span>}
+    </div>
+  );
+}
+
+export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () => void }) {
+  const toast = useToast();
+  const { copy, revoke } = useShareLinkActions();
+  const links = useAsync((signal) => get<ShareLinkInfo[]>(`/api/documents/${doc.id}/share-links`, signal), [doc.id]);
+  const [days, setDays] = useState('7');
+  const [fileVersion, setFileVersion] = useState<'archive' | 'original'>('archive');
+  const [busy, setBusy] = useState(false);
   const create = async () => {
     setBusy(true);
     try {
@@ -44,23 +93,6 @@ export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () 
       toast.error(errorMessage(err));
     } finally {
       setBusy(false);
-    }
-  };
-  const revoke = async (l: ShareLinkInfo) => {
-    if (
-      !(await confirm({
-        title: t('Revoke this link?'),
-        message: t('Whoever has it can no longer open the document.'),
-        confirmLabel: t('Revoke'),
-        danger: true,
-      }))
-    )
-      return;
-    try {
-      await del(`/api/share-links/${l.id}`);
-      links.setData((links.data ?? []).filter((x) => x.id !== l.id));
-    } catch (err) {
-      toast.error(errorMessage(err));
     }
   };
   return (
@@ -109,28 +141,17 @@ export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () 
                     onFocus={(e) => e.target.select()}
                     className="w-full truncate bg-transparent font-mono text-xs text-fg outline-none"
                   />
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted">
-                    {l.expired ? (
-                      <Badge tone="danger">{t('ended')}</Badge>
-                    ) : l.expiresAt ? (
-                      <span>{t('until {date}', { date: formatDate(l.expiresAt, true) })}</span>
-                    ) : (
-                      <span>{t('until revoked')}</span>
-                    )}
-                    {l.fileVersion === 'original' && <span>· {t('original file')}</span>}
-                    <span>
-                      ·{' '}
-                      {l.lastAccessAt
-                        ? t('opened {n}×, last {date}', { n: l.downloads, date: formatDate(l.lastAccessAt, true) })
-                        : t('opened {n}×', { n: l.downloads })}
-                    </span>
-                    {l.createdBy && <span>· {t('by {name}', { name: l.createdBy })}</span>}
-                  </div>
+                  <ShareLinkMeta link={l} />
                 </div>
                 <IconButton label={t('Copy link')} onClick={() => void copy(l.url)} disabled={l.expired}>
                   <Copy className="size-4" />
                 </IconButton>
-                <IconButton label={t('Revoke link')} onClick={() => void revoke(l)}>
+                <IconButton
+                  label={t('Revoke link')}
+                  onClick={async () => {
+                    if (await revoke(l)) links.setData((d) => (d ?? []).filter((x) => x.id !== l.id));
+                  }}
+                >
                   <Trash2 className="size-4" />
                 </IconButton>
               </li>

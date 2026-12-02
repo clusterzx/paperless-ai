@@ -88,6 +88,15 @@ const de: Record<string, string> = {
   'Copy link': 'Link kopieren',
   'Revoke link': 'Link widerrufen',
 
+  // pages/ShareLinks.tsx
+  'Documents anyone with the link can open – without an account – in the libraries you can change. Revoke links that are no longer needed.':
+    'Dokumente, die jeder mit dem Link öffnen kann – ohne Konto –, in den Bibliotheken, die du ändern darfst. Widerrufe Links, die nicht mehr gebraucht werden.',
+  Active: 'Aktiv',
+  Ended: 'Abgelaufen',
+  'No share links': 'Keine Freigabelinks',
+  '{n} link(s)': '{n} Link(s)',
+  'Load more': 'Mehr laden',
+
   // components/customFieldInput.tsx
   'Currency of {name}': 'Währung von {name}',
 
