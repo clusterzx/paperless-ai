@@ -34,6 +34,8 @@ export class BlobStore {
   readonly thumbsDir: string;
   readonly tmpDir: string;
 
+  private holds = 0;
+
   constructor(readonly root: string) {
     this.blobsDir = path.join(root, 'blobs');
     this.thumbsDir = path.join(root, 'thumbs');
@@ -152,7 +154,25 @@ export class BlobStore {
     }
   }
 
+  /**
+   * A backup copies the files a snapshot of the database knows: while one holds the store, no file
+   * is removed (the next cleanup does it).
+   */
+  hold(): () => void {
+    this.holds++;
+    let released = false;
+    return () => {
+      if (!released) this.holds--;
+      released = true;
+    };
+  }
+
+  get held(): boolean {
+    return this.holds > 0;
+  }
+
   async remove(sha256: string): Promise<void> {
+    if (this.held) return;
     const file = this.pathOf(sha256);
     await fsp.chmod(file, 0o640).catch(() => undefined);
     await fsp.rm(file, { force: true });
@@ -196,6 +216,7 @@ export class BlobStore {
   async gc(known: (sha256: string) => boolean, minAgeMs = 3_600_000): Promise<{ orphans: number; tmp: number }> {
     let orphans = 0;
     let tmp = 0;
+    if (this.held) return { orphans, tmp };
     const now = Date.now();
     for await (const b of this.listBlobs()) {
       if (now - b.mtimeMs < minAgeMs || known(b.sha256)) continue;
