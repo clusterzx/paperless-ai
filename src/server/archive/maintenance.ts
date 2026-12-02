@@ -148,6 +148,8 @@ export class ArchiveMaintenance {
 
   /** Blob rows no file row references any more: delete the file, then the row. */
   async collectBlobs(): Promise<number> {
+    // A backup is copying the files: they stay until the next run.
+    if (this.backend.blobs.held) return 0;
     const rows = this.db.prepare('SELECT sha256 FROM blobs WHERE NOT EXISTS (SELECT 1 FROM lib_document_files f WHERE f.blob_sha256 = blobs.sha256)').all() as { sha256: string }[];
     for (const r of rows) {
       await this.backend.blobs.remove(r.sha256);

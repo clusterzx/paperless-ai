@@ -58,4 +58,4 @@ Environment variables **override** stored settings (the UI shows them as locked)
 
 Empty variables (e.g. `OPENAI_API_KEY=` left in a compose file) are ignored, so they never replace what you configured in the web interface.
 
-The variables of the [built-in archive](built-in-archive.md#environment-variables) (`PAPERLESS_AI_ARCHIVE`, `PAPERLESS_AI_STORAGE_DIR`, `PAPERLESS_AI_CONSUME_DIR`, `PAPERLESS_AI_SCANS_DIR`, `PAPERLESS_AI_EXPORT_DIR` …) are listed in its guide, those of the MCP bridge (`PAPERLESS_AI_URL`, `PAPERLESS_AI_API_KEY`) in [AI agents (MCP)](mcp.md).
+The variables of the [built-in archive](built-in-archive.md#environment-variables) (`PAPERLESS_AI_ARCHIVE`, `PAPERLESS_AI_STORAGE_DIR`, `PAPERLESS_AI_CONSUME_DIR`, `PAPERLESS_AI_SCANS_DIR`, `PAPERLESS_AI_EXPORT_DIR` …) are listed in its guide, those of the MCP bridge (`PAPERLESS_AI_URL`, `PAPERLESS_AI_API_KEY`) in [AI agents (MCP)](mcp.md), those of the backups (`BACKUP_ENABLED`, `BACKUP_DIR`, `BACKUP_PASSWORD` …) in [Backup and restore](backup.md#environment-variables).

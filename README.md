@@ -23,6 +23,7 @@ AI providers: OpenAI, Anthropic (Claude), **Ollama (fully local)**, Azure OpenAI
 - **[Search and metadata](docs/guide/search-and-metadata.md)** – search syntax (`tag:steuer from:adac created:2024`), find and merge duplicate tags and correspondents
 - **Workflows** – when something happens and the document matches, do something (tags, fields, e-mail, webhooks …), with test runs and undo
 - **[Calendar](docs/guide/calendar.md)** – appointments and deadlines from your documents as an iCal subscription
+- **[Backup and restore](docs/guide/backup.md)** - the whole instance in one file on a schedule, optionally encrypted; restore it in the setup of a fresh installation
 - **Tools** – chat with every document, manual review, prompt playground and library, history with undo, live logs; two-factor authentication and [single sign-on](docs/guide/single-sign-on.md)
 
 | Ask your archive | Manual review |
@@ -67,7 +68,7 @@ More: [Installation](docs/guide/installation.md) (NVIDIA image, Paperless-ngx AP
 
 ## 📚 Documentation
 
-All guides: **[docs/guide](docs/guide/README.md)** – installation, configuration, built-in archive, getting documents in, mobile apps, AI agents (MCP), search, prompt rules, OCR, Ask your archive, calendar, single sign-on, local models, certificates, API and development. Release notes: [GitHub Releases](https://github.com/clusterzx/paperless-ai/releases).
+All guides: **[docs/guide](docs/guide/README.md)** - installation, configuration, backup and restore, built-in archive, getting documents in, mobile apps, AI agents (MCP), search, prompt rules, OCR, Ask your archive, calendar, single sign-on, local models, certificates, API and development. Release notes: [GitHub Releases](https://github.com/clusterzx/paperless-ai/releases).
 
 ## 🆘 Support & Community
 

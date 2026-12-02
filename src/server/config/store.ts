@@ -135,6 +135,11 @@ export class ConfigStore extends EventEmitter<{ change: [next: AppConfig, prev: 
     return this.effective;
   }
 
+  /** The stored configuration (config.json, without environment overrides), for backups. */
+  storedJson(): string {
+    return JSON.stringify(this.stored, null, 2);
+  }
+
   /** Config paths controlled by environment variables (cannot be changed in the UI). */
   get lockedPaths(): Record<string, string> {
     return Object.fromEntries([...this.overrides.paths].filter(([path]) => !this.invalidOverrides.has(path)));

@@ -51,6 +51,11 @@ test('setup wizard sets up the built-in archive', async ({ page, request }) => {
   const info = (await (await request.get('/__demo/info')).json()) as { llmUrl: string };
   await page.goto('/');
   await expect(page).toHaveURL(/\/setup$/);
+  // A fresh installation can also be restored from a backup (#1076); here it is set up anew.
+  await page.getByRole('button', { name: 'Restore from a backup instead' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Restore from a backup' })).toBeVisible();
+  await expect(page.getByText('No backups in this folder.')).toBeVisible();
+  await page.getByRole('button', { name: 'Set up anew instead' }).click();
   await page.getByLabel('Username').fill(USER);
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password').fill(PASSWORD);
@@ -669,6 +674,20 @@ test('splits a scanned stack at separator pages', async ({ page }) => {
   expect(result.documentIds).toHaveLength(2);
   await page.goto(`/documents/${result.documentIds[1]}`);
   await expect(page.getByRole('heading', { level: 1, name: 'stapel_2' })).toBeVisible();
+});
+
+test('makes a backup now and lists it under Settings → Backup', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings?tab=backup');
+  // No password set: the page says what that means.
+  await expect(page.getByText(/^Without a password, anyone who has a backup file/)).toBeVisible();
+  await page.getByRole('button', { name: 'Back up now' }).click();
+  const files = page.getByRole('list', { name: 'Backup files' });
+  await expect(files.getByText(/^paperless-ai-backup-\d{8}-\d{6}\.tar$/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/: [1-9]\d* documents, /)).toBeVisible();
+  const status = await (await page.request.get('/api/backup')).json();
+  expect(status.lastSuccess).toMatchObject({ missing: 0, encrypted: false });
+  expect(status.lastSuccess.files).toBeGreaterThan(0);
 });
 
 test('speaks German to a German browser and switches the language in the account menu', async ({ browser }) => {

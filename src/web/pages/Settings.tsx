@@ -4,6 +4,7 @@ import {
   Bot,
   Braces,
   Copy,
+  DatabaseBackup,
   Eye,
   EyeOff,
   FileCog,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 import { ApiKeysCard, AuditLogCard, UsersTab } from '../components/accessAdmin';
 import { ArchiveSection, NotificationsSection } from '../components/archiveSettings';
+import { BackupSection } from '../components/backupSettings';
 import { Page } from '../components/Layout';
 import { TwoFactorCard } from '../components/twoFactor';
 import { SingleSignOnCard } from '../components/singleSignOn';
@@ -79,6 +81,7 @@ interface SettingsResponse {
 const TAB_IDS = [
   'archive',
   'connection',
+  'backup',
   'ai',
   'processing',
   'prompt',
@@ -498,6 +501,7 @@ const TAB_PATHS: Partial<Record<TabId, string[]>> = {
   rag: ['rag.'],
   signin: ['auth.'],
   notifications: ['notifications.'],
+  backup: ['backup.'],
 };
 
 function lockedOnTab(tab: TabId, locked: Record<string, string>): boolean {
@@ -607,6 +611,7 @@ function AdminSettings() {
       icon: <Link2 className="size-4" />,
       group: archiveGroup,
     },
+    { id: 'backup', label: t('Backup'), icon: <DatabaseBackup className="size-4" />, group: archiveGroup },
     { id: 'ai', label: t('AI provider'), icon: <Bot className="size-4" />, group: aiGroup },
     { id: 'processing', label: t('Processing'), icon: <ListChecks className="size-4" />, group: aiGroup },
     { id: 'prompt', label: t('Prompt'), icon: <MessageSquareQuote className="size-4" />, group: aiGroup },
@@ -646,6 +651,7 @@ function AdminSettings() {
           )}
           {tab === 'archive' && <ArchiveSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'notifications' && <NotificationsSection draft={draft} set={set} locked={locked} dirty={dirty} />}
+          {tab === 'backup' && <BackupSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'connection' && (
             <Card title={t('Paperless-ngx connection')}>
               <ConnectionSection {...props} apiBase="settings" />
