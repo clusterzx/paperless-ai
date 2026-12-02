@@ -362,6 +362,44 @@ describe('documents', () => {
     expect((await get('/ngx/api/tasks/?acknowledged=false')).json()).toEqual([]);
   });
 
+  it('takes the custom fields of an upload, as Paperless-ngx does', async () => {
+    const field = async (name: string, data_type: string) =>
+      (await h.inject({ method: 'POST', url: '/ngx/api/custom_fields/', headers: auth(), payload: { name, data_type } })).json().id as number;
+    const quelle = await field('Quelle', 'string');
+    const geprueft = await field('Geprüft', 'boolean');
+    const upload = (customFields: string[], text: string) => {
+      const boundary = '----felder';
+      return h.inject({
+        method: 'POST',
+        url: '/ngx/api/documents/post_document/',
+        headers: auth({ 'content-type': `multipart/form-data; boundary=${boundary}` }),
+        payload: Buffer.concat([
+          ...customFields.map((v) => Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="custom_fields"\r\n\r\n${v}\r\n`)),
+          Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="document"; filename="brief.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
+          makePdf([[text]]),
+          Buffer.from(`\r\n--${boundary}--\r\n`),
+        ]),
+      });
+    };
+    const fieldsOf = async (res: Awaited<ReturnType<typeof upload>>) => {
+      expect(res.statusCode, res.body).toBe(200);
+      const [task] = (await get(`/ngx/api/tasks/?task_id=${res.json() as string}`)).json();
+      return (await get(`/ngx/api/documents/${task.related_document}/`)).json().custom_fields;
+    };
+    // An object of ids and values – what scripts send to keep track of where a file came from …
+    expect(await fieldsOf(await upload([JSON.stringify({ [quelle]: 'mail:4711#2' })], 'Rechnung per Mail'))).toEqual([{ field: quelle, value: 'mail:4711#2' }]);
+    // … a list of ids (the fields without a value), also as repeated form fields.
+    expect(await fieldsOf(await upload([JSON.stringify([quelle, geprueft])], 'Zweiter Brief'))).toEqual(
+      expect.arrayContaining([{ field: quelle, value: null }, { field: geprueft, value: null }]),
+    );
+    expect(await fieldsOf(await upload([String(quelle), String(geprueft)], 'Dritter Brief'))).toHaveLength(2);
+    // An id that does not exist is refused, and nothing is stored.
+    const unknown = await upload([JSON.stringify({ 999: 'x' })], 'Vierter Brief');
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.body).toMatch(/Custom field with id 999 does not exist/);
+    expect((await get('/ngx/api/documents/?page_size=10')).json().count).toBe(3);
+  });
+
   it('counts, searches and describes a selection', async () => {
     const a = await addDocument('Stromrechnung', 'Stadtwerke Strom Abrechnung', { tags: ['Rechnung'], correspondent: 'Stadtwerke' });
     await addDocument('Stundenplan', 'Stundenplan der Schule');

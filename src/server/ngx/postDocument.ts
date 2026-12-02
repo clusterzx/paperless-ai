@@ -11,6 +11,39 @@ import { badRequest, HttpProblem } from '../http/helpers.js';
 import { receiveUploads } from '../routes/documentOps.js';
 import { documentDateOf, taskIdOf } from './format.js';
 
+/**
+ * `custom_fields` of post_document, as Paperless-ngx takes it: a JSON object of field ids and values
+ * (`{"3": "INV-42"}`), a list of ids (`[3, 4]`, the fields set without a value) or a single id – the
+ * list also as repeated form fields. Ids are those of the lists the client got; the fields are
+ * taken over by name into the library the document goes to. An unknown id is refused, as there.
+ */
+export function customFieldsOf(values: string[] | undefined, nameOf: (id: number) => string | undefined): Record<string, unknown> | undefined {
+  if (!values?.length) return undefined;
+  let parsed: unknown;
+  if (values.length > 1) parsed = values;
+  else {
+    try {
+      parsed = JSON.parse(values[0]);
+    } catch {
+      parsed = values[0];
+    }
+  }
+  if (parsed === null || parsed === '') return undefined;
+  const entries: [unknown, unknown][] =
+    typeof parsed === 'object' && !Array.isArray(parsed)
+      ? Object.entries(parsed as Record<string, unknown>)
+      : (Array.isArray(parsed) ? parsed : [parsed]).map((id) => [id, null]);
+  const out: Record<string, unknown> = {};
+  for (const [raw, value] of entries) {
+    const id = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw) : NaN;
+    if (!Number.isInteger(id)) throw badRequest('Custom fields must be a list of integers or an object mapping ids to values.');
+    const fieldName = nameOf(id);
+    if (fieldName === undefined) throw badRequest(`Custom field with id ${id} does not exist`);
+    out[fieldName] = value;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function postDocumentHandler(ctx: AppContext) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     const b = ctx.archive();
@@ -41,6 +74,13 @@ export function postDocumentHandler(ctx: AppContext) {
           documentType: fields.document_type?.[0] ? name('documentType', fields.document_type[0]) : undefined,
           tags: (fields.tags ?? []).map((t) => name('tag', t)).filter((t): t is string => Boolean(t)),
           archiveSerialNumber: fields.archive_serial_number?.[0] ? Number(fields.archive_serial_number[0]) : undefined,
+          customFields: customFieldsOf(fields.custom_fields, (id) => {
+            for (const s of snaps) {
+              const found = s.customFields.find((f) => f.id === id);
+              if (found) return found.name;
+            }
+            return undefined;
+          }),
         };
       },
       'document',
