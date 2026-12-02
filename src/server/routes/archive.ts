@@ -498,7 +498,7 @@ export const archiveRoutes =
       ignore: z.boolean().optional(),
       libraryId: z.number().int().positive().optional(),
       storeMail: z.enum(['never', 'no_attachments', 'always']).optional(),
-      attachmentName: z.string().trim().max(300).optional(),
+      attachmentNames: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
     });
     const mailBody = z.object({
       name: z.string().trim().min(1).max(100),

@@ -140,7 +140,6 @@ const de: Record<string, string> = {
   ignore: 'ignorieren',
   'Remove rule': 'Regel entfernen',
   'Tags for these documents': 'Tags für diese Dokumente',
-  'Attachment names': 'Namen der Anhänge',
   'Only attachments named like *.pdf': 'Nur Anhänge mit Namen wie *.pdf',
   'What is stored': 'Was gespeichert wird',
   'the attachments': 'die Anhänge',

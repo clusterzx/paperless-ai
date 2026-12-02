@@ -241,11 +241,11 @@ Behaviour:
   without duplicates.
 * Rules: sender / subject contains → tags, "store only" (no analysis), ignore, and another
   library ("into Family") – one mailbox for several libraries. A rule can take only the
-  attachments with certain file names (`attachmentName`: `*.pdf`, several separated by commas,
-  `*` and `?`, case does not matter), as Paperless-ngx's attachment filter: the others count as
-  no documents, so with `storeMail` "only without attachments" the e-mail itself is stored instead. One account per mailbox (server +
-  user name): a second account would take the messages away from the first. The mail date as
-  fallback document date is not there yet.
+  attachments with certain file names (`attachmentNames`: `*.pdf`, `scan*` – `*` and `?`, case
+  does not matter), as Paperless-ngx's attachment filter: the others count as no documents, so
+  with `storeMail` "only without attachments" the e-mail itself is stored instead. One account
+  per mailbox (server + user name): a second account would take the messages away from the
+  first. The mail date as fallback document date is not there yet.
 * "Only e-mails that arrive from now on": the first check of a folder remembers where it ends and
   reads nothing. Without it, all messages already in the folders are imported – read or not – and
   then marked, moved or deleted. A changed server or user name starts over the same way.
