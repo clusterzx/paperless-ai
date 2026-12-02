@@ -484,7 +484,8 @@ export class IngestService {
     const documentType = hints.documentType ? (await meta.resolveDocumentType(hints.documentType, true)).id : null;
     const fields: { field: number; value: unknown }[] = [];
     for (const [name, value] of Object.entries(hints.customFields ?? {})) {
-      const res = await meta.resolveCustomField(name, false);
+      const type = hints.customFieldTypes?.[name];
+      const res = await meta.resolveCustomField(name, Boolean(type), type?.dataType, type?.currency ?? undefined);
       if (res.id != null) fields.push({ field: res.id, value });
     }
     const userId = userIdOf(scope);

@@ -363,10 +363,8 @@ describe('documents', () => {
   });
 
   it('takes the custom fields of an upload, as Paperless-ngx does', async () => {
-    const field = async (name: string, data_type: string) =>
-      (await h.inject({ method: 'POST', url: '/ngx/api/custom_fields/', headers: auth(), payload: { name, data_type } })).json().id as number;
-    const quelle = await field('Quelle', 'string');
-    const geprueft = await field('Geprüft', 'boolean');
+    const quelle = (await addCustomField('Quelle', 'string')).id;
+    const geprueft = (await addCustomField('Geprüft', 'boolean')).id;
     const upload = (customFields: string[], text: string) => {
       const boundary = '----felder';
       return h.inject({
@@ -386,18 +384,59 @@ describe('documents', () => {
       const [task] = (await get(`/ngx/api/tasks/?task_id=${res.json() as string}`)).json();
       return (await get(`/ngx/api/documents/${task.related_document}/`)).json().custom_fields;
     };
-    // An object of ids and values – what scripts send to keep track of where a file came from …
+    // An object of ids and values (what scripts send to keep track of where a file came from) …
     expect(await fieldsOf(await upload([JSON.stringify({ [quelle]: 'mail:4711#2' })], 'Rechnung per Mail'))).toEqual([{ field: quelle, value: 'mail:4711#2' }]);
     // … a list of ids (the fields without a value), also as repeated form fields.
     expect(await fieldsOf(await upload([JSON.stringify([quelle, geprueft])], 'Zweiter Brief'))).toEqual(
       expect.arrayContaining([{ field: quelle, value: null }, { field: geprueft, value: null }]),
     );
     expect(await fieldsOf(await upload([String(quelle), String(geprueft)], 'Dritter Brief'))).toHaveLength(2);
-    // An id that does not exist is refused, and nothing is stored.
+    // What a script uploaded, it finds again with custom_field_query before the next upload.
+    const query = encodeURIComponent(JSON.stringify(['Quelle', 'istartswith', 'mail:']));
+    expect((await get(`/ngx/api/documents/?custom_field_query=${query}`)).json().count).toBe(1);
+    // An id that does not exist or a value that does not fit is refused as there, and nothing is stored.
     const unknown = await upload([JSON.stringify({ 999: 'x' })], 'Vierter Brief');
     expect(unknown.statusCode).toBe(400);
-    expect(unknown.body).toMatch(/Custom field with id 999 does not exist/);
+    expect(unknown.json()).toEqual({ custom_fields: ['Custom field with id 999 does not exist'] });
+    const notABoolean = await upload([JSON.stringify({ [geprueft]: 'vielleicht' })], 'Fünfter Brief');
+    expect(notABoolean.statusCode).toBe(400);
+    expect(notABoolean.json().custom_fields).toEqual([expect.stringContaining('Geprüft')]);
     expect((await get('/ngx/api/documents/?page_size=10')).json().count).toBe(3);
+    expect(h.ctx.db.prepare("SELECT COUNT(*) AS n FROM lib_intake WHERE status = 'rejected'").get()).toEqual({ n: 0 });
+  });
+
+  it('takes a custom field of another library over into the one the document goes to', async () => {
+    const cookie = await h.login();
+    const family = (await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name: 'Family' } })).json() as { id: number };
+    const familyMeta = h.ctx.metadata(family.id);
+    const origine = (await familyMeta.resolveCustomField('Origine', true, 'string')).id!;
+    const status = (await familyMeta.resolveCustomField('Status', true, 'select')).id!;
+    const upload = (customFields: string, text: string) => {
+      const boundary = '----felder';
+      return h.inject({
+        method: 'POST',
+        url: '/ngx/api/documents/post_document/',
+        headers: auth({ 'content-type': `multipart/form-data; boundary=${boundary}` }),
+        payload: Buffer.concat([
+          Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="custom_fields"\r\n\r\n${customFields}\r\n`),
+          Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="document"; filename="brief.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
+          makePdf([[text]]),
+          Buffer.from(`\r\n--${boundary}--\r\n`),
+        ]),
+      });
+    };
+    // "Origine" exists only in Family; the document goes to the default library, which gets the field.
+    const res = await upload(JSON.stringify({ [origine]: 'gmail:4711' }), 'Brief aus dem Postfach');
+    expect(res.statusCode, res.body).toBe(200);
+    const [task] = (await get(`/ngx/api/tasks/?task_id=${res.json() as string}`)).json();
+    const doc = (await get(`/ngx/api/documents/${task.related_document}/`)).json();
+    const created = h.ctx.metadata(local().ensureDefaultLibrary()).customFieldByName('Origine')!;
+    expect(created).toMatchObject({ data_type: 'string' });
+    expect(doc.custom_fields).toEqual([{ field: created.id, value: 'gmail:4711' }]);
+    // A select field cannot be created with its options: refused instead of losing the value.
+    const select = await upload(JSON.stringify({ [status]: 'offen' }), 'Noch ein Brief');
+    expect(select.statusCode).toBe(400);
+    expect(select.json().custom_fields).toEqual([expect.stringContaining('"Status" is not in the library the document goes to')]);
   });
 
   it('counts, searches and describes a selection', async () => {

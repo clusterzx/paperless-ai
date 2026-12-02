@@ -50,7 +50,7 @@ curl -H "Authorization: Token $KEY" -F document=@scan.pdf -F title="Letter" \
   https://paperless-ai.example.com/api/documents/post_document/
 ```
 
-The answer is the task id as in Paperless-ngx (a UUID string). The library is the default library of the key. Apps that need the whole Paperless-ngx API (tag lists, document views) connect to `https://paperless-ai.example.com/ngx` – see [Mobile apps](mobile-apps.md).
+The answer is the task id as in Paperless-ngx (a UUID string). The library is the default library of the key. `custom_fields` takes what Paperless-ngx takes (`{"3": "INV-42"}`, a list of ids or a single id); a value that does not fit the field is refused before anything is stored. A field of another library the key can read is added to the default library with its type, as tags are; a select field must exist there already, since its options cannot be taken over. Apps that need the whole Paperless-ngx API (tag lists, document views) connect to `https://paperless-ai.example.com/ngx`, see [Mobile apps](mobile-apps.md).
 
 ## WebDAV
 

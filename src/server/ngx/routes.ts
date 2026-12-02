@@ -166,6 +166,9 @@ export const ngxRoutes =
 
     app.setErrorHandler((err: Error & { statusCode?: number; validation?: unknown }, req, reply) => {
       if (err instanceof NgxError) return reply.code(err.status).send(err.body ?? { detail: err.message });
+      // Errors of a form field, in the shape of Django REST framework: {"custom_fields": ["…"]}.
+      const fieldErrors = err instanceof HttpProblem ? (err.details as { fieldErrors?: unknown } | undefined)?.fieldErrors : undefined;
+      if (fieldErrors) return reply.code((err as HttpProblem).statusCode).send(fieldErrors);
       const status =
         err instanceof HttpProblem
           ? err.statusCode
