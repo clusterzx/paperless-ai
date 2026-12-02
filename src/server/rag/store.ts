@@ -187,6 +187,12 @@ export class RagStore {
     return rows.map((row) => ({ id: row.id, documentId: row.documentId, vector: fromBlob(row.embedding) }));
   }
 
+  /** The stored embeddings of a document's passages. */
+  documentEmbeddings(documentId: number): Float32Array[] {
+    const rows = this.db.prepare('SELECT embedding FROM rag_chunks WHERE document_id = ? AND embedding IS NOT NULL').all(documentId) as { embedding: Buffer }[];
+    return rows.map((r) => fromBlob(r.embedding));
+  }
+
   embeddings(ids: number[]): Map<number, Float32Array> {
     const out = new Map<number, Float32Array>();
     const stmt = this.db.prepare('SELECT id, embedding FROM rag_chunks WHERE id = ? AND embedding IS NOT NULL');
