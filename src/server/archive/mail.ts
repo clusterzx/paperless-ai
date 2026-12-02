@@ -56,6 +56,8 @@ export interface MailAccountRow {
   rules: string;
   after: 'seen' | 'move' | 'delete' | 'leave';
   after_folder: string | null;
+  /** A label (Gmail) or IMAP keyword added to processed messages, besides `after`. */
+  after_label: string | null;
   state: string;
   last_error: string | null;
   last_checked_at: number | null;
@@ -73,7 +75,8 @@ export interface MailClient {
   ): Promise<{ uidValidity: bigint | number; exists: number; uidNext?: number }>;
   search(query: { uid: string }, options: { uid: true }): Promise<number[] | false | undefined>;
   fetchOne(uid: string, query: { source: true }, options: { uid: true }): Promise<{ source?: Buffer } | false>;
-  messageFlagsAdd(uid: string, flags: string[], options: { uid: true }): Promise<boolean>;
+  /** `useLabels`: Gmail labels (X-GM-LABELS) instead of flags. */
+  messageFlagsAdd(uid: string, flags: string[], options: { uid: true; useLabels?: boolean }): Promise<boolean>;
   messageMove(uid: string, destination: string, options: { uid: true }): Promise<unknown>;
   messageDelete(uid: string, options: { uid: true }): Promise<boolean>;
   list(): Promise<{ path: string }[]>;
@@ -300,11 +303,15 @@ export class MailWatcher {
           'The mail server cannot move a single message (no MOVE or UIDPLUS) – processed messages are only marked as read',
         );
       }
+      // As Paperless-ngx's "tag" action: a label in Gmail (X-GM-EXT-1), an IMAP keyword elsewhere.
+      const labels = Boolean(client.capabilities?.has('X-GM-EXT-1'));
+      let labelRefused = false;
       const rules = JSON.parse(row.rules || '[]') as MailRule[];
       for (const folder of JSON.parse(row.folders || '["INBOX"]') as string[]) {
         // "Leave untouched": opened read-only (EXAMINE) – the server keeps \Seen and \Recent, mail
         // apps still announce the message; the remembered last UID keeps it from being read twice.
-        const box = await client.mailboxOpen(folder, { readOnly: row.after === 'leave' });
+        // A label needs the folder writable; the message is still read without becoming \Seen.
+        const box = await client.mailboxOpen(folder, { readOnly: row.after === 'leave' && !row.after_label });
         const validity = String(box.uidValidity);
         const prev = state[folder];
         // "Only new e-mails": the first look at a folder remembers where it ends and reads nothing.
@@ -342,14 +349,20 @@ export class MailWatcher {
               result.errors.push(`Message ${uid}: ${outcome.refused.join('; ')} – the message was left in the mailbox`);
             }
             // Done with the message: only when something was stored and nothing was refused (others stay as they are).
-            else if (outcome.stored + outcome.duplicates > 0 && row.after !== 'leave') {
+            else if (outcome.stored + outcome.duplicates > 0) {
+              // The label first: a moved or deleted message is no longer in this folder.
+              if (
+                row.after_label &&
+                !(await client.messageFlagsAdd(String(uid), [row.after_label], { uid: true, useLabels: labels }))
+              )
+                labelRefused = true;
               // Only this message is ever changed: without UIDPLUS a deletion is just the \Deleted
               // flag (the mail client purges it later) and a move falls back to marking it read.
               if (row.after === 'delete' && safe.delete) await client.messageDelete(String(uid), { uid: true });
               else if (row.after === 'delete') await client.messageFlagsAdd(String(uid), ['\\Seen', '\\Deleted'], { uid: true });
               else if (row.after === 'move' && row.after_folder && safe.move)
                 await client.messageMove(String(uid), row.after_folder, { uid: true });
-              else await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
+              else if (row.after !== 'leave') await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
             }
           } catch (err) {
             result.errors.push(`Message ${uid}: ${describeError(err)}`);
@@ -360,6 +373,11 @@ export class MailWatcher {
           state[folder] = { uidValidity: validity, lastUid: uid };
         }
       }
+      // A keyword that is no IMAP atom (a space) or that the folder does not accept: never sent.
+      if (labelRefused)
+        result.errors.push(
+          `The mail server does not take "${row.after_label}" as a keyword (no spaces; some servers take none of their own)`,
+        );
       this.ctx.db
         .prepare('UPDATE intake_mail_accounts SET state = ?, last_error = ?, last_checked_at = ? WHERE id = ?')
         .run(JSON.stringify(state), result.errors[0] ?? null, Date.now(), row.id);
