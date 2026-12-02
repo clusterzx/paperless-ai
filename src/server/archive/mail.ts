@@ -14,6 +14,7 @@ import { detectType, extensionFor, kindOf } from './formats.js';
 import { SYSTEM_SCOPE } from '../access/scope.js';
 import { open as openSecret, seal } from '../util/secretBox.js';
 import { describeError } from '../util/http.js';
+import { globMatch } from '../util/patterns.js';
 import { OAuthError, PROVIDERS, refreshTokens, type OAuthProvider, type OAuthTokens } from './mailOAuth.js';
 import { logger } from '../logger.js';
 
@@ -33,6 +34,17 @@ export interface MailRule {
   libraryId?: number;
   /** Store the e-mail itself (.eml): never (default), only without an attachment that is a document, always. */
   storeMail?: 'never' | 'no_attachments' | 'always';
+  /** Only the attachments with such a file name: `*.pdf`, several separated by commas (empty: all). */
+  attachmentName?: string;
+}
+
+/** Whether a file name matches one of the patterns of a rule ("*.pdf, scan*"); no pattern: every name. */
+export function attachmentNamed(patterns: string | undefined, filename: string): boolean {
+  const names = (patterns ?? '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  return !names.length || names.some((p) => globMatch(p, filename));
 }
 
 export interface MailAccountRow {
@@ -419,10 +431,13 @@ export class MailWatcher {
     for (const [i, att] of mail.attachments.entries()) {
       const type = this.documentType(att);
       if (!type) continue;
+      const filename = att.filename || `attachment-${i + 1}.${extensionFor(type)}`;
+      // The rule takes only some attachments (Paperless-ngx's attachment filter): the others are no documents of it.
+      if (!attachmentNamed(rule?.attachmentName, filename)) continue;
       // Logos, icons and signatures are no documents.
       if (type.startsWith('image/') && (await isMailDecoration(att))) continue;
       documents++;
-      await store(att.content, att.filename || `attachment-${i + 1}.${extensionFor(type)}`, `${ref}:${i}`);
+      await store(att.content, filename, `${ref}:${i}`);
     }
     const storeMail = rule?.storeMail ?? 'never';
     if (storeMail === 'always' || (storeMail === 'no_attachments' && documents === 0)) {

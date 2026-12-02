@@ -9,7 +9,7 @@ import { makePdf } from '../helpers/pdf.js';
 import { makeDocx } from '../helpers/office.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import sharp from 'sharp';
-import { isMailDecoration, type MailClient } from '../../src/server/archive/mail.js';
+import { attachmentNamed, isMailDecoration, type MailClient } from '../../src/server/archive/mail.js';
 import type { MailAccountInfo } from '../../src/shared/api.js';
 
 interface FakeMessage {
@@ -611,6 +611,43 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
       }[]
     ).map((d) => d.original_filename);
     expect(files).toEqual(['new.pdf']);
+  });
+
+  it('stores only the attachments a rule names, and leaves a message without one as it is', async () => {
+    const lib = local().ensureDefaultLibrary();
+    const both = imap.add(
+      message({
+        from: 'kim@example.com',
+        subject: 'Rechnung und Fotos',
+        attachments: [
+          { name: 'Rechnung.PDF', data: makePdf([['Rechnung 42']]), type: 'application/pdf' },
+          { name: 'IMG_1234.jpg', data: await image(1280, 960, 'jpeg'), type: 'image/jpeg' },
+          { name: 'scan-01.jpg', data: await image(1280, 961, 'jpeg'), type: 'image/jpeg' },
+        ],
+      }),
+    );
+    const photoOnly = imap.add(
+      message({
+        from: 'kim@example.com',
+        subject: 'Nur ein Foto',
+        attachments: [{ name: 'IMG_1235.jpg', data: await image(1281, 960, 'jpeg'), type: 'image/jpeg' }],
+      }),
+    );
+    const account = await createAccount(lib, { after: 'seen', rules: [{ attachmentName: ' *.pdf, scan* ' }] });
+    expect(account.rules).toEqual([{ attachmentName: '*.pdf, scan*' }]);
+    expect(await check(account.id)).toMatchObject({ messages: 2, stored: 2, errors: [] });
+    const files = (
+      h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail'").all() as {
+        original_filename: string;
+      }[]
+    ).map((d) => d.original_filename);
+    expect(files.sort()).toEqual(['Rechnung.PDF', 'scan-01.jpg']);
+    // Done with the first message; the second had nothing to store, so it stays unread.
+    const inbox = imap.folders.get('INBOX')!.messages;
+    expect(inbox.get(both)!.flags.has('\\Seen')).toBe(true);
+    expect(inbox.get(photoOnly)!.flags.has('\\Seen')).toBe(false);
+    // No pattern, or only empty ones: every attachment.
+    expect([undefined, '', ' , '].map((p) => attachmentNamed(p, 'IMG_1.jpg'))).toEqual([true, true, true]);
   });
 
   it('leaves messages untouched when asked – unread, in their folder – and reads each one once', async () => {
