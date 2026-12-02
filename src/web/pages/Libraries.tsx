@@ -1045,6 +1045,11 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                           placeholder={t('Tags for these documents')}
                         />
                       </div>
+                      <TagInput
+                        value={r.attachmentNames ?? []}
+                        onChange={(names) => setRule(i, { attachmentNames: names.length ? names : undefined })}
+                        placeholder={t('Only attachments named like *.pdf')}
+                      />
                       <Select
                         aria-label={t('What is stored')}
                         value={r.storeMail ?? 'never'}

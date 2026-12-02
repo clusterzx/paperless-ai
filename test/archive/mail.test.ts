@@ -613,6 +613,41 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     expect(files).toEqual(['new.pdf']);
   });
 
+  it('stores only the attachments a rule names, and leaves a message without one as it is', async () => {
+    const lib = local().ensureDefaultLibrary();
+    const photo = await image(1280, 960, 'jpeg');
+    const both = imap.add(
+      message({
+        from: 'kim@example.com',
+        subject: 'Rechnung und Fotos',
+        attachments: [
+          { name: 'Rechnung.PDF', data: makePdf([['Rechnung 42']]), type: 'application/pdf' },
+          { name: 'IMG_1234.jpg', data: photo, type: 'image/jpeg' },
+          { name: 'scan-01.jpg', data: photo, type: 'image/jpeg' },
+        ],
+      }),
+    );
+    const photoOnly = imap.add(
+      message({
+        from: 'kim@example.com',
+        subject: 'Nur ein Foto',
+        attachments: [{ name: 'IMG_1235.jpg', data: photo, type: 'image/jpeg' }],
+      }),
+    );
+    const account = await createAccount(lib, { after: 'seen', rules: [{ attachmentNames: ['*.pdf', 'scan*'] }] });
+    expect(await check(account.id)).toMatchObject({ messages: 2, stored: 2, errors: [] });
+    const files = (
+      h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail' ORDER BY 1").all() as {
+        original_filename: string;
+      }[]
+    ).map((d) => d.original_filename);
+    expect(files).toEqual(['Rechnung.PDF', 'scan-01.jpg']);
+    // Done with the first message; the second had nothing to store, so it stays unread.
+    const inbox = imap.folders.get('INBOX')!.messages;
+    expect(inbox.get(both)!.flags.has('\\Seen')).toBe(true);
+    expect(inbox.get(photoOnly)!.flags.has('\\Seen')).toBe(false);
+  });
+
   it('leaves messages untouched when asked – unread, in their folder – and reads each one once', async () => {
     const lib = local().ensureDefaultLibrary();
     const first = imap.add(

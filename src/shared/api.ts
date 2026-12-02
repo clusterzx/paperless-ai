@@ -877,6 +877,8 @@ export interface MailRuleInfo {
   libraryId?: number;
   /** Store the e-mail itself as a document: never (default), only when it has no attachment that is one, or always. */
   storeMail?: 'never' | 'no_attachments' | 'always';
+  /** Only the attachments with such a file name (`*.pdf`, `scan*`); none: all. */
+  attachmentNames?: string[];
 }
 
 /** A share link: a secret, public address of one document (built-in archive). */
