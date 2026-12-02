@@ -7,6 +7,7 @@
 - [Installation](installation.md) – Docker Compose, image variants (CPU / NVIDIA), the Paperless-ngx API user, instant processing, reverse proxy
 - [Upgrading](upgrading.md) – within 4.x (what changes with 4.5) and from 3.x
 - [Configuration](configuration.md) – all environment variables
+- [Backup and restore](backup.md) - scheduled backups with an optional password, restore in the setup of a fresh installation or on the command line
 
 **Using it**
 

@@ -8,8 +8,8 @@
  *   paperless-ai migrate sync | status | discard
  *   paperless-ai migrate cutover – stop the server first (it switches the archive mode)
  *   paperless-ai export --format ngx|plain --out <directory> [--library <id> …] [--checksums sha256|md5]
- *   paperless-ai backup – a backup now, with the settings of the backup page
- *   paperless-ai restore <file> [--password-file <file>] – checks and unpacks a backup; it is put in
+ *   paperless-ai backup - a backup now, with the settings of the backup page
+ *   paperless-ai restore <file> [--password-file <file>] - checks and unpacks a backup; it is put in
  *     place at the next start of the server (password also from BACKUP_PASSWORD)
  *
  * Uses the data directory of the server (PAPERLESS_AI_DATA_DIR or ./data, or --data <dir>).
