@@ -21,7 +21,7 @@ Files are stored content-addressed in `data/library` – or on another disk with
 - A link works only while the document exists (not in the trash) and *Settings → Archive → Share links* is on – switching it off stops every link (`PAPERLESS_AI_SHARE_LINKS=false`).
 - Whoever has the address can open the document: send it only to the person it is meant for. The address cannot be guessed (32 random bytes); requests are limited to 60 per minute and address. Creating and revoking are recorded in the audit log.
 - Behind a reverse proxy, set the public address (*Settings → Sign-in*, `PAPERLESS_AI_URL`) so the links carry it; and `/share/` must be reachable from where the people you share with are.
-- API: `GET/POST /api/documents/:id/share-links`, `DELETE /api/share-links/:id`; the apps for Paperless-ngx use `/ngx/api/share_links/` (their links point to `/ngx/share/<slug>`, which works too).
+- API: `GET/POST /api/documents/:id/share-links`, `DELETE /api/share-links/:id`; `GET /api/share-links` lists the links of all documents you may change (newest first, `?expired=true|false`, `?libraryId=`, paging with `limit` and `cursor`, available where `archive.shareLinkList` in `GET /api/session` is true); the apps for Paperless-ngx use `/ngx/api/share_links/` (their links point to `/ngx/share/<slug>`, which works too).
 
 ## Editing PDFs
 

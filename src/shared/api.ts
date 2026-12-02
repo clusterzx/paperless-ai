@@ -484,6 +484,8 @@ export interface ArchiveInfo {
   officeDocuments?: boolean;
   /** Editors can share documents with a public link (built-in archive, Settings → Archive). */
   shareLinks?: boolean;
+  /** GET /api/share-links lists the links across documents (built-in archive). */
+  shareLinkList?: boolean;
 }
 
 export interface SessionInfo {
@@ -894,6 +896,20 @@ export interface ShareLinkInfo {
   fileVersion: 'archive' | 'original';
   downloads: number;
   lastAccessAt: number | null;
+}
+
+/** A share link in the list across documents (GET /api/share-links). */
+export interface ShareLinkListItem extends ShareLinkInfo {
+  documentTitle: string;
+  libraryId: number;
+}
+
+export interface ShareLinkListResponse {
+  /** All links that match the filters (over all pages). */
+  count: number;
+  results: ShareLinkListItem[];
+  /** Pass as `cursor` for the next page; null on the last one. */
+  nextCursor: string | null;
 }
 
 export type MailAuth = 'password' | 'microsoft' | 'google';

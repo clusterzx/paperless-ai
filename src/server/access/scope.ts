@@ -61,6 +61,11 @@ export function roleAtLeast(role: LibraryRole | null | undefined, needed: Librar
   return Boolean(role) && RANK[role!] >= RANK[needed];
 }
 
+/** Library ids the scope may change (editor or owner), `null` = all. */
+export function editableLibraries(scope: AccessScope): number[] | null {
+  return scope.libraries ? [...scope.libraries].filter(([, role]) => roleAtLeast(role, 'editor')).map(([lib]) => lib) : null;
+}
+
 /** Library ids the scope may read, `null` = all. */
 export function readableLibraries(scope: AccessScope): number[] | null {
   return scope.libraries ? [...scope.libraries.keys()] : null;
@@ -96,7 +101,9 @@ export function hasScope(scope: AccessScope, needed: ApiScope): boolean {
  */
 export function isAdmin(scope: AccessScope): boolean {
   const p = scope.principal;
-  return p.kind === 'system' || p.kind === 'legacyApiKey' || (p.kind === 'user' && p.role === 'admin' && hasScope(scope, 'admin'));
+  return (
+    p.kind === 'system' || p.kind === 'legacyApiKey' || (p.kind === 'user' && p.role === 'admin' && hasScope(scope, 'admin'))
+  );
 }
 
 export function userIdOf(scope: AccessScope): number | null {

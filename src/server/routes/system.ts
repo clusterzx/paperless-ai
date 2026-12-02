@@ -421,6 +421,7 @@ export function archiveInfo(ctx: AppContext): ArchiveInfo | null {
       trashUrl,
       officeDocuments,
       shareLinks,
+      shareLinkList: backend.kind === 'builtin',
     };
   } catch {
     return null;
