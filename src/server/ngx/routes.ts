@@ -821,21 +821,24 @@ export const ngxRoutes =
       // "More like this": the documents closest in meaning with AI search, ranked among those the other
       // filters leave as in Paperless-ngx; else those sharing its words (its title as a full text query).
       let similar: Map<number, number> | null = null;
-      if (q.more_like_id) {
-        const ref = await view.getDocument(Number(q.more_like_id)).catch(() => null);
-        if (ref) {
-          const only = Object.keys(filter).length ? new Set(await view.documentIds(filter)) : null;
-          const near = await rag.similarDocuments(ref.id, { limit: SIMILAR, scope, only }).catch((err: unknown) => {
-            log.warn(`More like ${ref.id}: AI search unavailable, by words instead: ${describeError(err)}`);
-            return null;
-          });
-          if (near) {
-            similar = new Map(near.map((s) => [s.documentId, s.score]));
-            filter.ids = similar.size ? [...similar.keys()] : [-1];
-          } else {
-            filter.query = ref.title;
-            filter.ids = undefined;
-          }
+      // As in Paperless-ngx, a full text query takes precedence over "more like this".
+      const moreLike = q.more_like_id && !filter.query ? Number(q.more_like_id) : null;
+      if (moreLike) {
+        const ref = await view.getDocument(moreLike).catch(() => null);
+        // A document that does not exist or that the caller cannot read: nothing is like it.
+        if (!ref) return paginate(req, [], 0, page, pageSize, []);
+        // The documents the other filters leave, read only when the AI search can be used.
+        const only = Object.keys(filter).length ? async () => new Set(await view.documentIds(filter)) : null;
+        const near = await rag.similarDocuments(ref.id, { limit: SIMILAR, scope, only }).catch((err: unknown) => {
+          log.warn(`More like ${ref.id}: AI search unavailable, by words instead: ${describeError(err)}`);
+          return null;
+        });
+        if (near) {
+          similar = new Map(near.map((s) => [s.documentId, s.score]));
+          filter.ids = similar.size ? [...similar.keys()] : [-1];
+        } else {
+          filter.query = ref.title;
+          filter.ids = undefined;
         }
       }
       if (matchesNothing(filter)) return paginate(req, [], 0, page, pageSize, []);
@@ -858,7 +861,7 @@ export const ngxRoutes =
           found.push(...(await view.queryDocuments({ filter, sort, limit: chunk, page: first + part })).results);
         }
       }
-      let docs = found.filter((d) => !q.more_like_id || d.id !== Number(q.more_like_id));
+      let docs = found.filter((d) => d.id !== moreLike);
       const wantsContent = !q.fields || q.fields.split(',').includes('content');
       if (wantsContent && docs.length) {
         const withText = new Map(

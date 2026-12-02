@@ -678,7 +678,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
    */
   async similarDocuments(
     documentId: number,
-    opts: { limit: number; scope?: AccessScope; only?: Set<number> | null },
+    opts: { limit: number; scope?: AccessScope; only?: Set<number> | (() => Promise<Set<number>>) | null },
   ): Promise<{ documentId: number; score: number }[] | null> {
     if (!this.enabled) return null;
     await this.ensureVectors();
@@ -688,11 +688,17 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     const sum = new Float32Array(own[0].length);
     for (const v of own) for (let i = 0; i < v.length; i++) sum[i] += v[i];
     const libs = opts.scope ? readableLibraries(opts.scope) : null;
-    const allow = opts.only ?? (libs ? this.store.documentsInLibraries(libs) : null);
-    // Its own passages come first; a few per document for the others.
-    const hits = await this.vectors.search(sum, own.length + opts.limit * 4, allow);
+    const only = typeof opts.only === 'function' ? await opts.only() : opts.only;
+    const allow = only ?? (libs ? this.store.documentsInLibraries(libs) : null);
+    // Ranked by their best passage. Its own passages come first, and documents with many passages
+    // take several hits each: more passages until there are enough documents or no more passages.
     const best = new Map<number, number>();
-    for (const h of hits) if (h.documentId !== documentId && !best.has(h.documentId)) best.set(h.documentId, h.score);
+    for (let k = own.length + opts.limit * 4; ; k *= 4) {
+      const hits = await this.vectors.search(sum, k, allow);
+      best.clear();
+      for (const h of hits) if (h.documentId !== documentId && !best.has(h.documentId)) best.set(h.documentId, h.score);
+      if (best.size >= opts.limit || hits.length < k || k >= this.vectors.count) break;
+    }
     return [...best].slice(0, opts.limit).map(([id, score]) => ({ documentId: id, score }));
   }
 

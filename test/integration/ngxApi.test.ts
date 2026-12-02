@@ -440,6 +440,37 @@ describe('documents', () => {
     expect(await titles('&ordering=-created')).toEqual(['Doctor appointment', 'Kfz Versicherung']);
     expect(await titles('&page_size=1&page=2')).toEqual(['Doctor appointment']);
     expect(await titles(`&id__in=${doctor}`)).toEqual(['Doctor appointment']);
+    // A full text query takes precedence, as in Paperless-ngx: the document itself is found.
+    expect(await titles('&query=Allianz')).toEqual(['Car insurance']);
+  });
+
+  it('compares "more like this" only with documents of libraries the caller can read', async () => {
+    const car = await addDocument('Car insurance', 'Allianz car insurance for your vehicle');
+    const cookie = await h.login();
+    const family = (await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name: 'Family' } })).json() as { id: number };
+    const data = makePdf([['Allianz car insurance for the family vehicle', 'Mit freundlichen Grüßen, Ihre Verwaltung']]);
+    const res = await local().ingest(SYSTEM_SCOPE, { data, filename: 'family.pdf' }, 'upload', { title: 'Family car insurance', skipAnalysis: true, libraryId: family.id });
+    const hidden = res.documentId!;
+    h.ctx.config.update({ rag: { embeddingProvider: 'custom', embeddingModel: 'mock-embed' } });
+    await h.rag.sync();
+    const ids = async (headers: Record<string, string>) =>
+      (await get(`/ngx/api/documents/?more_like_id=${car}`, headers)).json().results.map((d: { id: number }) => d.id);
+    expect(await ids(auth())).toContain(hidden);
+
+    // A member who reads only the default library never gets the family document.
+    const anna = h.ctx.repos.users.create('anna', 'x', 'member');
+    const admin = h.ctx.repos.users.byUsername('admin')!.id;
+    const members = [
+      { type: 'user', id: admin, role: 'owner' },
+      { type: 'user', id: anna, role: 'viewer' },
+    ];
+    const put = await h.inject({ method: 'PUT', url: `/api/libraries/${local().ensureDefaultLibrary()}/members`, headers: { cookie }, payload: { members } });
+    expect(put.statusCode, put.body).toBe(200);
+    const asAnna = { authorization: `Token ${h.ctx.repos.apiKeys.create(anna, { name: 'k', scopes: ['read'] }).key}`, accept: 'application/json; version=9' };
+    expect((await get(`/ngx/api/documents/${car}/`, asAnna)).statusCode).toBe(200);
+    expect(await ids(asAnna)).not.toContain(hidden);
+    // Like a document she cannot read: nothing, not the whole list.
+    expect((await get(`/ngx/api/documents/?more_like_id=${hidden}`, asAnna)).json()).toMatchObject({ count: 0, results: [] });
   });
 
   it('answers what does not exist here in the API format and only with the built-in archive', async () => {
