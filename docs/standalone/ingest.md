@@ -227,7 +227,9 @@ Behaviour:
   a PDF of it with the Office converter). Inline images below a size threshold (signatures,
   logos) are skipped.
 * **After processing:** mark as read, move to a folder, or delete (setting). Idempotency through
-  `Message-ID` + attachment index.
+  `Message-ID` + attachment index. Gmail: a label besides that (`after_label`, migration 27,
+  `X-GM-LABELS`); with "leave untouched" the folder is then opened writable, the message still
+  read with `BODY.PEEK` so it stays unread.
 * Sender, subject and date go into the hints (`created` falls back to the mail date) and are given
   to the AI as context (external data, like `externalApi` today).
 * OAuth2 for Gmail / Microsoft 365: see below (`auth` = `microsoft` / `google`).

@@ -669,6 +669,7 @@ const EMPTY_ACCOUNT = {
   rules: [] as MailRuleInfo[],
   after: 'seen' as MailAccountInfo['after'],
   afterFolder: null as string | null,
+  afterLabel: null as string | null,
   enabled: true,
   skipExisting: false,
 };
@@ -824,6 +825,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                             ? t('leave untouched')
                             : t('delete'),
                   })}
+                  {a.afterLabel ? ` · ${t('label “{label}”', { label: a.afterLabel })}` : ''}
                   {a.lastCheckedAt ? ` · ${t('checked {date}', { date: formatDate(a.lastCheckedAt, true) })}` : ''}
                   {!a.enabled ? ` · ${t('paused')}` : ''}
                 </div>
@@ -992,6 +994,17 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                       <option key={f} value={f} />
                     ))}
                   </datalist>
+                </Field>
+              )}
+              {(editing.auth === 'google' || /gmail|googlemail/i.test(editing.host) || editing.afterLabel) && (
+                <Field
+                  label={t('Gmail label')}
+                  hint={t('Added to each processed message, besides what happens afterwards. Empty: none.')}
+                >
+                  <Input
+                    value={editing.afterLabel ?? ''}
+                    onChange={(e) => setEditing({ ...editing, afterLabel: e.target.value || null })}
+                  />
                 </Field>
               )}
             </div>

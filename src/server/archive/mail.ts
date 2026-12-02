@@ -53,6 +53,8 @@ export interface MailAccountRow {
   rules: string;
   after: 'seen' | 'move' | 'delete' | 'leave';
   after_folder: string | null;
+  /** Gmail: a label added to processed messages, besides `after`. */
+  after_label: string | null;
   state: string;
   last_error: string | null;
   last_checked_at: number | null;
@@ -70,7 +72,8 @@ export interface MailClient {
   ): Promise<{ uidValidity: bigint | number; exists: number; uidNext?: number }>;
   search(query: { uid: string }, options: { uid: true }): Promise<number[] | false | undefined>;
   fetchOne(uid: string, query: { source: true }, options: { uid: true }): Promise<{ source?: Buffer } | false>;
-  messageFlagsAdd(uid: string, flags: string[], options: { uid: true }): Promise<boolean>;
+  /** `useLabels`: Gmail labels (X-GM-LABELS) instead of flags. */
+  messageFlagsAdd(uid: string, flags: string[], options: { uid: true; useLabels?: boolean }): Promise<boolean>;
   messageMove(uid: string, destination: string, options: { uid: true }): Promise<unknown>;
   messageDelete(uid: string, options: { uid: true }): Promise<boolean>;
   list(): Promise<{ path: string }[]>;
@@ -297,11 +300,15 @@ export class MailWatcher {
           'The mail server cannot move a single message (no MOVE or UIDPLUS) – processed messages are only marked as read',
         );
       }
+      // Labels are Gmail's (X-GM-EXT-1); elsewhere the label is left out, the rest is done.
+      const label = row.after_label && client.capabilities?.has('X-GM-EXT-1') ? row.after_label : null;
+      if (row.after_label && !label) result.errors.push('The mail server has no labels (only Gmail has) – no label is added');
       const rules = JSON.parse(row.rules || '[]') as MailRule[];
       for (const folder of JSON.parse(row.folders || '["INBOX"]') as string[]) {
         // "Leave untouched": opened read-only (EXAMINE) – the server keeps \Seen and \Recent, mail
         // apps still announce the message; the remembered last UID keeps it from being read twice.
-        const box = await client.mailboxOpen(folder, { readOnly: row.after === 'leave' });
+        // A label needs the folder writable; the message is still read without becoming \Seen.
+        const box = await client.mailboxOpen(folder, { readOnly: row.after === 'leave' && !label });
         const validity = String(box.uidValidity);
         const prev = state[folder];
         // "Only new e-mails": the first look at a folder remembers where it ends and reads nothing.
@@ -339,14 +346,16 @@ export class MailWatcher {
               result.errors.push(`Message ${uid}: ${outcome.refused.join('; ')} – the message was left in the mailbox`);
             }
             // Done with the message: only when something was stored and nothing was refused (others stay as they are).
-            else if (outcome.stored + outcome.duplicates > 0 && row.after !== 'leave') {
+            else if (outcome.stored + outcome.duplicates > 0) {
+              // The label first: a moved or deleted message is no longer in this folder.
+              if (label) await client.messageFlagsAdd(String(uid), [label], { uid: true, useLabels: true });
               // Only this message is ever changed: without UIDPLUS a deletion is just the \Deleted
               // flag (the mail client purges it later) and a move falls back to marking it read.
               if (row.after === 'delete' && safe.delete) await client.messageDelete(String(uid), { uid: true });
               else if (row.after === 'delete') await client.messageFlagsAdd(String(uid), ['\\Seen', '\\Deleted'], { uid: true });
               else if (row.after === 'move' && row.after_folder && safe.move)
                 await client.messageMove(String(uid), row.after_folder, { uid: true });
-              else await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
+              else if (row.after !== 'leave') await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
             }
           } catch (err) {
             result.errors.push(`Message ${uid}: ${describeError(err)}`);

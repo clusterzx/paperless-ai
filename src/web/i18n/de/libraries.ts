@@ -94,6 +94,10 @@ const de: Record<string, string> = {
   'then {action}': 'danach {action}',
   'mark as read': 'als gelesen markieren',
   'move to {folder}': 'nach {folder} verschieben',
+  'label “{label}”': 'Label „{label}“',
+  'Gmail label': 'Gmail-Label',
+  'Added to each processed message, besides what happens afterwards. Empty: none.':
+    'Wird jeder verarbeiteten Nachricht hinzugefügt, zusätzlich zu dem, was danach geschieht. Leer: keins.',
   'leave untouched': 'unverändert lassen',
   delete: 'löschen',
   'Check now': 'Jetzt abrufen',

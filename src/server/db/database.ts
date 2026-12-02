@@ -626,6 +626,12 @@ const MIGRATIONS: Migration[] = [
         CREATE INDEX lib_share_links_document ON lib_share_links(document_id);
       `),
   },
+  {
+    version: 27,
+    name: 'e-mail intake: Gmail label for processed messages',
+    // Added besides what `after` does (Gmail's X-GM-LABELS); NULL: none.
+    up: (db) => db.exec('ALTER TABLE intake_mail_accounts ADD COLUMN after_label TEXT'),
+  },
 ];
 
 export function openDatabase(file: string): Db {

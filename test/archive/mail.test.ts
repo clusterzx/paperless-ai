@@ -15,6 +15,8 @@ import type { MailAccountInfo } from '../../src/shared/api.js';
 interface FakeMessage {
   source: Buffer;
   flags: Set<string>;
+  /** Gmail labels (X-GM-LABELS). */
+  labels?: Set<string>;
 }
 
 class FakeImap {
@@ -74,9 +76,12 @@ class FakeImap {
         const m = box().messages.get(Number(uid));
         return m ? { source: m.source } : false;
       },
-      messageFlagsAdd: async (uid, flags) => {
+      messageFlagsAdd: async (uid, flags, options) => {
         writable();
-        for (const f of flags) box().messages.get(Number(uid))?.flags.add(f);
+        const m = box().messages.get(Number(uid));
+        // As imapflow: labels only where the server has them (Gmail).
+        if (options.useLabels && !this.caps.has('X-GM-EXT-1')) return false;
+        for (const f of flags) (options.useLabels ? (m!.labels ??= new Set()) : m?.flags)?.add(f);
         return true;
       },
       messageMove: async (uid, dest) => {
@@ -661,6 +666,48 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     );
     expect(await check(account.id)).toMatchObject({ stored: 1, errors: [] });
     expect(imap.readOnly.get('INBOX')).toBe(false);
+  });
+
+  it('adds a Gmail label to processed messages – with "leave untouched" only the label', async () => {
+    const lib = local().ensureDefaultLibrary();
+    const pdf = (name: string) =>
+      message({ from: 'a@example.com', subject: name, attachments: [{ name, data: makePdf([[name]]), type: 'application/pdf' }] });
+    const inbox = imap.folders.get('INBOX')!.messages;
+    imap.caps.set('X-GM-EXT-1', true);
+    const first = imap.add(pdf('r1.pdf'));
+    const noDocument = imap.add(message({ from: 'a@example.com', subject: 'Hallo', attachments: [] }));
+    const account = await createAccount(lib, { after: 'leave', afterLabel: 'Paperless' });
+    expect(account.afterLabel).toBe('Paperless');
+    expect(await check(account.id)).toMatchObject({ messages: 2, stored: 1, errors: [] });
+    // Opened for the label, which is all that changed – and only on the processed message.
+    expect(imap.readOnly.get('INBOX')).toBe(false);
+    expect([...inbox.get(first)!.labels!]).toEqual(['Paperless']);
+    expect(inbox.get(first)!.flags.size).toBe(0);
+    expect(inbox.get(noDocument)!.labels).toBeUndefined();
+
+    const update = (extra: Record<string, unknown>) =>
+      h.inject({
+        method: 'PUT',
+        url: `/api/intake/mail/${account.id}`,
+        headers: { cookie },
+        payload: { name: 'M', host: 'h', username: 'u', password: '', afterLabel: 'Paperless', ...extra },
+      });
+    // With a move, the label goes first and travels with the message.
+    await update({ after: 'move', afterFolder: 'Archived' });
+    const moved = imap.add(pdf('r2.pdf'));
+    expect(await check(account.id)).toMatchObject({ stored: 1, errors: [] });
+    expect([...imap.folders.get('Archived')!.messages.get(moved)!.labels!]).toEqual(['Paperless']);
+
+    // A server without labels: the account says so, the rest is done.
+    imap.caps.delete('X-GM-EXT-1');
+    await update({ after: 'seen' });
+    const read = imap.add(pdf('r3.pdf'));
+    expect(await check(account.id)).toMatchObject({
+      stored: 1,
+      errors: ['The mail server has no labels (only Gmail has) – no label is added'],
+    });
+    expect(inbox.get(read)!.flags.has('\\Seen')).toBe(true);
+    expect(inbox.get(read)!.labels).toBeUndefined();
   });
 
   it('sends messages to other libraries by rule, with one account per mailbox', async () => {
