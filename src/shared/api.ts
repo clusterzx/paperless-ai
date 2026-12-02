@@ -1018,3 +1018,53 @@ export interface DocumentNote {
   /** The caller may delete it (own note, owners of the library, administrators). */
   canDelete: boolean;
 }
+
+/** A backup file in the backup folder (#1076). */
+export interface BackupFileInfo {
+  name: string;
+  bytes: number;
+  createdAt: string;
+  encrypted: boolean;
+}
+
+/** GET /api/backup: the backups of this instance. */
+export interface BackupStatus {
+  enabled: boolean;
+  dir: string;
+  running: boolean;
+  progress: { done: number; total: number } | null;
+  nextRunAt: string | null;
+  lastSuccess: {
+    at: string;
+    file: string;
+    bytes: number;
+    documents: number | null;
+    files: number;
+    missing: number;
+    encrypted: boolean;
+    ms: number;
+  } | null;
+  lastError: { at: string; message: string } | null;
+  backups: BackupFileInfo[];
+}
+
+/** GET /api/setup/backups: what a fresh installation can be restored from. */
+export interface SetupBackups {
+  dir: string;
+  backups: BackupFileInfo[];
+  pending: boolean;
+  uploadLimit: number;
+}
+
+/** A backup checked and unpacked for the restart that puts it in place. */
+export interface RestoreResult {
+  createdAt: string;
+  version: string;
+  mode: ArchiveMode;
+  documents: number | null;
+  files: number;
+  /** Settings that came from environment variables on the old instance: set them here as well. */
+  environment: string[];
+  /** "now": this server restarts by itself; "manual": restart it (e.g. docker restart). */
+  restart: 'now' | 'manual';
+}

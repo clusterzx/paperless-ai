@@ -21,6 +21,7 @@ import { pipeline } from 'node:stream/promises';
 import Database from 'better-sqlite3';
 import type { AppContext } from '../context.js';
 import { LocalBackend } from '../archive/backend.js';
+import { BlobStore } from '../archive/blobs.js';
 import { logger } from '../logger.js';
 import { encryptStream } from './crypto.js';
 import { TarWriter } from './tar.js';
@@ -121,8 +122,15 @@ export async function createBackup(
   const target = path.join(opts.dir, name);
   const part = path.join(opts.dir, `.${name}.part`);
   const work = await fsp.mkdtemp(path.join(ctx.dataDir, '.backup-'));
-  const backend = ctx.cfg.archive.mode === 'builtin' ? ctx.archive() : null;
-  const store = backend instanceof LocalBackend ? backend.blobs : null;
+  // The store of the running archive, so that its cleanup waits; a command line tool reads the folder
+  // (a file the server removes meanwhile is noted as missing).
+  const loaded = ctx.loadedArchive;
+  const store =
+    ctx.cfg.archive.mode !== 'builtin'
+      ? null
+      : loaded instanceof LocalBackend
+        ? loaded.blobs
+        : new BlobStore(ctx.cfg.archive.builtin.storageDir || path.join(ctx.dataDir, 'library'));
   const release = store?.hold();
   try {
     // A consistent copy of the database, then the files it knows (the store keeps them meanwhile).

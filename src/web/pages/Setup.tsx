@@ -3,6 +3,7 @@ import { Archive, ArrowLeft, ArrowRight, Bot, Check, Plug, Rocket, Sparkles, Wor
 import type { ConnectionTestResult, SessionInfo } from '@shared/api';
 import { AuthShell, OrDivider } from './Login';
 import { SsoButton } from '../components/singleSignOn';
+import { RestoreBackup } from '../components/restoreBackup';
 import {
   AiSection,
   ConnectionSection,
@@ -81,6 +82,7 @@ export default function SetupPage() {
   const [defaults, setDefaults] = useState<Defaults | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [needsCode, setNeedsCode] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const load = () =>
     get<Defaults>('/api/setup/defaults')
       .then((d) => {
@@ -116,7 +118,16 @@ export default function SetupPage() {
       </div>
     );
   }
-  return <Wizard defaults={defaults} login={session?.login ?? { password: true, sso: null }} onDone={refresh} />;
+  // A fresh installation can also come back from a backup (#1076).
+  if (restoring && defaults.needsUser) return <RestoreBackup onBack={() => setRestoring(false)} />;
+  return (
+    <Wizard
+      defaults={defaults}
+      login={session?.login ?? { password: true, sso: null }}
+      onDone={refresh}
+      onRestore={defaults.needsUser ? () => setRestoring(true) : undefined}
+    />
+  );
 }
 
 /** The code from the server log that protects credentials configured before the first account. */
@@ -165,10 +176,12 @@ function Wizard({
   defaults,
   login,
   onDone,
+  onRestore,
 }: {
   defaults: Defaults;
   login: SessionInfo['login'];
   onDone: () => Promise<unknown>;
+  onRestore?: () => void;
 }) {
   const [draft, set] = useDraft<Config>(defaults.config);
   const locked = defaults.locked;
@@ -355,6 +368,11 @@ function Wizard({
               <Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" />
             </Field>
           </div>
+        )}
+        {step === 'account' && onRestore && (
+          <button type="button" className="mt-6 text-sm text-accent-text hover:underline" onClick={onRestore}>
+            {t('Restore from a backup instead')}
+          </button>
         )}
         {step === 'archive' && (
           <div className="space-y-6">

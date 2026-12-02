@@ -51,6 +51,7 @@ import { workflowRoutes } from '../routes/workflows.js';
 import { DAV_METHODS, davRoutes } from '../routes/dav.js';
 import { ngxRoutes } from '../ngx/routes.js';
 import { mcpRoutes } from '../mcp/routes.js';
+import { backupRoutes } from '../routes/backup.js';
 import { KeyRateLimiter } from './keyRateLimit.js';
 import {
   MAX_API_VERSION as NGX_MAX_API_VERSION,
@@ -374,6 +375,7 @@ export async function buildApp(services: Services, opts: AppOptions = {}): Promi
   await app.register(migrationRoutes(services));
   await app.register(ngxRoutes(services));
   await app.register(mcpRoutes(services));
+  await app.register(backupRoutes(services));
 
   // Web UI (single page app)
   const UI_CSP =

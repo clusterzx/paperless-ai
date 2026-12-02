@@ -12,6 +12,7 @@ import documents from './documents.js';
 import overview from './overview.js';
 import prompts from './prompts.js';
 import assistant from './assistant.js';
+import backup from './backup.js';
 
 export const de: Record<string, string> = {
   ...common,
@@ -23,4 +24,5 @@ export const de: Record<string, string> = {
   ...overview,
   ...prompts,
   ...assistant,
+  ...backup,
 };

@@ -15,13 +15,17 @@ import { logger } from './logger.js';
 import { resetTwoFactorFromEnv } from './twoFactor.js';
 import { wireDocumentEvents } from './wiring.js';
 import { WorkflowEngine } from './workflows/engine.js';
+import { applyPendingRestore } from './backup/restore.js';
+import { onRestartRequest } from './restart.js';
 
 const log = logger.child({ module: 'main' });
 
-async function main(): Promise<void> {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const root = path.resolve(here, '..', '..');
-  const dataDir = path.resolve(process.env.PAPERLESS_AI_DATA_DIR ?? path.join(process.cwd(), 'data'));
+interface Running {
+  stop(): Promise<void>;
+}
+
+/** Start the services and the web server on `dataDir`; `stop` ends them again (also for a restart). */
+async function boot(dataDir: string, root: string, here: string): Promise<Running> {
   const port = Number(process.env.PAPERLESS_AI_PORT ?? process.env.PORT ?? 3000);
   const host = process.env.PAPERLESS_AI_HOST ?? '0.0.0.0';
 
@@ -38,7 +42,7 @@ async function main(): Promise<void> {
   const workflows = new WorkflowEngine(ctx, engine);
   engine.workflows = workflows;
   if (ctx.cfg.ocr.enabled && !(await ocr.canRead())) {
-    log.warn('OCR is enabled, but its libraries are not installed (onnxruntime-node, sharp, @hyzyla/pdfium) – OCR is skipped');
+    log.warn('OCR is enabled, but its libraries are not installed (onnxruntime-node, sharp, @hyzyla/pdfium) - OCR is skipped');
   }
 
   const staticCandidates = [path.join(root, 'dist', 'public'), path.join(here, '..', 'public')];
@@ -47,12 +51,48 @@ async function main(): Promise<void> {
 
   await app.listen({ port, host });
   log.info(`Web interface available on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
-  if (ctx.needsSetup()) log.info('Setup required – open the web interface to configure Paperless-AI');
+  if (ctx.needsSetup()) log.info('Setup required - open the web interface to configure Paperless-AI');
   announceSetupCode(ctx);
 
   workflows.start();
   engine.start();
   rag.start();
+
+  return {
+    async stop() {
+      await app.close();
+      await Promise.all([engine.stop(), rag.stop(), workflows.stop()]);
+      await ocr.stop();
+      ctx.close();
+    },
+  };
+}
+
+async function main(): Promise<void> {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const root = path.resolve(here, '..', '..');
+  const dataDir = path.resolve(process.env.PAPERLESS_AI_DATA_DIR ?? path.join(process.cwd(), 'data'));
+
+  // A backup that was checked and unpacked goes in place before the database is opened (#1076).
+  await applyPendingRestore(dataDir);
+  let running = await boot(dataDir, root, here);
+
+  let busy = false;
+  onRestartRequest(async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      log.info('Restarting to put the restored backup in place');
+      await running.stop();
+      await applyPendingRestore(dataDir);
+      running = await boot(dataDir, root, here);
+    } catch (err) {
+      logger.fatal({ err }, 'Restart failed - start Paperless-AI again');
+      process.exit(1);
+    } finally {
+      busy = false;
+    }
+  });
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
@@ -62,10 +102,7 @@ async function main(): Promise<void> {
     const force = setTimeout(() => process.exit(1), 20_000);
     force.unref();
     try {
-      await app.close();
-      await Promise.all([engine.stop(), rag.stop(), workflows.stop()]);
-      await ocr.stop();
-      ctx.close();
+      await running.stop();
     } catch (err) {
       log.error({ err }, 'Error during shutdown');
     }
