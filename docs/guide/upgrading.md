@@ -12,6 +12,11 @@ docker compose pull && docker compose up -d
 
 An installation that uses Paperless-ngx stays in that mode. Nothing changes until you choose to [move to the built-in archive](built-in-archive.md#moving-from-paperless-ngx).
 
+### To 4.9
+
+- Nothing to do. **Backups** are new: *Settings → Backup* makes one now or on a schedule (off until you switch it on), optionally with a password; a fresh installation can be restored from one in the setup ([Backup and restore](backup.md)).
+- **Ask your archive** can use an embedding server of its own (`RAG_EMBEDDING_BASE_URL`, `RAG_EMBEDDING_API_KEY`); left empty, it uses the one of the AI provider as before.
+
 ### To 4.8
 
 - Nothing to do: the database migration (profile pictures) runs on start.
