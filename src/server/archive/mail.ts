@@ -305,13 +305,16 @@ export class MailWatcher {
       }
       // As Paperless-ngx's "tag" action: a label in Gmail (X-GM-EXT-1), an IMAP keyword elsewhere.
       const labels = Boolean(client.capabilities?.has('X-GM-EXT-1'));
+      // Never a system flag, also not from an account stored before this was checked.
+      const label = row.after_label && !row.after_label.startsWith('\\') ? row.after_label : null;
       let labelRefused = false;
       const rules = JSON.parse(row.rules || '[]') as MailRule[];
       for (const folder of JSON.parse(row.folders || '["INBOX"]') as string[]) {
-        // "Leave untouched": opened read-only (EXAMINE) – the server keeps \Seen and \Recent, mail
+        // "Leave untouched": opened read-only (EXAMINE), so the server keeps \Seen and \Recent and mail
         // apps still announce the message; the remembered last UID keeps it from being read twice.
-        // A label needs the folder writable; the message is still read without becoming \Seen.
-        const box = await client.mailboxOpen(folder, { readOnly: row.after === 'leave' && !row.after_label });
+        // A label needs the folder writable (SELECT, which clears \Recent); the message is still read
+        // without becoming \Seen.
+        const box = await client.mailboxOpen(folder, { readOnly: row.after === 'leave' && !label });
         const validity = String(box.uidValidity);
         const prev = state[folder];
         // "Only new e-mails": the first look at a folder remembers where it ends and reads nothing.
@@ -351,10 +354,7 @@ export class MailWatcher {
             // Done with the message: only when something was stored and nothing was refused (others stay as they are).
             else if (outcome.stored + outcome.duplicates > 0) {
               // The label first: a moved or deleted message is no longer in this folder.
-              if (
-                row.after_label &&
-                !(await client.messageFlagsAdd(String(uid), [row.after_label], { uid: true, useLabels: labels }))
-              )
+              if (label && !(await client.messageFlagsAdd(String(uid), [label], { uid: true, useLabels: labels })))
                 labelRefused = true;
               // Only this message is ever changed: without UIDPLUS a deletion is just the \Deleted
               // flag (the mail client purges it later) and a move falls back to marking it read.
@@ -373,10 +373,12 @@ export class MailWatcher {
           state[folder] = { uidValidity: validity, lastUid: uid };
         }
       }
-      // A keyword that is no IMAP atom (a space) or that the folder does not accept: never sent.
+      // A keyword that is no IMAP atom (a space, an umlaut) or that the folder does not accept: never sent.
       if (labelRefused)
         result.errors.push(
-          `The mail server does not take "${row.after_label}" as a keyword (no spaces; some servers take none of their own)`,
+          labels
+            ? `Gmail did not add the label "${label}"`
+            : `The mail server does not take "${label}" as a keyword (only letters, digits and a few signs, no spaces or umlauts; some servers take none of their own)`,
         );
       this.ctx.db
         .prepare('UPDATE intake_mail_accounts SET state = ?, last_error = ?, last_checked_at = ? WHERE id = ?')

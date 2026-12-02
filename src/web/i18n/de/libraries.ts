@@ -96,8 +96,8 @@ const de: Record<string, string> = {
   'move to {folder}': 'nach {folder} verschieben',
   'label “{label}”': 'Label „{label}“',
   'Label or keyword': 'Label oder Schlüsselwort',
-  'Added to each processed message, besides what happens afterwards: a label in Gmail, a keyword (without spaces) elsewhere. Empty: none.':
-    'Wird jeder verarbeiteten Nachricht hinzugefügt, zusätzlich zu dem, was danach geschieht: in Gmail ein Label, sonst ein Schlüsselwort (ohne Leerzeichen). Leer: keins.',
+  'Added to each processed message, besides what happens afterwards: a label in Gmail, a keyword elsewhere (letters and digits, no spaces or umlauts). Empty: none.':
+    'Wird jeder verarbeiteten Nachricht hinzugefügt, zusätzlich zu dem, was danach geschieht: in Gmail ein Label, sonst ein Schlüsselwort (Buchstaben und Ziffern, ohne Leerzeichen und Umlaute). Leer: keins.',
   'leave untouched': 'unverändert lassen',
   delete: 'löschen',
   'Check now': 'Jetzt abrufen',

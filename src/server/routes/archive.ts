@@ -515,8 +515,17 @@ export const archiveRoutes =
       rules: z.array(mailRule).max(50).default([]),
       after: z.enum(['seen', 'move', 'delete', 'leave']).default('seen'),
       afterFolder: z.string().trim().max(300).nullable().default(null),
-      /** A label (Gmail) or IMAP keyword added to processed messages, besides `after`. */
-      afterLabel: z.string().trim().max(300).nullable().default(null),
+      /**
+       * A label (Gmail) or IMAP keyword added to processed messages, besides `after`. No system flag
+       * (\Seen, \Deleted, Gmail's \Trash): those would mark, delete or bin the message.
+       */
+      afterLabel: z
+        .string()
+        .trim()
+        .max(300)
+        .refine((v) => !v.startsWith('\\'), 'A label or keyword cannot start with a backslash (system flags such as \\Seen or \\Deleted)')
+        .nullable()
+        .default(null),
       enabled: z.boolean().default(true),
       skipExisting: z.boolean().default(false),
     });

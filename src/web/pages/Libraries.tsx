@@ -999,7 +999,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
               <Field
                 label={t('Label or keyword')}
                 hint={t(
-                  'Added to each processed message, besides what happens afterwards: a label in Gmail, a keyword (without spaces) elsewhere. Empty: none.',
+                  'Added to each processed message, besides what happens afterwards: a label in Gmail, a keyword elsewhere (letters and digits, no spaces or umlauts). Empty: none.',
                 )}
               >
                 <Input

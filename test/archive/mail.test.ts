@@ -707,7 +707,7 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     expect(imap.readOnly.get('INBOX')).toBe(false);
   });
 
-  it('adds a label in Gmail, a keyword elsewhere – with "leave untouched" nothing else', async () => {
+  it('adds a label in Gmail, a keyword elsewhere, with "leave untouched" nothing else', async () => {
     const lib = local().ensureDefaultLibrary();
     const inbox = imap.folders.get('INBOX')!.messages;
     imap.caps.set('X-GM-EXT-1', true);
@@ -716,7 +716,7 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     const account = await createAccount(lib, { after: 'leave', afterLabel: 'Paperless' });
     expect(account.afterLabel).toBe('Paperless');
     expect(await check(account.id)).toMatchObject({ messages: 2, stored: 1, errors: [] });
-    // Opened for the label, which is all that changed – and only on the processed message.
+    // Opened for the label, which is all that changed, and only on the processed message.
     expect(imap.readOnly.get('INBOX')).toBe(false);
     expect([...inbox.get(first)!.labels]).toEqual(['Paperless']);
     expect(inbox.get(first)!.flags.size).toBe(0);
@@ -746,6 +746,14 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     const spaced = imap.add(pdf('r4.pdf'));
     expect(await check(account.id)).toMatchObject({ stored: 1, errors: [expect.stringContaining('"Mein Archiv"')] });
     expect([...inbox.get(spaced)!.flags]).toEqual(['\\Seen']);
+    // No system flag: it would delete (\\Deleted) or bin (Gmail's \\Trash) the message.
+    for (const flag of ['\\Deleted', '\\Trash', ' \\Seen'])
+      expect((await update({ after: 'leave', afterLabel: flag })).statusCode).toBe(400);
+    // Nor from an account stored before this was checked.
+    h.ctx.db.prepare('UPDATE intake_mail_accounts SET after_label = ?, after = ? WHERE id = ?').run('\\Deleted', 'leave', account.id);
+    const stored = imap.add(pdf('r5.pdf'));
+    expect(await check(account.id)).toMatchObject({ stored: 1, errors: [] });
+    expect(inbox.get(stored)!.flags.size).toBe(0);
   });
 
   it('sends messages to other libraries by rule, with one account per mailbox', async () => {
