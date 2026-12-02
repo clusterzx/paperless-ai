@@ -23,6 +23,7 @@ import type {
   CustomFieldType,
   DocumentFilter,
   DocumentPatch,
+  DocumentQueryResult,
   MetadataKind,
   MetadataUpdate,
 } from '../backend/types.js';
@@ -114,6 +115,8 @@ const MODELS = [
 ];
 /** Largest page of documents the archive reads at once; larger pages are read in parts. */
 const CHUNK = 250;
+/** Documents "more like this" lists at most: one read of the archive (CHUNK). */
+const SIMILAR = 100;
 
 let placeholderPng: Promise<Buffer> | null = null;
 /** A grey page as PNG – apps cannot show SVG placeholders. */
@@ -123,7 +126,7 @@ const placeholder = () =>
     .toBuffer());
 
 export const ngxRoutes =
-  ({ ctx, engine }: Services): FastifyPluginAsync =>
+  ({ ctx, engine, rag }: Services): FastifyPluginAsync =>
   async (app: FastifyInstance) => {
     const auth = { config: { auth: 'user' as const } };
     const local = (): LocalBackend => {
@@ -814,28 +817,46 @@ export const ngxRoutes =
       const { page, pageSize } = pageParams(q, 25, 100_000);
       const filter: DocumentFilter = filterFromQuery(q);
       if (q.custom_field_query) filter.customFieldQuery = await customFieldQueryOf(scope, q.custom_field_query);
+      const view = ctx.backend(scope);
+      // "More like this": the documents closest in meaning with AI search, ranked among those the other
+      // filters leave as in Paperless-ngx; else those sharing its words (its title as a full text query).
+      let similar: Map<number, number> | null = null;
       if (q.more_like_id) {
-        // "More like this": documents sharing its words – the title as a full text query.
-        const ref = await ctx
-          .backend(scope)
-          .getDocument(Number(q.more_like_id))
-          .catch(() => null);
+        const ref = await view.getDocument(Number(q.more_like_id)).catch(() => null);
         if (ref) {
-          filter.query = ref.title;
-          filter.ids = undefined;
+          const only = Object.keys(filter).length ? new Set(await view.documentIds(filter)) : null;
+          const near = await rag.similarDocuments(ref.id, { limit: SIMILAR, scope, only }).catch((err: unknown) => {
+            log.warn(`More like ${ref.id}: AI search unavailable, by words instead: ${describeError(err)}`);
+            return null;
+          });
+          if (near) {
+            similar = new Map(near.map((s) => [s.documentId, s.score]));
+            filter.ids = similar.size ? [...similar.keys()] : [-1];
+          } else {
+            filter.query = ref.title;
+            filter.ids = undefined;
+          }
         }
       }
       if (matchesNothing(filter)) return paginate(req, [], 0, page, pageSize, []);
-      const view = ctx.backend(scope);
-      const sort = sortFromOrdering(q.ordering, Boolean(filter.query));
-      // Large pages (apps read all ids with page_size=25000) in parts the archive reads at once.
-      let chunk = Math.min(CHUNK, pageSize);
-      while (pageSize % chunk) chunk--;
-      const first = ((page - 1) * pageSize) / chunk + 1;
-      const res = await view.queryDocuments({ filter, sort, limit: chunk, page: first, withCount: true });
-      const found = [...res.results];
-      for (let part = 1; part < pageSize / chunk && found.length === part * chunk; part++) {
-        found.push(...(await view.queryDocuments({ filter, sort, limit: chunk, page: first + part })).results);
+      const ranked = Boolean(filter.query || similar);
+      const sort = sortFromOrdering(q.ordering, ranked);
+      let res: DocumentQueryResult;
+      let found: ArchiveDocument[];
+      if (similar && sort === 'relevance') {
+        // The most similar first: all of them in one read, then the page.
+        res = await view.queryDocuments({ filter, limit: SIMILAR, withCount: true });
+        found = res.results.sort((a, b) => similar.get(b.id)! - similar.get(a.id)!).slice((page - 1) * pageSize, page * pageSize);
+      } else {
+        // Large pages (apps read all ids with page_size=25000) in parts the archive reads at once.
+        let chunk = Math.min(CHUNK, pageSize);
+        while (pageSize % chunk) chunk--;
+        const first = ((page - 1) * pageSize) / chunk + 1;
+        res = await view.queryDocuments({ filter, sort, limit: chunk, page: first, withCount: true });
+        found = [...res.results];
+        for (let part = 1; part < pageSize / chunk && found.length === part * chunk; part++) {
+          found.push(...(await view.queryDocuments({ filter, sort, limit: chunk, page: first + part })).results);
+        }
       }
       let docs = found.filter((d) => !q.more_like_id || d.id !== Number(q.more_like_id));
       const wantsContent = !q.fields || q.fields.split(',').includes('content');
@@ -850,9 +871,14 @@ export const ngxRoutes =
       }
       const results = docs.map((d) => {
         const json = documentJson(req, d);
-        // Full text matches: their place in the result, as Paperless-ngx sends it with a query.
-        if (filter.query)
-          json.__search_hit__ = { score: 1, highlights: res.snippets?.[d.id] ?? '', note_highlights: '', rank: null };
+        // Full text matches and similar documents: their place in the result, as Paperless-ngx sends it.
+        if (ranked)
+          json.__search_hit__ = {
+            score: similar?.get(d.id) ?? 1,
+            highlights: res.snippets?.[d.id] ?? '',
+            note_highlights: '',
+            rank: null,
+          };
         return json;
       });
       // No `all`: computing every matching id for each page would cost more than it helps.

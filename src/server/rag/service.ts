@@ -670,6 +670,32 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     return { query: question, terms, documents, mode, tookMs: Date.now() - started };
   }
 
+  /**
+   * Documents close in meaning to a document ("more like this"): the passages nearest to the mean
+   * of its passage vectors, each document with its best one, most similar first. `only`: among these
+   * documents (already within the scope), else among all the scope can read. null when there is
+   * nothing to compare: AI search off, no vectors, or the document not embedded yet.
+   */
+  async similarDocuments(
+    documentId: number,
+    opts: { limit: number; scope?: AccessScope; only?: Set<number> | null },
+  ): Promise<{ documentId: number; score: number }[] | null> {
+    if (!this.enabled) return null;
+    await this.ensureVectors();
+    const own = this.store.documentEmbeddings(documentId);
+    if (!own.length || !this.vectors.count) return null;
+    // The sum is enough: the index normalises the query.
+    const sum = new Float32Array(own[0].length);
+    for (const v of own) for (let i = 0; i < v.length; i++) sum[i] += v[i];
+    const libs = opts.scope ? readableLibraries(opts.scope) : null;
+    const allow = opts.only ?? (libs ? this.store.documentsInLibraries(libs) : null);
+    // Its own passages come first; a few per document for the others.
+    const hits = await this.vectors.search(sum, own.length + opts.limit * 4, allow);
+    const best = new Map<number, number>();
+    for (const h of hits) if (h.documentId !== documentId && !best.has(h.documentId)) best.set(h.documentId, h.score);
+    return [...best].slice(0, opts.limit).map(([id, score]) => ({ documentId: id, score }));
+  }
+
   /** Convert search results into numbered sources with snippets. */
   toSources(result: SearchResult): RagSource[] {
     return result.documents.map((d, i) => {
