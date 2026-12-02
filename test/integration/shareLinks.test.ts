@@ -9,7 +9,7 @@ import { makePdf } from '../helpers/pdf.js';
 import { hashPassword, issueSession, SESSION_COOKIE } from '../../src/server/auth.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
-import type { ShareLinkInfo } from '../../src/shared/api.js';
+import type { SessionInfo, ShareLinkInfo, ShareLinkListResponse } from '../../src/shared/api.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -18,6 +18,12 @@ afterEach(async () => {
 
 const local = () => h.ctx.archive() as LocalBackend;
 const pathOf = (l: ShareLinkInfo) => new URL(l.url).pathname;
+/** GET /api/share-links as one caller (cookie). */
+const listLinks = async (cookie: string, query = '') => {
+  const res = await h.inject({ method: 'GET', url: `/api/share-links${query}`, headers: { cookie } });
+  expect(res.statusCode, res.body).toBe(200);
+  return res.json() as ShareLinkListResponse;
+};
 
 describe('share links', () => {
   it('opens the document without an account until the link ends or is revoked', async () => {
@@ -158,6 +164,114 @@ describe('share links', () => {
       ['document.shared', 'ed'],
       ['document.shared', 'ed'],
     ]);
+  });
+
+  it('lists the links of all documents the caller may change', async () => {
+    h = await createHarness({ archive: 'builtin' });
+    const admin = await h.login();
+    const main = local().ensureDefaultLibrary();
+    const secret = h.ctx.repos.libraries.create('Secret', h.ctx.repos.users.byUsername('admin')!.id, {});
+    const doc = async (title: string, libraryId: number) =>
+      (
+        await local().ingest(SYSTEM_SCOPE, { data: makePdf([[title]]), filename: 'x.pdf' }, 'api', {
+          skipAnalysis: true,
+          libraryId,
+          title,
+        })
+      ).documentId!;
+    const lease = await doc('Mietvertrag', main);
+    const report = await doc('Zeugnis', main);
+    const hidden = await doc('Geheim', secret);
+    const trashed = await doc('Alt', main);
+    const session = async (name: string, role: 'viewer' | 'editor') => {
+      const uid = h.ctx.repos.users.create(name, await hashPassword(`${name} password 1`), 'member');
+      h.ctx.repos.libraries.setMember(main, 'user', uid, role);
+      return `${SESSION_COOKIE}=${await issueSession(h.ctx, h.ctx.repos.users.byId(uid)!)}`;
+    };
+    const editor = await session('ed', 'editor');
+    const viewer = await session('vera', 'viewer');
+    const share = async (id: number, cookie: string) =>
+      (
+        await h.inject({ method: 'POST', url: `/api/documents/${id}/share-links`, headers: { cookie }, payload: {} })
+      ).json() as ShareLinkInfo;
+    const byAdmin = await share(lease, admin);
+    const onReport = await share(report, admin);
+    const onHidden = await share(hidden, admin);
+    await share(trashed, admin);
+    const byEditor = await share(lease, editor);
+    await h.inject({ method: 'DELETE', url: `/api/documents/${trashed}`, headers: { cookie: admin } });
+    const list = listLinks;
+
+    // An editor: every link in their library, newest first, also those of others, not the trash.
+    const mine = await list(editor);
+    expect(mine.results.map((l) => l.id)).toEqual([byEditor.id, onReport.id, byAdmin.id]);
+    expect(mine.results[0]).toEqual({ ...byEditor, documentTitle: 'Mietvertrag', libraryId: main });
+    expect(mine.results[2]).toMatchObject({ createdBy: 'admin', documentTitle: 'Mietvertrag', libraryId: main });
+    expect(mine.nextCursor).toBeNull();
+    // A reader of the library: none.
+    expect((await list(viewer)).results).toEqual([]);
+    // The administrator: the libraries they belong to (here as owner of both), or one.
+    expect((await list(admin)).results.map((l) => l.id)).toEqual([byEditor.id, onHidden.id, onReport.id, byAdmin.id]);
+    expect((await list(admin, `?libraryId=${secret}`)).results.map((l) => l.id)).toEqual([onHidden.id]);
+    // A library the editor cannot change only narrows the list to nothing.
+    expect((await list(editor, `?libraryId=${secret}`)).results).toEqual([]);
+    // An API key limited to one library lists only that one, also for the administrator.
+    const adminId = h.ctx.repos.users.byUsername('admin')!.id;
+    const key = h.ctx.repos.apiKeys.create(adminId, { name: 'k', scopes: ['read'], libraryIds: [main] }).key;
+    const byKey = await h.inject({ method: 'GET', url: '/api/share-links', headers: { 'x-api-key': key } });
+    expect((byKey.json() as ShareLinkListResponse).results.map((l) => l.id)).toEqual([byEditor.id, onReport.id, byAdmin.id]);
+    // The menu shows the list only to those who can change a library.
+    const sessionOf = async (cookie: string) =>
+      (await h.inject({ method: 'GET', url: '/api/session', headers: { cookie } })).json() as SessionInfo;
+    expect((await sessionOf(editor)).archive?.shareLinkList).toBe(true);
+    expect((await sessionOf(viewer)).archive?.shareLinkList).toBe(false);
+    // A deleted library takes its links out of the list (also of the compatible API).
+    h.ctx.repos.libraries.markDeleted(secret);
+    expect((await list(admin)).results.map((l) => l.id)).toEqual([byEditor.id, onReport.id, byAdmin.id]);
+    expect(local().shares.listAll(SYSTEM_SCOPE).map((l) => l.id)).toEqual([byEditor.id, onReport.id, byAdmin.id]);
+  });
+
+  it('filters ended links and pages through the list', async () => {
+    h = await createHarness({ archive: 'builtin' });
+    const cookie = await h.login();
+    const id = (
+      await local().ingest(SYSTEM_SCOPE, { data: makePdf([['Rechnung']]), filename: 'r.pdf' }, 'api', { skipAnalysis: true })
+    ).documentId!;
+    const ids: number[] = [];
+    for (let i = 0; i < 5; i++)
+      ids.unshift(
+        (
+          (
+            await h.inject({ method: 'POST', url: `/api/documents/${id}/share-links`, headers: { cookie }, payload: {} })
+          ).json() as ShareLinkInfo
+        ).id,
+      );
+    h.ctx.db.prepare('UPDATE lib_share_links SET expires_at = ? WHERE id = ?').run(Date.now() - 1, ids[1]);
+    const get = (query: string) => listLinks(cookie, query);
+
+    expect((await get('?expired=true')).results.map((l) => [l.id, l.expired])).toEqual([[ids[1], true]]);
+    expect((await get('?expired=false')).results.map((l) => l.id)).toEqual([ids[0], ids[2], ids[3], ids[4]]);
+
+    const first = await get('?limit=2');
+    expect(first.results.map((l) => l.id)).toEqual([ids[0], ids[1]]);
+    expect(first.count).toBe(5);
+    expect((await get('?expired=false&limit=1')).count).toBe(4);
+    const second = await get(`?limit=2&cursor=${first.nextCursor}`);
+    expect(second.results.map((l) => l.id)).toEqual([ids[2], ids[3]]);
+    const last = await get(`?limit=2&cursor=${second.nextCursor}`);
+    expect(last.results.map((l) => l.id)).toEqual([ids[4]]);
+    expect(last.nextCursor).toBeNull();
+
+    expect((await h.inject({ method: 'GET', url: '/api/share-links?cursor=abc', headers: { cookie } })).statusCode).toBe(400);
+  });
+
+  it('tells clients that the list is there', async () => {
+    h = await createHarness({ archive: 'builtin' });
+    const cookie = await h.login();
+    const session = (await h.inject({ method: 'GET', url: '/api/session', headers: { cookie } })).json() as {
+      archive: { shareLinkList?: boolean };
+    };
+    expect(session.archive.shareLinkList).toBe(true);
   });
 
   it('stops all links when share links are switched off', async () => {

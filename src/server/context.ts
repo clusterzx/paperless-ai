@@ -149,6 +149,11 @@ export class AppContext {
     return this.backendEntry().backend;
   }
 
+  /** The archive backend if this process has started it already (null: not, e.g. in a command line tool). */
+  get loadedArchive(): DocumentBackend | null {
+    return this.backendCache?.backend ?? null;
+  }
+
   /** The archive backend bound to an access scope (system scope for internal work). */
   backend(scope: AccessScope = SYSTEM_SCOPE): BackendView {
     return new BackendView(this.backendEntry().backend, scope);

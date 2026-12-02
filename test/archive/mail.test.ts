@@ -3,7 +3,7 @@
  * fetched again), rules add tags / skip the analysis / ignore senders, messages are marked or
  * moved afterwards, and the password is stored encrypted.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHarness, type Harness } from '../helpers/appHarness.js';
 import { makePdf } from '../helpers/pdf.js';
 import { makeDocx } from '../helpers/office.js';
@@ -15,6 +15,8 @@ import type { MailAccountInfo } from '../../src/shared/api.js';
 interface FakeMessage {
   source: Buffer;
   flags: Set<string>;
+  /** Gmail labels (X-GM-LABELS). */
+  labels: Set<string>;
 }
 
 class FakeImap {
@@ -32,7 +34,7 @@ class FakeImap {
 
   add(source: string, folder = 'INBOX', flags: string[] = []): number {
     const uid = this.nextUid++;
-    this.folders.get(folder)!.messages.set(uid, { source: Buffer.from(source), flags: new Set(flags) });
+    this.folders.get(folder)!.messages.set(uid, { source: Buffer.from(source), flags: new Set(flags), labels: new Set() });
     return uid;
   }
 
@@ -74,9 +76,12 @@ class FakeImap {
         const m = box().messages.get(Number(uid));
         return m ? { source: m.source } : false;
       },
-      messageFlagsAdd: async (uid, flags) => {
+      messageFlagsAdd: async (uid, flags, options) => {
         writable();
-        for (const f of flags) box().messages.get(Number(uid))?.flags.add(f);
+        const m = box().messages.get(Number(uid));
+        // As imapflow: nothing is sent for a keyword that is no IMAP atom (a space).
+        if (!m || (!options.useLabels && flags.some((f) => /\s/.test(f)))) return false;
+        for (const f of flags) (options.useLabels ? m.labels : m.flags).add(f);
         return true;
       },
       messageMove: async (uid, dest) => {
@@ -314,6 +319,7 @@ describe('e-mail intake', () => {
           }),
         ),
         flags: new Set(),
+        labels: new Set(),
       });
     imap.folders.get('INBOX')!.uidValidity = 8;
     await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } });
@@ -456,6 +462,29 @@ describe('e-mail intake', () => {
     expect(mail.due(start + 5 * 60_000)).toBe(true);
   });
 
+  it('runs no check once stopped, also not the first one after the start', async () => {
+    const mail = local().mail;
+    let checks = 0;
+    mail.checkAll = async () => {
+      checks++;
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      // Closed within 15 s of the start (an account added, then the server stops): the first check
+      // would run on a closed database.
+      mail.start();
+      mail.stop();
+      vi.advanceTimersByTime(5 * 60_000);
+      expect(checks).toBe(0);
+      mail.start();
+      vi.advanceTimersByTime(15_000);
+      expect(checks).toBe(1);
+      mail.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('tests the connection, keeps the password on updates and reports errors on the account', async () => {
     const lib = local().ensureDefaultLibrary();
     const bad = await h.inject({
@@ -535,6 +564,9 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
       ],
     });
 
+  const pdf = (name: string) =>
+    message({ from: 'a@example.com', subject: name, attachments: [{ name, data: makePdf([[name]]), type: 'application/pdf' }] });
+
   it('keeps a message whose attachment failed and reads it again next time', async () => {
     const lib = local().ensureDefaultLibrary();
     const uid = imap.add(two(makePdf([['Erster Anhang']]), makePdf([['Zweiter Anhang']])));
@@ -613,6 +645,67 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     expect(files).toEqual(['new.pdf']);
   });
 
+  it('stores only the attachments a rule names, and leaves a message without one as it is', async () => {
+    const lib = local().ensureDefaultLibrary();
+    const photo = await image(1280, 960, 'jpeg');
+    const both = imap.add(
+      message({
+        from: 'kim@example.com',
+        subject: 'Rechnung und Fotos',
+        attachments: [
+          { name: 'Rechnung.PDF', data: makePdf([['Rechnung 42']]), type: 'application/pdf' },
+          { name: 'IMG_1234.jpg', data: photo, type: 'image/jpeg' },
+          { name: 'scan-01.jpg', data: photo, type: 'image/jpeg' },
+        ],
+      }),
+    );
+    const photoOnly = imap.add(
+      message({
+        from: 'kim@example.com',
+        subject: 'Nur ein Foto',
+        attachments: [{ name: 'IMG_1235.jpg', data: photo, type: 'image/jpeg' }],
+      }),
+    );
+    const account = await createAccount(lib, { after: 'seen', rules: [{ attachmentNames: ['*.pdf', 'scan*'] }] });
+    expect(await check(account.id)).toMatchObject({ messages: 2, stored: 2, errors: [] });
+    const files = (
+      h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail' ORDER BY 1").all() as {
+        original_filename: string;
+      }[]
+    ).map((d) => d.original_filename);
+    expect(files).toEqual(['Rechnung.PDF', 'scan-01.jpg']);
+    // Done with the first message; the second had nothing to store, so it stays unread.
+    const inbox = imap.folders.get('INBOX')!.messages;
+    expect(inbox.get(both)!.flags.has('\\Seen')).toBe(true);
+    expect(inbox.get(photoOnly)!.flags.has('\\Seen')).toBe(false);
+  });
+
+  it('stores the e-mail itself when the rule takes no attachment of it and asks for that', async () => {
+    const lib = local().ensureDefaultLibrary();
+    const photo = await image(1280, 960, 'jpeg');
+    const photoOnly = imap.add(
+      message({
+        from: 'kim@example.com',
+        subject: 'Nur Fotos',
+        attachments: [{ name: 'IMG_2000.jpg', data: photo, type: 'image/jpeg' }],
+      }),
+    );
+    const account = await createAccount(lib, {
+      after: 'seen',
+      rules: [{ attachmentNames: ['*.pdf'], storeMail: 'no_attachments' }],
+    });
+    expect(await check(account.id)).toMatchObject({ messages: 1, stored: 1, errors: [] });
+    const files = (
+      h.ctx.db.prepare("SELECT original_filename FROM lib_documents WHERE source = 'mail'").all() as {
+        original_filename: string;
+      }[]
+    ).map((d) => d.original_filename);
+    // The photo does not match the rule: the message counts as one without attachments.
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/\.eml$/);
+    expect(imap.folders.get('INBOX')!.messages.get(photoOnly)!.flags.has('\\Seen')).toBe(true);
+  });
+
   it('leaves messages untouched when asked – unread, in their folder – and reads each one once', async () => {
     const lib = local().ensureDefaultLibrary();
     const first = imap.add(
@@ -661,6 +754,55 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     );
     expect(await check(account.id)).toMatchObject({ stored: 1, errors: [] });
     expect(imap.readOnly.get('INBOX')).toBe(false);
+  });
+
+  it('adds a label in Gmail, a keyword elsewhere, with "leave untouched" nothing else', async () => {
+    const lib = local().ensureDefaultLibrary();
+    const inbox = imap.folders.get('INBOX')!.messages;
+    imap.caps.set('X-GM-EXT-1', true);
+    const first = imap.add(pdf('r1.pdf'));
+    const noDocument = imap.add(message({ from: 'a@example.com', subject: 'Hallo', attachments: [] }));
+    const account = await createAccount(lib, { after: 'leave', afterLabel: 'Paperless' });
+    expect(account.afterLabel).toBe('Paperless');
+    expect(await check(account.id)).toMatchObject({ messages: 2, stored: 1, errors: [] });
+    // Opened for the label, which is all that changed, and only on the processed message.
+    expect(imap.readOnly.get('INBOX')).toBe(false);
+    expect([...inbox.get(first)!.labels]).toEqual(['Paperless']);
+    expect(inbox.get(first)!.flags.size).toBe(0);
+    expect(inbox.get(noDocument)!.labels.size).toBe(0);
+
+    const update = (extra: Record<string, unknown>) =>
+      h.inject({
+        method: 'PUT',
+        url: `/api/intake/mail/${account.id}`,
+        headers: { cookie },
+        payload: { name: 'M', host: 'h', username: 'u', password: '', afterLabel: 'Paperless', ...extra },
+      });
+    // With a move, the label goes first and travels with the message.
+    await update({ after: 'move', afterFolder: 'Archived' });
+    const moved = imap.add(pdf('r2.pdf'));
+    expect(await check(account.id)).toMatchObject({ stored: 1, errors: [] });
+    expect([...imap.folders.get('Archived')!.messages.get(moved)!.labels]).toEqual(['Paperless']);
+
+    // Another server: an IMAP keyword.
+    imap.caps.delete('X-GM-EXT-1');
+    await update({ after: 'seen' });
+    const keyword = imap.add(pdf('r3.pdf'));
+    expect(await check(account.id)).toMatchObject({ stored: 1, errors: [] });
+    expect([...inbox.get(keyword)!.flags].sort()).toEqual(['Paperless', '\\Seen']);
+    // A keyword cannot hold a space: the account says so, the rest is done.
+    await update({ after: 'seen', afterLabel: 'Mein Archiv' });
+    const spaced = imap.add(pdf('r4.pdf'));
+    expect(await check(account.id)).toMatchObject({ stored: 1, errors: [expect.stringContaining('"Mein Archiv"')] });
+    expect([...inbox.get(spaced)!.flags]).toEqual(['\\Seen']);
+    // No system flag: it would delete (\\Deleted) or bin (Gmail's \\Trash) the message.
+    for (const flag of ['\\Deleted', '\\Trash', ' \\Seen'])
+      expect((await update({ after: 'leave', afterLabel: flag })).statusCode).toBe(400);
+    // Nor from an account stored before this was checked.
+    h.ctx.db.prepare('UPDATE intake_mail_accounts SET after_label = ?, after = ? WHERE id = ?').run('\\Deleted', 'leave', account.id);
+    const stored = imap.add(pdf('r5.pdf'));
+    expect(await check(account.id)).toMatchObject({ stored: 1, errors: [] });
+    expect(inbox.get(stored)!.flags.size).toBe(0);
   });
 
   it('sends messages to other libraries by rule, with one account per mailbox', async () => {

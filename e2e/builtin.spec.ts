@@ -51,6 +51,11 @@ test('setup wizard sets up the built-in archive', async ({ page, request }) => {
   const info = (await (await request.get('/__demo/info')).json()) as { llmUrl: string };
   await page.goto('/');
   await expect(page).toHaveURL(/\/setup$/);
+  // A fresh installation can also be restored from a backup (#1076); here it is set up anew.
+  await page.getByRole('button', { name: 'Restore from a backup instead' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Restore from a backup' })).toBeVisible();
+  await expect(page.getByText('No backups in this folder.')).toBeVisible();
+  await page.getByRole('button', { name: 'Set up anew instead' }).click();
   await page.getByLabel('Username').fill(USER);
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password').fill(PASSWORD);
@@ -615,6 +620,37 @@ test('shares a document with a link that works without an account', async ({ pag
   await stranger.close();
 });
 
+test('lists the shared documents in the menu under the inbox and revokes a link there', async ({ page }) => {
+  await login(page);
+  const api = appRequest(page);
+  const upload = await api.post('/api/documents/upload', {
+    multipart: {
+      file: { name: 'flyer.pdf', mimeType: 'application/pdf', buffer: makePdf([['Flyer Tag der offenen Tür']]) },
+      skipAnalysis: 'true',
+      title: 'Flyer Tag der offenen Tür',
+    },
+  });
+  const id = (await upload.json()).results[0].documentId as number;
+  expect((await api.post(`/api/documents/${id}/share-links`, { data: { expiresInDays: 7 } })).status()).toBe(200);
+
+  await page.goto('/');
+  const menu = page.getByRole('navigation', { name: 'Main' });
+  const entries = await menu.getByRole('link').allInnerTexts();
+  expect(entries.indexOf('Share links')).toBe(entries.indexOf('Inbox') + 1);
+  await menu.getByRole('link', { name: 'Share links' }).click();
+  await expect(page).toHaveURL(/\/share-links$/);
+  const list = page.getByRole('list', { name: 'Share links' });
+  const row = list.getByRole('listitem').filter({ hasText: 'Flyer Tag der offenen Tür' });
+  await expect(row.getByRole('textbox', { name: 'Link' })).toHaveValue(/\/share\/[A-Za-z0-9_-]{43}$/);
+
+  await row.getByRole('button', { name: 'Revoke link' }).click();
+  await page.getByRole('dialog', { name: 'Revoke this link?' }).getByRole('button', { name: 'Revoke' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText('No share links')).toBeVisible();
+  await page.getByLabel('Show').selectOption('ended');
+  await expect(page.getByText('No share links')).toBeVisible();
+});
+
 test('splits a scanned stack at separator pages', async ({ page }) => {
   await login(page);
   await page.goto('/settings?tab=archive');
@@ -638,6 +674,20 @@ test('splits a scanned stack at separator pages', async ({ page }) => {
   expect(result.documentIds).toHaveLength(2);
   await page.goto(`/documents/${result.documentIds[1]}`);
   await expect(page.getByRole('heading', { level: 1, name: 'stapel_2' })).toBeVisible();
+});
+
+test('makes a backup now and lists it under Settings → Backup', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings?tab=backup');
+  // No password set: the page says what that means.
+  await expect(page.getByText(/^Without a password, anyone who has a backup file/)).toBeVisible();
+  await page.getByRole('button', { name: 'Back up now' }).click();
+  const files = page.getByRole('list', { name: 'Backup files' });
+  await expect(files.getByText(/^paperless-ai-backup-\d{8}-\d{6}\.tar$/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/: [1-9]\d* documents, /)).toBeVisible();
+  const status = await (await page.request.get('/api/backup')).json();
+  expect(status.lastSuccess).toMatchObject({ missing: 0, encrypted: false });
+  expect(status.lastSuccess.files).toBeGreaterThan(0);
 });
 
 test('speaks German to a German browser and switches the language in the account menu', async ({ browser }) => {

@@ -41,7 +41,8 @@ Other clients of the Paperless-ngx API should work as far as they use the parts 
 | Documents, tags, correspondents, document types, custom fields | the same – from every library you can read |
 | Upload | into your default library (*Settings → Account*) or the library of the API key; the upload shows as a task |
 | Trash | the trash of the built-in archive (restore, delete for good) |
-| Full text search, “more like this”, autocomplete, global search | the search of the built-in archive |
+| Full text search, autocomplete, global search | the search of the built-in archive |
+| “More like this” | the up to 100 documents closest in meaning, with the embeddings of [Ask your archive](ask-your-archive.md) (while the index is being built, only documents already embedded); without them, the documents sharing words of the title. A full text query takes precedence, as in Paperless-ngx |
 | Permissions | your roles in the libraries: viewers see, editors change |
 | New tags, correspondents, types, custom fields | created in your default library |
 

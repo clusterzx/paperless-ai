@@ -362,6 +362,83 @@ describe('documents', () => {
     expect((await get('/ngx/api/tasks/?acknowledged=false')).json()).toEqual([]);
   });
 
+  it('takes the custom fields of an upload, as Paperless-ngx does', async () => {
+    const quelle = (await addCustomField('Quelle', 'string')).id;
+    const geprueft = (await addCustomField('Geprüft', 'boolean')).id;
+    const upload = (customFields: string[], text: string) => {
+      const boundary = '----felder';
+      return h.inject({
+        method: 'POST',
+        url: '/ngx/api/documents/post_document/',
+        headers: auth({ 'content-type': `multipart/form-data; boundary=${boundary}` }),
+        payload: Buffer.concat([
+          ...customFields.map((v) => Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="custom_fields"\r\n\r\n${v}\r\n`)),
+          Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="document"; filename="brief.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
+          makePdf([[text]]),
+          Buffer.from(`\r\n--${boundary}--\r\n`),
+        ]),
+      });
+    };
+    const fieldsOf = async (res: Awaited<ReturnType<typeof upload>>) => {
+      expect(res.statusCode, res.body).toBe(200);
+      const [task] = (await get(`/ngx/api/tasks/?task_id=${res.json() as string}`)).json();
+      return (await get(`/ngx/api/documents/${task.related_document}/`)).json().custom_fields;
+    };
+    // An object of ids and values (what scripts send to keep track of where a file came from) …
+    expect(await fieldsOf(await upload([JSON.stringify({ [quelle]: 'mail:4711#2' })], 'Rechnung per Mail'))).toEqual([{ field: quelle, value: 'mail:4711#2' }]);
+    // … a list of ids (the fields without a value), also as repeated form fields.
+    expect(await fieldsOf(await upload([JSON.stringify([quelle, geprueft])], 'Zweiter Brief'))).toEqual(
+      expect.arrayContaining([{ field: quelle, value: null }, { field: geprueft, value: null }]),
+    );
+    expect(await fieldsOf(await upload([String(quelle), String(geprueft)], 'Dritter Brief'))).toHaveLength(2);
+    // What a script uploaded, it finds again with custom_field_query before the next upload.
+    const query = encodeURIComponent(JSON.stringify(['Quelle', 'istartswith', 'mail:']));
+    expect((await get(`/ngx/api/documents/?custom_field_query=${query}`)).json().count).toBe(1);
+    // An id that does not exist or a value that does not fit is refused as there, and nothing is stored.
+    const unknown = await upload([JSON.stringify({ 999: 'x' })], 'Vierter Brief');
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json()).toEqual({ custom_fields: ['Custom field with id 999 does not exist'] });
+    const notABoolean = await upload([JSON.stringify({ [geprueft]: 'vielleicht' })], 'Fünfter Brief');
+    expect(notABoolean.statusCode).toBe(400);
+    expect(notABoolean.json().custom_fields).toEqual([expect.stringContaining('Geprüft')]);
+    expect((await get('/ngx/api/documents/?page_size=10')).json().count).toBe(3);
+    expect(h.ctx.db.prepare("SELECT COUNT(*) AS n FROM lib_intake WHERE status = 'rejected'").get()).toEqual({ n: 0 });
+  });
+
+  it('takes a custom field of another library over into the one the document goes to', async () => {
+    const cookie = await h.login();
+    const family = (await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name: 'Family' } })).json() as { id: number };
+    const familyMeta = h.ctx.metadata(family.id);
+    const origine = (await familyMeta.resolveCustomField('Origine', true, 'string')).id!;
+    const status = (await familyMeta.resolveCustomField('Status', true, 'select')).id!;
+    const upload = (customFields: string, text: string) => {
+      const boundary = '----felder';
+      return h.inject({
+        method: 'POST',
+        url: '/ngx/api/documents/post_document/',
+        headers: auth({ 'content-type': `multipart/form-data; boundary=${boundary}` }),
+        payload: Buffer.concat([
+          Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="custom_fields"\r\n\r\n${customFields}\r\n`),
+          Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="document"; filename="brief.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
+          makePdf([[text]]),
+          Buffer.from(`\r\n--${boundary}--\r\n`),
+        ]),
+      });
+    };
+    // "Origine" exists only in Family; the document goes to the default library, which gets the field.
+    const res = await upload(JSON.stringify({ [origine]: 'gmail:4711' }), 'Brief aus dem Postfach');
+    expect(res.statusCode, res.body).toBe(200);
+    const [task] = (await get(`/ngx/api/tasks/?task_id=${res.json() as string}`)).json();
+    const doc = (await get(`/ngx/api/documents/${task.related_document}/`)).json();
+    const created = h.ctx.metadata(local().ensureDefaultLibrary()).customFieldByName('Origine')!;
+    expect(created).toMatchObject({ data_type: 'string' });
+    expect(doc.custom_fields).toEqual([{ field: created.id, value: 'gmail:4711' }]);
+    // A select field cannot be created with its options: refused instead of losing the value.
+    const select = await upload(JSON.stringify({ [status]: 'offen' }), 'Noch ein Brief');
+    expect(select.statusCode).toBe(400);
+    expect(select.json().custom_fields).toEqual([expect.stringContaining('"Status" is not in the library the document goes to')]);
+  });
+
   it('counts, searches and describes a selection', async () => {
     const a = await addDocument('Stromrechnung', 'Stadtwerke Strom Abrechnung', { tags: ['Rechnung'], correspondent: 'Stadtwerke' });
     await addDocument('Stundenplan', 'Stundenplan der Schule');
@@ -380,6 +457,59 @@ describe('documents', () => {
     // A second tag of the same name is refused as in Paperless-ngx.
     const dup = await h.inject({ method: 'POST', url: '/ngx/api/tags/', headers: auth(), payload: { name: 'Rechnung' } });
     expect(dup.statusCode).toBe(400);
+  });
+
+  it('lists documents "more like this" by meaning with AI search, by the words of the title without', async () => {
+    const car = await addDocument('Car insurance', 'Allianz car insurance for your vehicle');
+    const kfz = await addDocument('Kfz Versicherung', 'Versicherungsschein automobile Haftpflicht', { created: '2020-01-01' });
+    const doctor = await addDocument('Doctor appointment', 'The physician confirms the appointment', { created: '2024-01-01' });
+    const titles = async (query: string) =>
+      (await get(`/ngx/api/documents/?more_like_id=${car}${query}`)).json().results.map((d: { title: string }) => d.title);
+    // Words: the other title shares none.
+    expect(await titles('')).toEqual([]);
+
+    h.ctx.config.update({ rag: { embeddingProvider: 'custom', embeddingModel: 'mock-embed' } });
+    await h.rag.sync();
+    const near = (await get(`/ngx/api/documents/?more_like_id=${car}`)).json();
+    expect(near.results.map((d: { id: number }) => d.id)).toEqual([kfz, doctor]);
+    const [first, second] = near.results.map((d: { __search_hit__: { score: number } }) => d.__search_hit__.score);
+    expect(first).toBeGreaterThan(second);
+    expect(near.count).toBe(2);
+    // An ordering of the app, other filters and pages as for any list.
+    expect(await titles('&ordering=-created')).toEqual(['Doctor appointment', 'Kfz Versicherung']);
+    expect(await titles('&page_size=1&page=2')).toEqual(['Doctor appointment']);
+    expect(await titles(`&id__in=${doctor}`)).toEqual(['Doctor appointment']);
+    // A full text query takes precedence, as in Paperless-ngx: the document itself is found.
+    expect(await titles('&query=Allianz')).toEqual(['Car insurance']);
+  });
+
+  it('compares "more like this" only with documents of libraries the caller can read', async () => {
+    const car = await addDocument('Car insurance', 'Allianz car insurance for your vehicle');
+    const cookie = await h.login();
+    const family = (await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name: 'Family' } })).json() as { id: number };
+    const data = makePdf([['Allianz car insurance for the family vehicle', 'Mit freundlichen Grüßen, Ihre Verwaltung']]);
+    const res = await local().ingest(SYSTEM_SCOPE, { data, filename: 'family.pdf' }, 'upload', { title: 'Family car insurance', skipAnalysis: true, libraryId: family.id });
+    const hidden = res.documentId!;
+    h.ctx.config.update({ rag: { embeddingProvider: 'custom', embeddingModel: 'mock-embed' } });
+    await h.rag.sync();
+    const ids = async (headers: Record<string, string>) =>
+      (await get(`/ngx/api/documents/?more_like_id=${car}`, headers)).json().results.map((d: { id: number }) => d.id);
+    expect(await ids(auth())).toContain(hidden);
+
+    // A member who reads only the default library never gets the family document.
+    const anna = h.ctx.repos.users.create('anna', 'x', 'member');
+    const admin = h.ctx.repos.users.byUsername('admin')!.id;
+    const members = [
+      { type: 'user', id: admin, role: 'owner' },
+      { type: 'user', id: anna, role: 'viewer' },
+    ];
+    const put = await h.inject({ method: 'PUT', url: `/api/libraries/${local().ensureDefaultLibrary()}/members`, headers: { cookie }, payload: { members } });
+    expect(put.statusCode, put.body).toBe(200);
+    const asAnna = { authorization: `Token ${h.ctx.repos.apiKeys.create(anna, { name: 'k', scopes: ['read'] }).key}`, accept: 'application/json; version=9' };
+    expect((await get(`/ngx/api/documents/${car}/`, asAnna)).statusCode).toBe(200);
+    expect(await ids(asAnna)).not.toContain(hidden);
+    // Like a document she cannot read: nothing, not the whole list.
+    expect((await get(`/ngx/api/documents/?more_like_id=${hidden}`, asAnna)).json()).toMatchObject({ count: 0, results: [] });
   });
 
   it('answers what does not exist here in the API format and only with the built-in archive', async () => {

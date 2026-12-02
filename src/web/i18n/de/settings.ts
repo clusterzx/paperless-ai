@@ -275,6 +275,10 @@ const de: Record<string, string> = {
   'OpenAI-compatible provider': 'OpenAI-kompatibler Anbieter',
   'None (keyword search only)': 'Keine (nur Stichwortsuche)',
   'Embedding model': 'Embedding-Modell',
+  'Embedding server (optional)': 'Embedding-Server (optional)',
+  'Empty: the address of the AI provider.': 'Leer: die Adresse des KI-Anbieters.',
+  'API key of the embedding server (optional)': 'API-Schlüssel des Embedding-Servers (optional)',
+  'Empty: the key of the AI provider.': 'Leer: der Schlüssel des KI-Anbieters.',
   'Leave empty for the default. Changing the model re-embeds all documents.':
     'Leer lassen für den Standard. Ein Modellwechsel bettet alle Dokumente neu ein.',
   Default: 'Standard',

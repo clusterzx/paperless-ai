@@ -484,6 +484,8 @@ export interface ArchiveInfo {
   officeDocuments?: boolean;
   /** Editors can share documents with a public link (built-in archive, Settings → Archive). */
   shareLinks?: boolean;
+  /** GET /api/share-links lists the links across documents (built-in archive). */
+  shareLinkList?: boolean;
 }
 
 export interface SessionInfo {
@@ -877,6 +879,8 @@ export interface MailRuleInfo {
   libraryId?: number;
   /** Store the e-mail itself as a document: never (default), only when it has no attachment that is one, or always. */
   storeMail?: 'never' | 'no_attachments' | 'always';
+  /** Only the attachments with such a file name (`*.pdf`, `scan*`); none: all. */
+  attachmentNames?: string[];
 }
 
 /** A share link: a secret, public address of one document (built-in archive). */
@@ -894,6 +898,20 @@ export interface ShareLinkInfo {
   fileVersion: 'archive' | 'original';
   downloads: number;
   lastAccessAt: number | null;
+}
+
+/** A share link in the list across documents (GET /api/share-links). */
+export interface ShareLinkListItem extends ShareLinkInfo {
+  documentTitle: string;
+  libraryId: number;
+}
+
+export interface ShareLinkListResponse {
+  /** All links that match the filters (over all pages). */
+  count: number;
+  results: ShareLinkListItem[];
+  /** Pass as `cursor` for the next page; null on the last one. */
+  nextCursor: string | null;
 }
 
 export type MailAuth = 'password' | 'microsoft' | 'google';
@@ -923,6 +941,8 @@ export interface MailAccountInfo {
   /** What happens to a processed message: marked read, moved, deleted – or left untouched (unread). */
   after: 'seen' | 'move' | 'delete' | 'leave';
   afterFolder: string | null;
+  /** A label (Gmail) or IMAP keyword added to processed messages, besides `after`. */
+  afterLabel: string | null;
   enabled: boolean;
   /** The first check skips the messages already in the folders. */
   skipExisting: boolean;
@@ -997,4 +1017,54 @@ export interface DocumentNote {
   author: string;
   /** The caller may delete it (own note, owners of the library, administrators). */
   canDelete: boolean;
+}
+
+/** A backup file in the backup folder (#1076). */
+export interface BackupFileInfo {
+  name: string;
+  bytes: number;
+  createdAt: string;
+  encrypted: boolean;
+}
+
+/** GET /api/backup: the backups of this instance. */
+export interface BackupStatus {
+  enabled: boolean;
+  dir: string;
+  running: boolean;
+  progress: { done: number; total: number } | null;
+  nextRunAt: string | null;
+  lastSuccess: {
+    at: string;
+    file: string;
+    bytes: number;
+    documents: number | null;
+    files: number;
+    missing: number;
+    encrypted: boolean;
+    ms: number;
+  } | null;
+  lastError: { at: string; message: string } | null;
+  backups: BackupFileInfo[];
+}
+
+/** GET /api/setup/backups: what a fresh installation can be restored from. */
+export interface SetupBackups {
+  dir: string;
+  backups: BackupFileInfo[];
+  pending: boolean;
+  uploadLimit: number;
+}
+
+/** A backup checked and unpacked for the restart that puts it in place. */
+export interface RestoreResult {
+  createdAt: string;
+  version: string;
+  mode: ArchiveMode;
+  documents: number | null;
+  files: number;
+  /** Settings that came from environment variables on the old instance: set them here as well. */
+  environment: string[];
+  /** "now": this server restarts by itself; "manual": restart it (e.g. docker restart). */
+  restart: 'now' | 'manual';
 }

@@ -12,7 +12,7 @@ import { Cron } from 'croner';
 import type { ChatStreamEvent, ChatTurn, RagSource, RagStatus } from '../../shared/api.js';
 import type { AppContext } from '../context.js';
 import type { AppConfig } from '../config/schema.js';
-import { contextBudget, createRemoteEmbeddingClient, embeddingSpec, legacyEmbeddingPrompts } from '../ai/factory.js';
+import { contextBudget, createRemoteEmbeddingClient, embeddingConnection, embeddingSpec, legacyEmbeddingPrompts } from '../ai/factory.js';
 import {
   applyDocumentPrompt,
   applyQueryPrompt,
@@ -214,9 +214,12 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
   }
 
   private async getEmbedder(): Promise<EmbeddingClient | null> {
-    const key = this.embeddingKey(this.cfg);
-    if (key === 'none') return null;
+    if (this.embeddingKey(this.cfg) === 'none') return null;
+    // A remote client also changes with the server it talks to (the stored embeddings do not).
+    const remote = embeddingSpec(this.cfg).provider !== 'local';
+    const key = `${this.embeddingKey(this.cfg)}\n${remote ? embeddingConnection(this.cfg) : ''}`;
     if (this.embedder?.key === key) return this.embedder.client;
+    if (this.embedder) void this.embedder.client.dispose?.();
     const spec = embeddingSpec(this.cfg);
     let client: EmbeddingClient | null;
     if (spec.provider === 'local') {
@@ -668,6 +671,38 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     }
     const documents = [...byDoc.values()].sort((a, b) => b.score - a.score);
     return { query: question, terms, documents, mode, tookMs: Date.now() - started };
+  }
+
+  /**
+   * Documents close in meaning to a document ("more like this"): the passages nearest to the mean
+   * of its passage vectors, each document with its best one, most similar first. `only`: among these
+   * documents (already within the scope), else among all the scope can read. null when there is
+   * nothing to compare: AI search off, no vectors, or the document not embedded yet.
+   */
+  async similarDocuments(
+    documentId: number,
+    opts: { limit: number; scope?: AccessScope; only?: Set<number> | (() => Promise<Set<number>>) | null },
+  ): Promise<{ documentId: number; score: number }[] | null> {
+    if (!this.enabled) return null;
+    await this.ensureVectors();
+    const own = this.store.documentEmbeddings(documentId);
+    if (!own.length || !this.vectors.count) return null;
+    // The sum is enough: the index normalises the query.
+    const sum = new Float32Array(own[0].length);
+    for (const v of own) for (let i = 0; i < v.length; i++) sum[i] += v[i];
+    const libs = opts.scope ? readableLibraries(opts.scope) : null;
+    const only = typeof opts.only === 'function' ? await opts.only() : opts.only;
+    const allow = only ?? (libs ? this.store.documentsInLibraries(libs) : null);
+    // Ranked by their best passage. Its own passages come first, and documents with many passages
+    // take several hits each: more passages until there are enough documents or no more passages.
+    const best = new Map<number, number>();
+    for (let k = own.length + opts.limit * 4; ; k *= 4) {
+      const hits = await this.vectors.search(sum, k, allow);
+      best.clear();
+      for (const h of hits) if (h.documentId !== documentId && !best.has(h.documentId)) best.set(h.documentId, h.score);
+      if (best.size >= opts.limit || hits.length < k || k >= this.vectors.count) break;
+    }
+    return [...best].slice(0, opts.limit).map(([id, score]) => ({ documentId: id, score }));
   }
 
   /** Convert search results into numbered sources with snippets. */

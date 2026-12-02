@@ -6,7 +6,7 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import type { ShareLinkInfo } from '../../shared/api.js';
+import type { ShareLinkInfo, ShareLinkListResponse } from '../../shared/api.js';
 import type { Services } from '../http/app.js';
 import { badRequest } from '../http/helpers.js';
 import { LocalBackend } from '../archive/backend.js';
@@ -56,6 +56,30 @@ export const shareLinkRoutes =
         local()
           .shares.list(req.access!, req.params.id)
           .map((r) => info(req, r)),
+    );
+
+    app.get(
+      '/api/share-links',
+      {
+        schema: {
+          description:
+            'The share links of all documents the caller may change (editors of their libraries), newest first. `expired` filters ended or working links; `cursor` is the `nextCursor` of the previous page.',
+          querystring: z.object({
+            expired: z.stringbool().optional(),
+            libraryId: z.coerce.number().int().positive().optional(),
+            limit: z.coerce.number().int().min(1).max(250).default(25),
+            cursor: z.string().max(20).optional(),
+          }),
+        },
+      },
+      async (req): Promise<ShareLinkListResponse> => {
+        const page = local().shares.page(req.access!, req.query);
+        return {
+          count: page.count,
+          results: page.results.map((r) => ({ ...info(req, r), documentTitle: r.document_title, libraryId: r.library_id })),
+          nextCursor: page.nextCursor,
+        };
+      },
     );
 
     app.post(

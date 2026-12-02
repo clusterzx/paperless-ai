@@ -178,26 +178,55 @@ export function embeddingSpec(cfg: AppConfig): EmbeddingSpec {
  */
 export function createRemoteEmbeddingClient(cfg: AppConfig): EmbeddingClient | null {
   const spec = embeddingSpec(cfg);
+  // A server of its own for the embeddings, else the one of the AI provider (#1054).
+  const url = cfg.rag.embeddingUrl.trim();
+  const key = cfg.rag.embeddingApiKey.trim();
   switch (spec.provider) {
     case 'openai':
-      if (!cfg.ai.openai.apiKey) throw new AiError('OpenAI embeddings need an OpenAI API key (AI settings)');
-      return new OpenAiEmbeddingClient({ baseUrl: OPENAI_BASE, apiKey: cfg.ai.openai.apiKey, model: spec.model });
+      if (!url && !(key || cfg.ai.openai.apiKey)) throw new AiError('OpenAI embeddings need an OpenAI API key (AI settings)');
+      return new OpenAiEmbeddingClient({ baseUrl: url || OPENAI_BASE, apiKey: key || cfg.ai.openai.apiKey, model: spec.model });
     case 'custom':
-      if (!cfg.ai.custom.baseUrl) throw new AiError('Custom embeddings need the custom provider base URL');
-      return new OpenAiEmbeddingClient({ baseUrl: cfg.ai.custom.baseUrl, apiKey: cfg.ai.custom.apiKey, model: spec.model });
+      if (!url && !cfg.ai.custom.baseUrl) throw new AiError('Custom embeddings need the custom provider base URL');
+      return new OpenAiEmbeddingClient({ baseUrl: url || cfg.ai.custom.baseUrl, apiKey: key || cfg.ai.custom.apiKey, model: spec.model });
     case 'azure':
       if (!spec.model) throw new AiError('Azure embeddings need the name of an embedding deployment (RAG settings → model)');
       return new OpenAiEmbeddingClient({
-        baseUrl: azureDeploymentUrl(cfg.ai.azure.endpoint, spec.model),
-        apiKey: cfg.ai.azure.apiKey,
+        baseUrl: azureDeploymentUrl(url || cfg.ai.azure.endpoint, spec.model),
+        apiKey: key || cfg.ai.azure.apiKey,
         model: spec.model,
         azure: { apiVersion: cfg.ai.azure.apiVersion },
       });
     case 'ollama':
-      return new OllamaEmbeddingClient({ baseUrl: cfg.ai.ollama.url, model: spec.model, keepAlive: cfg.ai.ollama.keepAlive || undefined });
+      return new OllamaEmbeddingClient({
+        baseUrl: url || cfg.ai.ollama.url,
+        apiKey: key || undefined,
+        model: spec.model,
+        keepAlive: cfg.ai.ollama.keepAlive || undefined,
+      });
     default:
       return null;
   }
+}
+
+/**
+ * Where the embeddings are sent (address and key), for the cache of the embedding client: a changed
+ * address must reach the next request without a restart. Not part of the key of the stored
+ * embeddings: the same model on another server gives the same vectors.
+ */
+export function embeddingConnection(cfg: AppConfig): string {
+  const ai = cfg.ai;
+  return JSON.stringify([
+    cfg.rag.embeddingUrl.trim(),
+    cfg.rag.embeddingApiKey.trim(),
+    ai.openai.apiKey,
+    ai.custom.baseUrl,
+    ai.custom.apiKey,
+    ai.azure.endpoint,
+    ai.azure.apiKey,
+    ai.azure.apiVersion,
+    ai.ollama.url,
+    ai.ollama.keepAlive,
+  ]);
 }
 
 /**

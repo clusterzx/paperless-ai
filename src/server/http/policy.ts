@@ -72,6 +72,7 @@ const ENTRIES: Entry[] = [
   // (the setup is open without login only while no account exists – then the policy is not checked)
   ['*', '/api/setup*', admin],
   ['*', '/api/settings*', admin],
+  ['*', '/api/backup*', admin],
   ['POST', '/api/key-regenerate', admin],
   ['*', '/api/logs*', admin],
   ['*', '/api/debug/*', admin],

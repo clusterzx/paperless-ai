@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { LocalBackend } from './backend.js';
-import { canEdit, readableLibraries, type AccessScope } from '../access/scope.js';
+import { canEdit, editableLibraries, type AccessScope } from '../access/scope.js';
 import { ArchiveError, notFound } from '../backend/types.js';
 
 export interface ShareLinkRow {
@@ -22,6 +22,25 @@ export interface ShareLinkRow {
   /** The name of the creator (joined). */
   creator: string | null;
 }
+
+export interface ShareLinkListRow extends ShareLinkRow {
+  document_title: string;
+  library_id: number;
+}
+
+export interface ShareLinkPageQuery {
+  /** true: only ended links; false: only working ones; undefined: all. */
+  expired?: boolean;
+  libraryId?: number;
+  /** The `nextCursor` of the previous page. */
+  cursor?: string;
+  limit: number;
+}
+
+/** The name of the creator of a link (`u`: the users row). */
+const CREATOR = "COALESCE(NULLIF(u.display_name, ''), u.username)";
+/** The links with their document and its library. */
+const FROM = 'FROM lib_share_links s JOIN lib_documents d ON d.id = s.document_id JOIN libraries l ON l.id = d.library_id';
 
 /** The longest a link may be valid when it ends at all (ten years). */
 const MAX_LIFETIME_MS = 10 * 366 * 86_400_000;
@@ -40,7 +59,7 @@ export class ShareLinks {
   private select(where: string, ...args: unknown[]): ShareLinkRow[] {
     return this.db
       .prepare(
-        `SELECT s.*, COALESCE(NULLIF(u.display_name, ''), u.username) AS creator FROM lib_share_links s LEFT JOIN users u ON u.id = s.created_by WHERE ${where} ORDER BY s.id DESC`,
+        `SELECT s.*, ${CREATOR} AS creator FROM lib_share_links s LEFT JOIN users u ON u.id = s.created_by WHERE ${where} ORDER BY s.id DESC`,
       )
       .all(...args) as ShareLinkRow[];
   }
@@ -51,15 +70,69 @@ export class ShareLinks {
     return this.select('s.document_id = ?', documentId);
   }
 
-  /** The links of all documents the caller may change (optionally of one document). */
+  /**
+   * The conditions for the links of the documents the caller may change: the document not in the
+   * trash, its library not deleted and one the caller is editor or owner of. null: none at all.
+   */
+  private changeable(scope: AccessScope): { where: string[]; args: unknown[] } | null {
+    const where = ['d.deleted_at IS NULL', 'l.deleted_at IS NULL'];
+    const args: unknown[] = [];
+    const editable = editableLibraries(scope);
+    if (editable) {
+      if (!editable.length) return null;
+      where.push(`d.library_id IN (${editable.map(() => '?').join(',')})`);
+      args.push(...editable);
+    }
+    return { where, args };
+  }
+
+  /** The links of all documents the caller may change (optionally of one document), newest first. */
   listAll(scope: AccessScope, documentId?: number): ShareLinkRow[] {
-    const libs = readableLibraries(scope);
-    const rows = this.select(
-      `s.document_id IN (SELECT id FROM lib_documents WHERE deleted_at IS NULL${documentId ? ' AND id = ?' : ''}${libs ? ` AND library_id IN (${libs.map(() => '?').join(',') || 'NULL'})` : ''})`,
-      ...(documentId ? [documentId] : []),
-      ...(libs ?? []),
-    );
-    return rows.filter((r) => canEdit(scope, this.backend.row(r.document_id)?.library_id ?? -1));
+    const c = this.changeable(scope);
+    if (!c) return [];
+    if (documentId !== undefined) {
+      c.where.push('d.id = ?');
+      c.args.push(documentId);
+    }
+    return this.db
+      .prepare(`SELECT s.*, ${CREATOR} AS creator ${FROM} LEFT JOIN users u ON u.id = s.created_by WHERE ${c.where.join(' AND ')} ORDER BY s.id DESC`)
+      .all(...c.args) as ShareLinkRow[];
+  }
+
+  /**
+   * One page of the links of all documents the caller may change, newest first, with the title and
+   * library of each document. Keyset by link id; `count` is the total over all pages.
+   */
+  page(scope: AccessScope, q: ShareLinkPageQuery): { count: number; results: ShareLinkListRow[]; nextCursor: string | null } {
+    const c = this.changeable(scope);
+    if (!c) return { count: 0, results: [], nextCursor: null };
+    const { where, args } = c;
+    if (q.libraryId !== undefined) {
+      where.push('d.library_id = ?');
+      args.push(q.libraryId);
+    }
+    if (q.expired !== undefined) {
+      where.push(q.expired ? 's.expires_at IS NOT NULL AND s.expires_at <= ?' : '(s.expires_at IS NULL OR s.expires_at > ?)');
+      args.push(Date.now());
+    }
+    const { count } = this.db.prepare(`SELECT COUNT(*) AS count ${FROM} WHERE ${where.join(' AND ')}`).get(...args) as {
+      count: number;
+    };
+    if (q.cursor !== undefined) {
+      if (!/^[1-9]\d{0,14}$/.test(q.cursor)) throw new ArchiveError('Invalid cursor', 400, 'invalid_cursor');
+      where.push('s.id < ?');
+      args.push(Number(q.cursor));
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT s.*, ${CREATOR} AS creator, d.title AS document_title, d.library_id ${FROM}
+         LEFT JOIN users u ON u.id = s.created_by
+         WHERE ${where.join(' AND ')} ORDER BY s.id DESC LIMIT ?`,
+      )
+      .all(...args, q.limit + 1) as ShareLinkListRow[];
+    const more = rows.length > q.limit;
+    const results = more ? rows.slice(0, q.limit) : rows;
+    return { count, results, nextCursor: more ? String(results[results.length - 1].id) : null };
   }
 
   get(scope: AccessScope, id: number): ShareLinkRow {

@@ -14,6 +14,7 @@ import { detectType, extensionFor, kindOf } from './formats.js';
 import { SYSTEM_SCOPE } from '../access/scope.js';
 import { open as openSecret, seal } from '../util/secretBox.js';
 import { describeError } from '../util/http.js';
+import { globMatch } from '../util/patterns.js';
 import { OAuthError, PROVIDERS, refreshTokens, type OAuthProvider, type OAuthTokens } from './mailOAuth.js';
 import { logger } from '../logger.js';
 
@@ -33,6 +34,8 @@ export interface MailRule {
   libraryId?: number;
   /** Store the e-mail itself (.eml): never (default), only without an attachment that is a document, always. */
   storeMail?: 'never' | 'no_attachments' | 'always';
+  /** Only the attachments with such a file name (`*.pdf`, `scan*`); none: all. */
+  attachmentNames?: string[];
 }
 
 export interface MailAccountRow {
@@ -53,6 +56,8 @@ export interface MailAccountRow {
   rules: string;
   after: 'seen' | 'move' | 'delete' | 'leave';
   after_folder: string | null;
+  /** A label (Gmail) or IMAP keyword added to processed messages, besides `after`. */
+  after_label: string | null;
   state: string;
   last_error: string | null;
   last_checked_at: number | null;
@@ -70,7 +75,8 @@ export interface MailClient {
   ): Promise<{ uidValidity: bigint | number; exists: number; uidNext?: number }>;
   search(query: { uid: string }, options: { uid: true }): Promise<number[] | false | undefined>;
   fetchOne(uid: string, query: { source: true }, options: { uid: true }): Promise<{ source?: Buffer } | false>;
-  messageFlagsAdd(uid: string, flags: string[], options: { uid: true }): Promise<boolean>;
+  /** `useLabels`: Gmail labels (X-GM-LABELS) instead of flags. */
+  messageFlagsAdd(uid: string, flags: string[], options: { uid: true; useLabels?: boolean }): Promise<boolean>;
   messageMove(uid: string, destination: string, options: { uid: true }): Promise<unknown>;
   messageDelete(uid: string, options: { uid: true }): Promise<boolean>;
   list(): Promise<{ path: string }[]>;
@@ -148,6 +154,8 @@ export interface MailCheckResult {
 
 export class MailWatcher {
   private timer: NodeJS.Timeout | null = null;
+  /** The first check shortly after the start. */
+  private first: NodeJS.Timeout | null = null;
   private running: Promise<unknown> | null = null;
   private lastRunAt = 0;
   /** Replaced by tests. */
@@ -166,10 +174,19 @@ export class MailWatcher {
     // A tick every minute checks once the interval (Settings → Archive) has passed, so a changed
     // interval applies right away instead of after the old one.
     this.timer = setInterval(() => {
-      if (this.due()) void this.checkAll();
+      if (this.due()) this.checkInBackground();
     }, 60_000);
     this.timer.unref();
-    setTimeout(() => void this.checkAll(), 15_000).unref();
+    this.first = setTimeout(() => {
+      this.first = null;
+      this.checkInBackground();
+    }, 15_000);
+    this.first.unref();
+  }
+
+  /** A check of the timers: a failure (e.g. the database already closed) is logged, not thrown. */
+  private checkInBackground(): void {
+    this.checkAll().catch((err: unknown) => log.warn(`E-mail check: ${describeError(err)}`));
   }
 
   /** Whether the next automatic check is due (a few seconds early, so timer drift skips no tick). */
@@ -179,7 +196,9 @@ export class MailWatcher {
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    // Also the first check: stopped within 15 s of the start, it would run on a closed database.
+    if (this.first) clearTimeout(this.first);
+    this.timer = this.first = null;
   }
 
   password(row: Pick<MailAccountRow, 'password_enc'>): string {
@@ -297,11 +316,18 @@ export class MailWatcher {
           'The mail server cannot move a single message (no MOVE or UIDPLUS) – processed messages are only marked as read',
         );
       }
+      // As Paperless-ngx's "tag" action: a label in Gmail (X-GM-EXT-1), an IMAP keyword elsewhere.
+      const labels = Boolean(client.capabilities?.has('X-GM-EXT-1'));
+      // Never a system flag, also not from an account stored before this was checked.
+      const label = row.after_label && !row.after_label.startsWith('\\') ? row.after_label : null;
+      let labelRefused = false;
       const rules = JSON.parse(row.rules || '[]') as MailRule[];
       for (const folder of JSON.parse(row.folders || '["INBOX"]') as string[]) {
-        // "Leave untouched": opened read-only (EXAMINE) – the server keeps \Seen and \Recent, mail
+        // "Leave untouched": opened read-only (EXAMINE), so the server keeps \Seen and \Recent and mail
         // apps still announce the message; the remembered last UID keeps it from being read twice.
-        const box = await client.mailboxOpen(folder, { readOnly: row.after === 'leave' });
+        // A label needs the folder writable (SELECT, which clears \Recent); the message is still read
+        // without becoming \Seen.
+        const box = await client.mailboxOpen(folder, { readOnly: row.after === 'leave' && !label });
         const validity = String(box.uidValidity);
         const prev = state[folder];
         // "Only new e-mails": the first look at a folder remembers where it ends and reads nothing.
@@ -339,14 +365,17 @@ export class MailWatcher {
               result.errors.push(`Message ${uid}: ${outcome.refused.join('; ')} – the message was left in the mailbox`);
             }
             // Done with the message: only when something was stored and nothing was refused (others stay as they are).
-            else if (outcome.stored + outcome.duplicates > 0 && row.after !== 'leave') {
+            else if (outcome.stored + outcome.duplicates > 0) {
+              // The label first: a moved or deleted message is no longer in this folder.
+              if (label && !(await client.messageFlagsAdd(String(uid), [label], { uid: true, useLabels: labels })))
+                labelRefused = true;
               // Only this message is ever changed: without UIDPLUS a deletion is just the \Deleted
               // flag (the mail client purges it later) and a move falls back to marking it read.
               if (row.after === 'delete' && safe.delete) await client.messageDelete(String(uid), { uid: true });
               else if (row.after === 'delete') await client.messageFlagsAdd(String(uid), ['\\Seen', '\\Deleted'], { uid: true });
               else if (row.after === 'move' && row.after_folder && safe.move)
                 await client.messageMove(String(uid), row.after_folder, { uid: true });
-              else await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
+              else if (row.after !== 'leave') await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
             }
           } catch (err) {
             result.errors.push(`Message ${uid}: ${describeError(err)}`);
@@ -357,6 +386,13 @@ export class MailWatcher {
           state[folder] = { uidValidity: validity, lastUid: uid };
         }
       }
+      // A keyword that is no IMAP atom (a space, an umlaut) or that the folder does not accept: never sent.
+      if (labelRefused)
+        result.errors.push(
+          labels
+            ? `Gmail did not add the label "${label}"`
+            : `The mail server does not take "${label}" as a keyword (only letters, digits and a few signs, no spaces or umlauts; some servers take none of their own)`,
+        );
       this.ctx.db
         .prepare('UPDATE intake_mail_accounts SET state = ?, last_error = ?, last_checked_at = ? WHERE id = ?')
         .run(JSON.stringify(state), result.errors[0] ?? null, Date.now(), row.id);
@@ -419,10 +455,14 @@ export class MailWatcher {
     for (const [i, att] of mail.attachments.entries()) {
       const type = this.documentType(att);
       if (!type) continue;
+      const filename = att.filename || `attachment-${i + 1}.${extensionFor(type)}`;
+      // The rule takes only some attachments (Paperless-ngx's attachment filter): the others are no documents of it.
+      const names = rule?.attachmentNames ?? [];
+      if (names.length && !names.some((p) => globMatch(p, filename))) continue;
       // Logos, icons and signatures are no documents.
       if (type.startsWith('image/') && (await isMailDecoration(att))) continue;
       documents++;
-      await store(att.content, att.filename || `attachment-${i + 1}.${extensionFor(type)}`, `${ref}:${i}`);
+      await store(att.content, filename, `${ref}:${i}`);
     }
     const storeMail = rule?.storeMail ?? 'never';
     if (storeMail === 'always' || (storeMail === 'no_attachments' && documents === 0)) {

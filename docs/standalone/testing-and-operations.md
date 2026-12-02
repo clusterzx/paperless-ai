@@ -101,7 +101,7 @@ folders, Settings → Archive).
 | `PAPERLESS_AI_EXPORT_DIR` | `archive.builtin.exportDir` | empty: exports from the web interface go below `<dataDir>/exports` only |
 | `PAPERLESS_AI_MAX_UPLOAD_MB` | `archive.builtin.maxUploadMb` | `200` |
 | `PAPERLESS_AI_READERS` | – | `min(4, cpus)` worker threads for reads |
-| `PAPERLESS_AI_BACKUP_KEEP` | `archive.backup.keep` | `7 daily, 4 weekly` |
+| `BACKUP_KEEP` (and the other `BACKUP_*`, see [Backup and restore](../guide/backup.md#environment-variables)) | `backup.keep` | `7` |
 
 Mail accounts, WebDAV, intake folders, libraries and workflows are configured in the UI (database).
 
@@ -124,8 +124,8 @@ Mail accounts, WebDAV, intake folders, libraries and workflows are configured in
 **Logs:** new logger modules `archive`, `intake`, `workflows`, `migration`, shown in the live log
 like the existing ones.
 
-**Backups and restore:** see [data-model.md](data-model.md#8-pragmas-maintenance-backups). The docs
-contain a tested restore procedure ("restore drill") and a restic example for the blob store.
+**Backups and restore:** see [data-model.md](data-model.md#8-pragmas-maintenance-backups) and the guide
+[Backup and restore](../guide/backup.md).
 
 ## 7. Documentation deliverables
 

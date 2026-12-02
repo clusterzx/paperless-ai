@@ -626,6 +626,15 @@ const MIGRATIONS: Migration[] = [
         CREATE INDEX lib_share_links_document ON lib_share_links(document_id);
       `),
   },
+  {
+    version: 27,
+    name: 'e-mail intake: label or keyword for processed messages',
+    up: (db) =>
+      db.exec(`
+        -- a label (Gmail) or IMAP keyword added to processed messages, besides "after"; NULL: none
+        ALTER TABLE intake_mail_accounts ADD COLUMN after_label TEXT;
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

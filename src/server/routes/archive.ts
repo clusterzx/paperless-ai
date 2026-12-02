@@ -498,6 +498,7 @@ export const archiveRoutes =
       ignore: z.boolean().optional(),
       libraryId: z.number().int().positive().optional(),
       storeMail: z.enum(['never', 'no_attachments', 'always']).optional(),
+      attachmentNames: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
     });
     const mailBody = z.object({
       name: z.string().trim().min(1).max(100),
@@ -514,6 +515,17 @@ export const archiveRoutes =
       rules: z.array(mailRule).max(50).default([]),
       after: z.enum(['seen', 'move', 'delete', 'leave']).default('seen'),
       afterFolder: z.string().trim().max(300).nullable().default(null),
+      /**
+       * A label (Gmail) or IMAP keyword added to processed messages, besides `after`. No system flag
+       * (\Seen, \Deleted, Gmail's \Trash): those would mark, delete or bin the message.
+       */
+      afterLabel: z
+        .string()
+        .trim()
+        .max(300)
+        .refine((v) => !v.startsWith('\\'), 'A label or keyword cannot start with a backslash (system flags such as \\Seen or \\Deleted)')
+        .nullable()
+        .default(null),
       enabled: z.boolean().default(true),
       skipExisting: z.boolean().default(false),
     });
@@ -531,6 +543,7 @@ export const archiveRoutes =
       rules: JSON.parse(r.rules || '[]') as MailAccountInfo['rules'],
       after: r.after,
       afterFolder: r.after_folder,
+      afterLabel: r.after_label,
       enabled: Boolean(r.enabled),
       skipExisting: Boolean(r.skip_existing),
       lastError: r.last_error,
@@ -599,8 +612,8 @@ export const archiveRoutes =
         const accountId = Number(
           ctx.db
             .prepare(
-              `INSERT INTO intake_mail_accounts (library_id, name, host, port, security, auth, username, password_enc, folders, rules, after, after_folder, enabled, skip_existing)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              `INSERT INTO intake_mail_accounts (library_id, name, host, port, security, auth, username, password_enc, folders, rules, after, after_folder, after_label, enabled, skip_existing)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               req.params.id,
@@ -615,6 +628,7 @@ export const archiveRoutes =
               JSON.stringify(m.rules),
               m.after,
               m.afterFolder,
+              m.afterLabel,
               m.enabled ? 1 : 0,
               m.skipExisting ? 1 : 0,
             ).lastInsertRowid,
@@ -645,7 +659,7 @@ export const archiveRoutes =
       checkMailAccount(m, row.id);
       ctx.db
         .prepare(
-          `UPDATE intake_mail_accounts SET name = ?, host = ?, port = ?, security = ?, auth = ?, oauth_enc = ?, username = ?, password_enc = ?, folders = ?, rules = ?, after = ?, after_folder = ?, enabled = ?, skip_existing = ?,
+          `UPDATE intake_mail_accounts SET name = ?, host = ?, port = ?, security = ?, auth = ?, oauth_enc = ?, username = ?, password_enc = ?, folders = ?, rules = ?, after = ?, after_folder = ?, after_label = ?, enabled = ?, skip_existing = ?,
              state = CASE WHEN host = ? AND username = ? THEN state ELSE '{}' END WHERE id = ?`,
         )
         .run(
@@ -662,6 +676,7 @@ export const archiveRoutes =
           JSON.stringify(m.rules),
           m.after,
           m.afterFolder,
+          m.afterLabel,
           m.enabled ? 1 : 0,
           m.skipExisting ? 1 : 0,
           m.host,

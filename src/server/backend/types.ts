@@ -253,6 +253,11 @@ export interface IngestHints {
   correspondent?: string;
   documentType?: string;
   customFields?: Record<string, unknown>;
+  /**
+   * The type of custom fields to create in the library when it has none of that name (post_document:
+   * a field of another library the caller can read). Fields without one here are only looked up.
+   */
+  customFieldTypes?: Record<string, { dataType: CustomFieldType; currency?: string | null }>;
   archiveSerialNumber?: number;
   /** Add as a new version of this document. */
   replaces?: number;

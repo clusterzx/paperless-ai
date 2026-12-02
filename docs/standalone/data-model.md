@@ -6,9 +6,9 @@
 
 | File | Content | Backup |
 | --- | --- | --- |
-| `data/paperless-ai.db` (exists) | Users, roles, API keys, libraries, documents, metadata, file versions, document text, change log, document full text index, processing state, history, OCR results, calendar, workflows | nightly online backup (§8) |
-| `data/index.db` (new) | RAG: `rag_documents`, `rag_chunks`, `rag_fts`, embeddings | optional, less often – can be rebuilt (costs time / embedding fees) |
-| `data/library/` (new, configurable) | Blob store with the files, thumbnails | file-level backup (restic, rsync, …), files never change |
+| `data/paperless-ai.db` (exists) | Users, roles, API keys, libraries, documents, metadata, file versions, document text, change log, document full text index, processing state, history, OCR results, calendar, workflows | part of every backup (§8) |
+| `data/index.db` (new) | RAG: `rag_documents`, `rag_chunks`, `rag_fts`, embeddings | optional part of a backup (§8) - can be rebuilt (costs time / embedding fees) |
+| `data/library/` (new, configurable) | Blob store with the files, thumbnails | the blobs are part of every backup (§8); thumbnails are made again |
 
 Reasons for two database files:
 
@@ -439,18 +439,25 @@ Existing (`openDatabase`): `journal_mode = WAL`, `synchronous = NORMAL`, `foreig
 | `PRAGMA quick_check` | weekly, result on the dashboard | early warning |
 | Blob verification | recompute SHA-256 of ~1/30 of the blobs per night (`blobs.verified_at`) | bit rot detection over a month |
 
-**Backups:**
+**Backups** (`src/server/backup/`, guide: [Backup and restore](../guide/backup.md)):
 
-* Nightly online backup of `paperless-ai.db` with the better-sqlite3 backup API (`db.backup()`)
-  to `data/backups/paperless-ai-<date>.db`, keeping 7 daily and 4 weekly copies (configurable).
-* `index.db` weekly or not at all (setting).
-* The blob store is not copied by Paperless-AI. Because files are immutable and named by content,
-  any file-level backup (restic, borg, rsync, snapshot) is incremental and consistent. The docs show
-  a restic example.
-* Restore: stop, put back the database copy and the blob store, start. Blobs newer than the
-  database copy are orphans and are collected; documents whose blob is missing are reported by the
-  verification job.
-* Optional: Litestream for continuous replication of `paperless-ai.db` (documented, not bundled).
+* One file per backup (`paperless-ai-backup-<date>-<time>.tar`, `.tar.enc` with a password): a tar
+  with `format.json`, `config.json`, an online copy of `paperless-ai.db` (`db.backup()`), optionally
+  `index.db`, the blobs the copied database refers to (`files/ab/cd/<sha256>`) and `manifest.json`
+  last (counts, SHA-256 of every part, names of the settings that came from environment variables).
+* Optional encryption: AES-256-GCM in 1 MiB chunks, key from the password with scrypt.
+* Written as `.<name>.part` and renamed when complete; the newest `backup.keep` files stay.
+* While a backup runs, the blob store is held: `remove` and the garbage collection of unused blobs
+  wait, so no file the database copy refers to goes away. A blob that is missing anyway is noted in
+  the manifest instead of failing the backup.
+* Daily or weekly (croner), "Back up now" and `cli.js backup`; a failure is reported to the
+  administrators (in the app, by e-mail) and to an optional webhook.
+* Restore: the whole file is checked first (format, version, checksums, blob names = SHA-256,
+  password) and unpacked into `data/restore/pending` (`READY` last). At the next start, before the
+  database is opened, the current database, settings and index move to `data/restore/replaced-<time>`,
+  the restored ones take their place and the blobs move into the storage folder of the restored
+  settings. In the setup of a fresh installation (no users) the server restarts itself in the same
+  process; `cli.js restore` only stages, the next start puts it in place.
 
 ## 9. Network file systems
 

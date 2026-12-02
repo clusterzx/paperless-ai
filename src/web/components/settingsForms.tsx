@@ -1291,6 +1291,31 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
               </Field>
             )}
           </FormGrid>
+          {r.embeddingProvider !== 'none' && r.embeddingProvider !== 'local' && (
+            <FormGrid>
+              <Field
+                label={t('Embedding server (optional)')}
+                locked={locked['rag.embeddingUrl']}
+                hint={t('Empty: the address of the AI provider.')}
+              >
+                <Input
+                  placeholder={r.embeddingProvider === 'ollama' ? 'http://ollama:11434' : 'http://llama-cpp:8080/v1'}
+                  {...bind(draft, set, locked, 'rag.embeddingUrl')}
+                />
+              </Field>
+              <Field
+                label={t('API key of the embedding server (optional)')}
+                locked={locked['rag.embeddingApiKey']}
+                hint={t('Empty: the key of the AI provider.')}
+              >
+                <SecretInput
+                  value={r.embeddingApiKey}
+                  onChange={(v) => set('rag.embeddingApiKey', v)}
+                  disabled={Boolean(locked['rag.embeddingApiKey'])}
+                />
+              </Field>
+            </FormGrid>
+          )}
           {r.embeddingProvider !== 'none' && <EmbeddingPromptFields draft={draft} set={set} locked={locked} />}
           <FormGrid className="lg:grid-cols-3">
             <Field

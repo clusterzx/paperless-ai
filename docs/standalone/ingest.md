@@ -210,6 +210,7 @@ CREATE TABLE intake_mail_accounts (
   rules TEXT NOT NULL DEFAULT '[]',  -- JSON, evaluated in order
   after TEXT NOT NULL DEFAULT 'seen' CHECK (after IN ('seen', 'move', 'delete')),
   after_folder TEXT,
+  after_label TEXT,                  -- label (Gmail) or IMAP keyword besides `after` (migration 27)
   state TEXT NOT NULL DEFAULT '{}',  -- JSON: UIDVALIDITY and last UID per folder
   last_error TEXT,
   enabled INTEGER NOT NULL DEFAULT 1
@@ -227,7 +228,9 @@ Behaviour:
   a PDF of it with the Office converter). Inline images below a size threshold (signatures,
   logos) are skipped.
 * **After processing:** mark as read, move to a folder, or delete (setting). Idempotency through
-  `Message-ID` + attachment index.
+  `Message-ID` + attachment index. Besides that a label (Gmail, `X-GM-LABELS`) or IMAP keyword
+  (`after_label`); with "leave untouched" the folder is then opened writable, messages are still
+  read with `BODY.PEEK` and stay unread.
 * Sender, subject and date go into the hints (`created` falls back to the mail date) and are given
   to the AI as context (external data, like `externalApi` today).
 * OAuth2 for Gmail / Microsoft 365: see below (`auth` = `microsoft` / `google`).
@@ -240,9 +243,12 @@ Behaviour:
   the Message-ID, which is missing or reused by some senders); a rebuilt folder is read again
   without duplicates.
 * Rules: sender / subject contains → tags, "store only" (no analysis), ignore, and another
-  library ("into Family") – one mailbox for several libraries. One account per mailbox (server +
-  user name): a second account would take the messages away from the first. The mail date as
-  fallback document date is not there yet.
+  library ("into Family"), so one mailbox serves several libraries. A rule can take only the
+  attachments with certain file names (`attachmentNames`: `*.pdf`, `scan*`, with `*` and `?`, case
+  does not matter), as Paperless-ngx's attachment filter: the others count as no documents, so
+  with `storeMail` "only without attachments" the e-mail itself is stored instead. One account
+  per mailbox (server + user name): a second account would take the messages away from the
+  first. The mail date as fallback document date is not there yet.
 * "Only e-mails that arrive from now on": the first check of a folder remembers where it ends and
   reads nothing. Without it, all messages already in the folders are imported – read or not – and
   then marked, moved or deleted. A changed server or user name starts over the same way.

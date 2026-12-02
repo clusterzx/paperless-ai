@@ -669,6 +669,7 @@ const EMPTY_ACCOUNT = {
   rules: [] as MailRuleInfo[],
   after: 'seen' as MailAccountInfo['after'],
   afterFolder: null as string | null,
+  afterLabel: null as string | null,
   enabled: true,
   skipExisting: false,
 };
@@ -824,6 +825,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                             ? t('leave untouched')
                             : t('delete'),
                   })}
+                  {a.afterLabel ? ` · ${t('label “{label}”', { label: a.afterLabel })}` : ''}
                   {a.lastCheckedAt ? ` · ${t('checked {date}', { date: formatDate(a.lastCheckedAt, true) })}` : ''}
                   {!a.enabled ? ` · ${t('paused')}` : ''}
                 </div>
@@ -994,6 +996,17 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                   </datalist>
                 </Field>
               )}
+              <Field
+                label={t('Label or keyword')}
+                hint={t(
+                  'Added to each processed message, besides what happens afterwards: a label in Gmail, a keyword elsewhere (letters and digits, no spaces or umlauts). Empty: none.',
+                )}
+              >
+                <Input
+                  value={editing.afterLabel ?? ''}
+                  onChange={(e) => setEditing({ ...editing, afterLabel: e.target.value || null })}
+                />
+              </Field>
             </div>
             <div className="space-y-2">
               <div className="text-sm font-medium text-fg">{t('Rules')}</div>
@@ -1038,35 +1051,44 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                   </IconButton>
                   {!r.ignore && (
                     <div className="grid gap-2 sm:col-span-4 sm:grid-cols-2">
-                      <div className="sm:col-span-2">
+                      <Field label={t('Tags')} className="sm:col-span-2">
                         <TagInput
                           value={r.tags ?? []}
                           onChange={(tags) => setRule(i, { tags })}
                           placeholder={t('Tags for these documents')}
                         />
-                      </div>
-                      <Select
-                        aria-label={t('What is stored')}
-                        value={r.storeMail ?? 'never'}
-                        onChange={(e) => setRule(i, { storeMail: e.target.value as MailRuleInfo['storeMail'] })}
-                      >
-                        <option value="never">{t('the attachments')}</option>
-                        <option value="no_attachments">{t('the attachments – or the e-mail when it has none')}</option>
-                        <option value="always">{t('the attachments and the e-mail itself')}</option>
-                      </Select>
-                      {otherLibraries.length > 0 && (
+                      </Field>
+                      <Field label={t('Attachment file names')}>
+                        <TagInput
+                          value={r.attachmentNames ?? []}
+                          onChange={(names) => setRule(i, { attachmentNames: names.length ? names : undefined })}
+                          placeholder={t('Only attachments named like *.pdf')}
+                        />
+                      </Field>
+                      <Field label={t('What is stored')}>
                         <Select
-                          aria-label={t('Library')}
-                          value={r.libraryId ?? ''}
-                          onChange={(e) => setRule(i, { libraryId: e.target.value ? Number(e.target.value) : undefined })}
+                          value={r.storeMail ?? 'never'}
+                          onChange={(e) => setRule(i, { storeMail: e.target.value as MailRuleInfo['storeMail'] })}
                         >
-                          <option value="">{t('into this library')}</option>
-                          {otherLibraries.map((l) => (
-                            <option key={l.id} value={l.id}>
-                              {t('into “{name}”', { name: l.name })}
-                            </option>
-                          ))}
+                          <option value="never">{t('the attachments')}</option>
+                          <option value="no_attachments">{t('the attachments – or the e-mail when it has none')}</option>
+                          <option value="always">{t('the attachments and the e-mail itself')}</option>
                         </Select>
+                      </Field>
+                      {otherLibraries.length > 0 && (
+                        <Field label={t('Library')}>
+                          <Select
+                            value={r.libraryId ?? ''}
+                            onChange={(e) => setRule(i, { libraryId: e.target.value ? Number(e.target.value) : undefined })}
+                          >
+                            <option value="">{t('into this library')}</option>
+                            {otherLibraries.map((l) => (
+                              <option key={l.id} value={l.id}>
+                                {t('into “{name}”', { name: l.name })}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
                       )}
                     </div>
                   )}

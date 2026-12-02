@@ -272,6 +272,32 @@ export const configSchema = z.object({
     })
     .prefault({}),
   /** E-mail for workflow notifications. */
+  /** Backups of the whole instance (#1076, docs/guide/backup.md). */
+  backup: z
+    .object({
+      /** Back up on a schedule; "Back up now" works either way. */
+      enabled: bool(false),
+      /** Folder for the backup files; empty = data/backups/archive. Best a mount outside the data folder. */
+      dir: str(),
+      schedule: z.enum(['daily', 'weekly']).default('daily'),
+      /** Time of day (server time), HH:MM. */
+      time: z
+        .string()
+        .trim()
+        .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+        .default('03:00'),
+      /** Day of a weekly backup: 0 = Sunday … 6 = Saturday. */
+      weekday: z.coerce.number().int().min(0).max(6).default(0),
+      /** Backups kept; older ones are deleted after a successful backup. */
+      keep: z.coerce.number().int().min(1).max(365).default(7),
+      /** Encrypt the files with this password; empty = not encrypted. */
+      password: str(),
+      /** Also the search index of "Ask your archive" (saves embedding the archive again after a restore). */
+      includeIndex: bool(false),
+      /** Called with a JSON POST when a backup fails; empty = none. */
+      webhookUrl: str(),
+    })
+    .prefault({}),
   notifications: z
     .object({
       smtp: z
@@ -414,6 +440,12 @@ export const configSchema = z.object({
       embeddingProvider: z.enum(EMBEDDING_PROVIDERS).default('local'),
       /** Empty = provider default. */
       embeddingModel: str(),
+      /**
+       * A server of its own for the embeddings (e.g. a small model on another llama.cpp or Ollama).
+       * Empty = the address of the AI provider; the key likewise.
+       */
+      embeddingUrl: str(),
+      embeddingApiKey: str(),
       /**
        * Prompts in front of questions / passages when embedding ({query}, {text}, {title}). Empty =
        * automatic for the model. Not trimmed: a prefix such as "query: " needs its space.
@@ -562,6 +594,8 @@ export const SECRET_PATHS = [
   'archive.builtin.mailOAuth.microsoft.clientSecret',
   'archive.builtin.mailOAuth.google.clientSecret',
   'ocr.vision.apiKey',
+  'rag.embeddingApiKey',
+  'backup.password',
 ] as const;
 
 export const SECRET_MASK = '••••••••';

@@ -87,7 +87,9 @@ export const get = <T>(path: string, signal?: AbortSignal) => api<T>(path, { sig
 
 /** Multipart upload (files and form fields) without progress reporting. */
 export async function postForm<T>(path: string, form: FormData, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
-  const res = await fetch(path, { method, body: form, headers: APP_HEADER, credentials: 'same-origin' });
+  const headers: Record<string, string> = { ...APP_HEADER };
+  if (setupCodeValue && path.startsWith('/api/setup')) headers['X-Setup-Code'] = setupCodeValue;
+  const res = await fetch(path, { method, body: form, headers, credentials: 'same-origin' });
   const data = await parse(res);
   if (!res.ok) {
     const body = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
