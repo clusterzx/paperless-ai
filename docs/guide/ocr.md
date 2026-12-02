@@ -21,9 +21,13 @@ Instead of PaddleOCR, a vision language model on another server can read the doc
 
 - **Provider:** *Ollama* (address like `http://ollama:11434`) or an *OpenAI-compatible API* (address with `/v1`, e.g. vLLM, LM Studio, llama.cpp, OpenRouter or OpenAI; with an API key if the server needs one).
 - **Model:** one that reads images, e.g. `glm-ocr`, `qwen2.5vl`, `minicpm-v`. Models made for OCR often want their own short instruction (*Instruction*, e.g. `Text Recognition:` for glm-ocr); empty means "transcribe the page exactly, nothing else".
-- *Test with a sample page* sends a small printed page and shows what the model read.
+- *Test with a sample page* sends a printed A4 page at the size real pages get and shows what the model read.
 - **Used everywhere documents are read:** the automatic OCR before the analysis, *Documents → OCR* and *OCR → Run OCR* all use the chosen engine. With the mode *Every document*, every page of every new document goes to the model; *No text or poor text* is usually the better choice.
-- Every page is sent as an image (PNG, longest side 2200 px), one after the other. *Temperature* is 0 by default, which reads most exactly; some models want a higher value. A server that refuses the parameter (OpenAI's reasoning models take only their default) gets none, and `max_completion_tokens` instead of `max_tokens` when it asks for that. Markdown fences and a leading "Here is the text:" are removed from the answer.
+- Every page is sent as an image (PNG), one after the other, its longest side at most *Max. page size* (default 2200 px). A page may produce up to 4,096 tokens of text; a text cut off there is noted in the log.
+- **Context on Ollama:** the page requests ask for a context (`num_ctx`) large enough for the image of an A4 page at the size limit and the text of a dense page: 8,192 tokens at 2200 px, 6,144 at 1300 px. Ollama's own default (often 4096) would cut off dense pages, and much more only costs GPU memory, more so with `OLLAMA_NUM_PARALLEL` above 1. The value follows the size limit, not each page, so Ollama does not load the model again between documents. When the analysis uses the same model on the same server with a fixed *Context size*, the page requests take that value if it is large enough, so that switching between OCR and analysis does not reload the model. An `OLLAMA_CONTEXT_LENGTH` on the server is overridden; other applications that use the same model with another context make Ollama reload it.
+- **OpenAI-compatible servers with a small context** (vLLM, llama.cpp): when the server refuses the request because image and token limit do not fit, it is sent again without the token limit, and if the image alone is too large, smaller (see below).
+- **Too little GPU memory:** when the model runs out of memory on a page, or stops without a complete answer, the page is sent again a quarter smaller, down to 1000 px, and the following pages go out at the size that worked, with a context to match (until a restart: after a short shortage, for example while the analysis model was still loaded, the pages stay smaller until then). The test shows the size to set. With the OCR model and the analysis model on one GPU, both are loaded in turn for every document: glm-ocr on a 12 GB card reads pages up to about 1800 px, and long documents may need a longer timeout under *Settings → AI provider*.
+- *Temperature* is 0 by default, which reads most exactly; some models want a higher value. A server that refuses the parameter (OpenAI's reasoning models take only their default) gets none, and `max_completion_tokens` instead of `max_tokens` when it asks for that. Markdown fences and a leading "Here is the text:" are removed from the answer.
 - **The same quality check** decides as with PaddleOCR: the text of the model replaces the existing one only when it scores better. Models tend to produce clean-looking text with invented or "corrected" numbers; a good text that is there stays.
 - **Text only:** a model gives no positions of the lines, so there is no [searchable PDF](#searchable-pdf) from it. The [OCR API server](#ocr-api-server) always reads with PaddleOCR.
 - With a cloud service, the page images of your documents leave your network.
@@ -32,7 +36,7 @@ Instead of PaddleOCR, a vision language model on another server can read the doc
 | --- | --- |
 | `OCR_ENGINE` (`paddle`, `vision`) | what reads the documents (default `paddle`) |
 | `OCR_VISION_PROVIDER` (`ollama`, `openai`), `OCR_VISION_URL`, `OCR_VISION_MODEL`, `OCR_VISION_API_KEY` | the vision model |
-| `OCR_VISION_PROMPT`, `OCR_VISION_TIMEOUT`, `OCR_VISION_TEMPERATURE` | own instruction, seconds per page (default `180`), temperature (default `0`) |
+| `OCR_VISION_PROMPT`, `OCR_VISION_TIMEOUT`, `OCR_VISION_TEMPERATURE`, `OCR_VISION_MAX_SIDE` | own instruction, seconds per page (default `180`), temperature (default `0`), longest side of a page image in px (default `2200`) |
 
 ## OCR API server
 

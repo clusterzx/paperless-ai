@@ -140,6 +140,8 @@ const de: Record<string, string> = {
   Temperature: 'Temperatur',
   'Low values = consistent results.': 'Niedrige Werte = gleichbleibende Ergebnisse.',
   '0 reads most exactly.': '0 liest am genauesten.',
+  'Max. page size (px)': 'Max. Seitengröße (px)',
+  'Longest side of a page image. Smaller needs less GPU memory.': 'Längste Seite des Seitenbilds. Kleiner braucht weniger GPU-Speicher.',
   'Timeout (seconds)': 'Timeout (Sekunden)',
   'Test AI connection': 'KI-Verbindung testen',
   'Every 5 minutes': 'Alle 5 Minuten',

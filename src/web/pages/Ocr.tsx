@@ -390,7 +390,9 @@ export default function OcrPage() {
 
       {s && !s.available && (
         <Alert tone="danger" className="mb-4" title={t('OCR is not available')}>
-          {t('The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.')}
+          {s.engine === 'vision'
+            ? t('The libraries for the page images (sharp, @hyzyla/pdfium) are not installed in this installation.')
+            : t('The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.')}
         </Alert>
       )}
       {disabled && (

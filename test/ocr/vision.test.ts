@@ -6,8 +6,16 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { base, cleanVisionText, testVision, VisionOcrEngine, type VisionSettings } from '../../src/server/ocr/vision.js';
-import { SECRET_MASK } from '../../src/server/config/schema.js';
+import {
+  base,
+  cleanVisionText,
+  sharedOllamaContext,
+  testVision,
+  visionContext,
+  VisionOcrEngine,
+  type VisionSettings,
+} from '../../src/server/ocr/vision.js';
+import { configSchema, SECRET_MASK } from '../../src/server/config/schema.js';
 import { createHarness, type Harness } from '../helpers/appHarness.js';
 import { makePdf, makeScanPdf } from '../helpers/pdf.js';
 import type { DocumentDetail } from '../../src/shared/api.js';
@@ -52,8 +60,55 @@ const settings = (s: Partial<VisionSettings>): VisionSettings => ({
   prompt: '',
   timeoutSeconds: 60,
   temperature: 0,
+  maxSide: 2200,
   ...s,
 });
+
+/** Longest side of a PNG (base64). */
+const pngSide = (b64: string) => {
+  const png = Buffer.from(b64, 'base64');
+  return Math.max(png.readUInt32BE(16), png.readUInt32BE(20));
+};
+
+/**
+ * An Ollama server with too little GPU memory for pages larger than `limit` px: it fails like
+ * Ollama with cudaMalloc out of memory (or answers unfinished, as after a crash of its runner).
+ */
+async function smallGpuModel(limit: number, failure: 'oom' | 'incomplete', answer = 'Seite gelesen') {
+  const sides: number[] = [];
+  const contexts: unknown[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const body = JSON.parse(raw) as { messages: { images: string[] }[]; options: Record<string, unknown> };
+      const side = pngSide(body.messages[0].images[0]);
+      sides.push(side);
+      contexts.push(body.options.num_ctx);
+      if (side > limit && failure === 'oom') {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            error:
+              'an error was encountered while running the model: cudaMalloc failed: out of memory ggml_gallocr_reserve_n_impl: failed to allocate CUDA0 buffer of size 17114295296',
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify(
+          side > limit
+            ? { model: '', message: { content: '' }, done: false }
+            : { model: 'glm-ocr', message: { role: 'assistant', content: answer }, done: true, done_reason: 'stop' },
+        ),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, sides, contexts };
+}
 let closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const c of closers) await c();
@@ -106,7 +161,12 @@ describe('vision model OCR', () => {
       messages: { content: string; images: string[] }[];
     };
     expect(m.seen[0].path).toBe('/api/chat');
-    expect(body).toMatchObject({ model: 'glm-ocr', stream: false, options: { temperature: 0 } });
+    // A context for image and text: Ollama's default (often 4096) cuts off dense pages.
+    expect(body).toMatchObject({
+      model: 'glm-ocr',
+      stream: false,
+      options: { temperature: 0, num_ctx: 8192, num_predict: 4096 },
+    });
     expect(body.messages[0].content).toMatch(/Transcribe all text/);
     expect(Buffer.from(body.messages[0].images[0], 'base64').subarray(1, 4).toString()).toBe('PNG');
   });
@@ -129,7 +189,7 @@ describe('vision model OCR', () => {
     expect(m.seen[0]).toMatchObject({
       path: '/v1/chat/completions',
       auth: 'Bearer sk-test',
-      body: { temperature: 0.3, max_tokens: 8192 },
+      body: { temperature: 0.3, max_tokens: 4096 },
     });
     const content = (
       m.seen[0].body as {
@@ -174,7 +234,7 @@ describe('vision model OCR', () => {
     // Page 1: refused twice, then read; page 2 goes out right away without both.
     expect(seen).toHaveLength(4);
     expect(seen[2]).not.toHaveProperty('temperature');
-    expect(seen[2]).toMatchObject({ max_completion_tokens: 8192 });
+    expect(seen[2]).toMatchObject({ max_completion_tokens: 4096 });
     expect(seen[3]).not.toHaveProperty('temperature');
     expect(seen[3]).not.toHaveProperty('max_tokens');
   });
@@ -185,9 +245,119 @@ describe('vision model OCR', () => {
     ]);
     const bad = await fakeModel('ollama', ['I cannot read this image.']);
     closers.push(good.close, bad.close);
-    expect(await testVision(settings({ url: good.url }))).toMatchObject({ ok: true, text: expect.stringContaining('4711') });
-    expect(await testVision(settings({ url: bad.url }))).toMatchObject({ ok: false, text: 'I cannot read this image.' });
-    expect(await testVision(settings({ url: '' }))).toMatchObject({ ok: false, message: expect.stringMatching(/not set up/) });
+    // An A4 page at the size real pages get (here 150 dpi), so that a GPU that is too small shows up.
+    expect(await testVision(settings({ url: good.url }), { dpi: 150 })).toMatchObject({
+      ok: true,
+      text: expect.stringContaining('4711'),
+      message: expect.stringContaining('A4, 1239 × 1754 px'),
+    });
+    expect(pngSide((good.seen[0].body as { messages: { images: string[] }[] }).messages[0].images[0])).toBe(1754);
+    expect(await testVision(settings({ url: bad.url }), { dpi: 150 })).toMatchObject({
+      ok: false,
+      text: 'I cannot read this image.',
+    });
+    expect(await testVision(settings({ url: '' }), { dpi: 150 })).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/not set up/),
+    });
+
+    // Too large for the GPU: read after making it smaller, with the size to set.
+    const small = await smallGpuModel(1500, 'oom', 'Rechnung Nr. 4711 vom 12.03.2026\nGesamtbetrag: 1.234,56 EUR');
+    expect(await testVision(settings({ url: small.url }), { dpi: 150 })).toMatchObject({
+      ok: true,
+      message: expect.stringContaining('set Max. page size to 1315 px'),
+    });
+  });
+
+  it('makes the page smaller when the GPU runs out of memory and keeps that size', async () => {
+    const m = await smallGpuModel(1500, 'oom');
+    const res = await new VisionOcrEngine(settings({ url: m.url })).run(makeScanPdf(2), { dpi: 150, maxPages: 0 });
+    // Page 1 at 1754 px fails, then 1315 px; page 2 goes out at 1315 px right away.
+    expect(m.sides).toEqual([1754, 1315, 1315]);
+    // The context follows the size limit (2200 px, then 1315 px), not each page: one reload at most.
+    expect(m.contexts).toEqual([8192, 6144, 6144]);
+    expect(res.text).toBe('Seite gelesen\n\nSeite gelesen');
+    expect(Math.max(res.pages[0].width, res.pages[0].height)).toBe(1315);
+  });
+
+  it('never takes an unfinished answer for an empty page', async () => {
+    const m = await smallGpuModel(0, 'incomplete');
+    await expect(new VisionOcrEngine(settings({ url: m.url })).run(makeScanPdf(1), { dpi: 150, maxPages: 0 })).rejects.toThrow(
+      /no complete answer.*also at 1315 px/,
+    );
+    // 1754 px, then 1315 px; a quarter less would be below 1000 px.
+    expect(m.sides).toEqual([1754, 1315]);
+  });
+
+  it('sizes the context from the page size limit and takes the one of the analysis on the same model', () => {
+    expect(visionContext(2200)).toBe(8192);
+    expect(visionContext(1800)).toBe(8192);
+    expect(visionContext(1315)).toBe(6144);
+    expect(visionContext(1000)).toBe(6144);
+    expect(visionContext(3000)).toBe(12288);
+
+    const ai = (o: Record<string, unknown>, provider = 'ollama') =>
+      configSchema.shape.ai.parse({
+        provider,
+        ollama: { url: 'http://gpu:11434', model: 'gemma3:12b', contextSize: 16384, ...o },
+      });
+    const v = settings({ url: 'http://GPU:11434/api/', model: 'gemma3:12b' });
+    expect(sharedOllamaContext(ai({}), v)).toBe(16384);
+    expect(sharedOllamaContext(ai({ model: 'qwen3:14b' }), v)).toBe(0);
+    expect(sharedOllamaContext(ai({ url: 'http://other:11434' }), v)).toBe(0);
+    expect(sharedOllamaContext(ai({ contextSize: 0 }), v)).toBe(0);
+    expect(sharedOllamaContext(ai({}, 'openai'), v)).toBe(0);
+  });
+
+  it('uses the context of the analysis when it is large enough, else its own', async () => {
+    const m = await smallGpuModel(9999, 'oom');
+    await new VisionOcrEngine(settings({ url: m.url }), 16384).run(makeScanPdf(1), { dpi: 150, maxPages: 0 });
+    await new VisionOcrEngine(settings({ url: m.url }), 4096).run(makeScanPdf(1), { dpi: 150, maxPages: 0 });
+    expect(m.contexts).toEqual([16384, 8192]);
+  });
+
+  it('leaves out the token limit, then makes the page smaller, when an OpenAI-compatible server has too little context', async () => {
+    const seen: { side: number; limit: boolean }[] = [];
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const body = JSON.parse(raw) as { max_tokens?: number; messages: { content: { image_url?: { url: string } }[] }[] };
+        const side = pngSide(body.messages[0].content[1].image_url!.url.replace(/^data:image\/png;base64,/, ''));
+        seen.push({ side, limit: 'max_tokens' in body });
+        const refuse = (message: string) => {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { message, type: 'invalid_request_error' } }));
+        };
+        // vLLM: image and token limit together exceed the context; llama.cpp: the image alone does.
+        if ('max_tokens' in body)
+          return refuse(
+            "This model's maximum context length is 4096 tokens. However, you requested 6900 tokens (2804 in the messages, 4096 in the completion).",
+          );
+        if (side > 1500) return refuse('the request exceeds the available context size, try increasing it');
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'Seite' }, finish_reason: 'stop' }] }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+    const engine = new VisionOcrEngine(settings({ provider: 'openai', url, model: 'small-context' }));
+    const res = await engine.run(makeScanPdf(2), { dpi: 150, maxPages: 0 });
+    expect(res.text).toBe('Seite\n\nSeite');
+    expect(seen).toEqual([
+      { side: 1754, limit: true },
+      { side: 1754, limit: false },
+      { side: 1315, limit: false },
+      { side: 1315, limit: false },
+    ]);
+  });
+
+  it('sends pages at most as large as set', async () => {
+    const m = await fakeModel('ollama', ['Text']);
+    closers.push(m.close);
+    await new VisionOcrEngine(settings({ url: m.url, maxSide: 800 })).run(makeScanPdf(1), { dpi: 150, maxPages: 0 });
+    expect(pngSide((m.seen[0].body as { messages: { images: string[] }[] }).messages[0].images[0])).toBe(800);
   });
 });
 

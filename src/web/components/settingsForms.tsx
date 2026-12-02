@@ -1444,7 +1444,9 @@ export function OcrSection({
     <div className="space-y-6">
       {!available && (
         <Alert tone="danger" title={t('OCR is not available')}>
-          {t('The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.')}
+          {o.engine === 'vision'
+            ? t('The libraries for the page images (sharp, @hyzyla/pdfium) are not installed in this installation.')
+            : t('The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.')}
         </Alert>
       )}
       <Switch
@@ -1707,6 +1709,13 @@ function VisionOcrSettings({ draft, set, locked }: SectionProps) {
         </Field>
         <Field label={t('Temperature')} locked={locked['ocr.vision.temperature']} hint={t('0 reads most exactly.')}>
           <NumberInput min={0} max={2} step={0.1} {...bindNumber(draft, set, locked, 'ocr.vision.temperature')} />
+        </Field>
+        <Field
+          label={t('Max. page size (px)')}
+          locked={locked['ocr.vision.maxSide']}
+          hint={t('Longest side of a page image. Smaller needs less GPU memory.')}
+        >
+          <NumberInput min={512} max={7000} step={100} {...bindNumber(draft, set, locked, 'ocr.vision.maxSide')} />
         </Field>
         <Field label={t('Max. pages per document')} locked={locked['ocr.maxPages']} hint={t('0 = all pages.')}>
           <NumberInput min={0} max={2000} {...bindNumber(draft, set, locked, 'ocr.maxPages')} />

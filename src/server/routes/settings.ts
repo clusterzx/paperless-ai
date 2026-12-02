@@ -16,7 +16,8 @@ import { LocalBackend } from '../archive/backend.js';
 import { clearExternalApiCache, fetchExternalData } from '../processing/externalApi.js';
 import { localEmbeddingsAvailable } from '../rag/localEmbedder.js';
 import { cudaProviderInstalled } from '../ocr/pipeline.js';
-import { testVision } from '../ocr/vision.js';
+import { sharedOllamaContext, testVision } from '../ocr/vision.js';
+import { OCR_QUALITY_PRESETS } from '../../shared/ocr.js';
 import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
 import { storedPaperlessToken, testAiConnection, testPaperlessConnection, withoutMaskedSecrets } from './connectionTests.js';
@@ -201,15 +202,18 @@ export const settingsRoutes =
       {
         config: { auth: 'session' },
         schema: {
-          description: 'Read a small printed test page with the vision model of these OCR settings.',
+          description: 'Read a printed A4 test page with the vision model of these OCR settings, at the size real pages get.',
           body: z.object({ vision: z.record(z.string(), z.unknown()) }),
         },
       },
       async (req) => {
         const body = { ...req.body.vision };
         if (body.apiKey === SECRET_MASK) delete body.apiKey;
-        const vision = configSchema.shape.ocr.parse({ ...ctx.cfg.ocr, vision: { ...ctx.cfg.ocr.vision, ...body } }).vision;
-        return testVision(vision);
+        const ocr = configSchema.shape.ocr.parse({ ...ctx.cfg.ocr, vision: { ...ctx.cfg.ocr.vision, ...body } });
+        return testVision(ocr.vision, {
+          dpi: OCR_QUALITY_PRESETS[ocr.quality].dpi,
+          sharedContext: sharedOllamaContext(ctx.cfg.ai, ocr.vision),
+        });
       },
     );
 

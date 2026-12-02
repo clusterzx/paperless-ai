@@ -151,6 +151,8 @@ const de: Record<string, string> = {
   'OCR is not available': 'OCR ist nicht verfügbar',
   'The OCR libraries (onnxruntime-node, sharp, @hyzyla/pdfium) are not installed in this installation.':
     'Die OCR-Bibliotheken (onnxruntime-node, sharp, @hyzyla/pdfium) sind in dieser Installation nicht vorhanden.',
+  'The libraries for the page images (sharp, @hyzyla/pdfium) are not installed in this installation.':
+    'Die Bibliotheken für die Seitenbilder (sharp, @hyzyla/pdfium) sind in dieser Installation nicht vorhanden.',
   'OCR is disabled': 'OCR ist deaktiviert',
   'Enable in settings': 'In den Einstellungen aktivieren',
   'The text quality is still checked, but no document is read until OCR is enabled.':

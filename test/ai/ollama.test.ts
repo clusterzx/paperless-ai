@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OllamaThink } from '../../src/server/config/schema.js';
 import { OllamaClient, OllamaEmbeddingClient } from '../../src/server/ai/ollama.js';
@@ -179,6 +181,23 @@ describe('OllamaClient.complete', () => {
     expect(err.message).toContain('Is Ollama running');
     expect(err.retryable).toBe(true);
     llm = await new MockLlm().start();
+  });
+
+  it('says that a busy Ollama ran past our timeout instead of calling it unreachable', async () => {
+    const busy = http.createServer(() => undefined);
+    await new Promise<void>((resolve) => busy.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = (busy.address() as AddressInfo).port;
+      const c = new OllamaClient({ baseUrl: `http://127.0.0.1:${port}`, model: 'm', contextWindow: 4096, timeoutMs: 1000 });
+      const err = (await c.complete(messages).catch((e: unknown) => e)) as AiError;
+      expect(err).toBeInstanceOf(AiError);
+      expect(err.message).toContain('timed out after 1s');
+      expect(err.message).toContain('did not finish in time');
+      expect(err.message).not.toContain('Is Ollama running');
+    } finally {
+      busy.closeAllConnections();
+      busy.close();
+    }
   });
 });
 

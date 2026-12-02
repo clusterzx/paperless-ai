@@ -16,6 +16,8 @@ export class HttpError extends Error {
     readonly url: string,
     /** Wait time from a Retry-After header. */
     readonly retryAfterMs?: number,
+    /** Our own time limit ended the request (the server may be busy, not unreachable). */
+    readonly timedOut = false,
   ) {
     super(message);
     this.name = 'HttpError';
@@ -242,6 +244,8 @@ export async function request<T = unknown>(url: string, opts: RequestOptions = {
         0,
         undefined,
         finalUrl,
+        undefined,
+        timedOut,
       );
       // After our own timeout the server is busy (or the model too slow) – trying again only doubles the wait.
       if (attempt < retries && !timedOut) {

@@ -339,6 +339,12 @@ function wrapOllamaError(err: unknown, model: string): Error {
     if (err.status === 404 && msg && /model/i.test(msg)) {
       return new AiError(`Ollama: ${msg}. Pull it with "ollama pull ${model}".`);
     }
+    if (err.status === 0 && err.timedOut) {
+      return new AiError(
+        `${err.message}. Ollama is reachable but did not finish in time (loading the model, a long document or a busy GPU) - raise the timeout under Settings → AI provider.`,
+        true,
+      );
+    }
     if (err.status === 0) {
       return new AiError(`${err.message}. Is Ollama running and reachable from Paperless-AI?`, true);
     }
