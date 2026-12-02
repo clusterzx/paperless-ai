@@ -52,8 +52,53 @@ const settings = (s: Partial<VisionSettings>): VisionSettings => ({
   prompt: '',
   timeoutSeconds: 60,
   temperature: 0,
+  maxSide: 2200,
   ...s,
 });
+
+/** Longest side of a PNG (base64). */
+const pngSide = (b64: string) => {
+  const png = Buffer.from(b64, 'base64');
+  return Math.max(png.readUInt32BE(16), png.readUInt32BE(20));
+};
+
+/**
+ * An Ollama server with too little GPU memory for pages larger than `limit` px: it fails like
+ * Ollama with cudaMalloc out of memory (or answers unfinished, as after a crash of its runner).
+ */
+async function smallGpuModel(limit: number, failure: 'oom' | 'incomplete', answer = 'Seite gelesen') {
+  const sides: number[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const body = JSON.parse(raw) as { messages: { images: string[] }[]; options: Record<string, unknown> };
+      const side = pngSide(body.messages[0].images[0]);
+      sides.push(side);
+      if (side > limit && failure === 'oom') {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            error:
+              'an error was encountered while running the model: cudaMalloc failed: out of memory ggml_gallocr_reserve_n_impl: failed to allocate CUDA0 buffer of size 17114295296',
+          }),
+        );
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(
+        JSON.stringify(
+          side > limit
+            ? { model: '', message: { content: '' }, done: false }
+            : { model: 'glm-ocr', message: { role: 'assistant', content: answer }, done: true, done_reason: 'stop' },
+        ),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, sides };
+}
 let closers: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   for (const c of closers) await c();
@@ -106,7 +151,8 @@ describe('vision model OCR', () => {
       messages: { content: string; images: string[] }[];
     };
     expect(m.seen[0].path).toBe('/api/chat');
-    expect(body).toMatchObject({ model: 'glm-ocr', stream: false, options: { temperature: 0 } });
+    // A context for image and text: Ollama's default (often 4096) cuts off dense pages.
+    expect(body).toMatchObject({ model: 'glm-ocr', stream: false, options: { temperature: 0, num_ctx: 16384 } });
     expect(body.messages[0].content).toMatch(/Transcribe all text/);
     expect(Buffer.from(body.messages[0].images[0], 'base64').subarray(1, 4).toString()).toBe('PNG');
   });
@@ -185,9 +231,53 @@ describe('vision model OCR', () => {
     ]);
     const bad = await fakeModel('ollama', ['I cannot read this image.']);
     closers.push(good.close, bad.close);
-    expect(await testVision(settings({ url: good.url }))).toMatchObject({ ok: true, text: expect.stringContaining('4711') });
-    expect(await testVision(settings({ url: bad.url }))).toMatchObject({ ok: false, text: 'I cannot read this image.' });
-    expect(await testVision(settings({ url: '' }))).toMatchObject({ ok: false, message: expect.stringMatching(/not set up/) });
+    // An A4 page at the size real pages get (here 150 dpi), so that a GPU that is too small shows up.
+    expect(await testVision(settings({ url: good.url }), { dpi: 150 })).toMatchObject({
+      ok: true,
+      text: expect.stringContaining('4711'),
+      message: expect.stringContaining('A4, 1239 × 1754 px'),
+    });
+    expect(pngSide((good.seen[0].body as { messages: { images: string[] }[] }).messages[0].images[0])).toBe(1754);
+    expect(await testVision(settings({ url: bad.url }), { dpi: 150 })).toMatchObject({
+      ok: false,
+      text: 'I cannot read this image.',
+    });
+    expect(await testVision(settings({ url: '' }), { dpi: 150 })).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/not set up/),
+    });
+
+    // Too large for the GPU: read after making it smaller, with the size to set.
+    const small = await smallGpuModel(1500, 'oom', 'Rechnung Nr. 4711 vom 12.03.2026\nGesamtbetrag: 1.234,56 EUR');
+    expect(await testVision(settings({ url: small.url }), { dpi: 150 })).toMatchObject({
+      ok: true,
+      message: expect.stringContaining('set Max. page size to 1315 px'),
+    });
+  });
+
+  it('makes the page smaller when the GPU runs out of memory and keeps that size', async () => {
+    const m = await smallGpuModel(1500, 'oom');
+    const res = await new VisionOcrEngine(settings({ url: m.url })).run(makeScanPdf(2), { dpi: 150, maxPages: 0 });
+    // Page 1 at 1754 px fails, then 1315 px; page 2 goes out at 1315 px right away.
+    expect(m.sides).toEqual([1754, 1315, 1315]);
+    expect(res.text).toBe('Seite gelesen\n\nSeite gelesen');
+    expect(Math.max(res.pages[0].width, res.pages[0].height)).toBe(1315);
+  });
+
+  it('never takes an unfinished answer for an empty page', async () => {
+    const m = await smallGpuModel(0, 'incomplete');
+    await expect(new VisionOcrEngine(settings({ url: m.url })).run(makeScanPdf(1), { dpi: 150, maxPages: 0 })).rejects.toThrow(
+      /no complete answer.*also at 1315 px/,
+    );
+    // 1754 px, then 1315 px; a quarter less would be below 1000 px.
+    expect(m.sides).toEqual([1754, 1315]);
+  });
+
+  it('sends pages at most as large as set', async () => {
+    const m = await fakeModel('ollama', ['Text']);
+    closers.push(m.close);
+    await new VisionOcrEngine(settings({ url: m.url, maxSide: 800 })).run(makeScanPdf(1), { dpi: 150, maxPages: 0 });
+    expect(pngSide((m.seen[0].body as { messages: { images: string[] }[] }).messages[0].images[0])).toBe(800);
   });
 });
 

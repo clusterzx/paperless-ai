@@ -52,6 +52,8 @@ export type EngineFactory = (options: PipelineOptions, release: () => OcrRelease
 export class OcrService {
   private engine: { key: string; engine: OcrEngine } | null = null;
   private available: boolean | null = null;
+  /** The page rendering a vision model needs (sharp, PDFium) loads; null until checked. */
+  private renderAvailable: boolean | null = null;
   private active: { documentId: number | null; title: string | null; page: number; pages: number } | null = null;
   private assessing: Promise<void> | null = null;
   private assessProgress = { done: 0, total: 0 };
@@ -91,10 +93,16 @@ export class OcrService {
     if (this.cfg.engine !== 'vision') return this.isAvailable();
     try {
       await Promise.all([import('sharp'), import('@hyzyla/pdfium')]);
-      return true;
+      this.renderAvailable = true;
     } catch {
-      return false;
+      this.renderAvailable = false;
     }
+    return this.renderAvailable;
+  }
+
+  /** What is missing when the documents cannot be read, for the messages. */
+  private missingLibraries(): string {
+    return this.cfg.engine === 'vision' ? 'sharp or @hyzyla/pdfium' : 'onnxruntime-node, sharp or @hyzyla/pdfium';
   }
 
   private engineKey(cfg: AppConfig): string {
@@ -206,8 +214,7 @@ export class OcrService {
 
   /** Read a document with the engine of the settings (PaddleOCR or a vision model). Writes the text back to Paperless when enabled. */
   async read(doc: ArchiveDocument, opts: { onProgress?: OcrProgress; signal?: AbortSignal } = {}): Promise<ReadResult> {
-    if (!(await this.canRead()))
-      throw new UserError('OCR is not available in this installation (onnxruntime-node, sharp or @hyzyla/pdfium missing)');
+    if (!(await this.canRead())) throw new UserError(`OCR is not available in this installation (${this.missingLibraries()} missing)`);
     const repo = this.ctx.repos.ocr;
     const preset = OCR_QUALITY_PRESETS[this.cfg.quality];
     this.active = { documentId: doc.id, title: doc.title ?? null, page: 0, pages: 0 };
@@ -533,7 +540,7 @@ export class OcrService {
   status(queue: number): OcrStatus {
     return {
       enabled: this.cfg.enabled,
-      available: this.available ?? true,
+      available: (this.cfg.engine === 'vision' ? this.renderAvailable : this.available) ?? true,
       mode: this.cfg.mode,
       writeBack: this.cfg.writeBack,
       searchablePdf: this.cfg.searchablePdf,

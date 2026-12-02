@@ -15,6 +15,9 @@ import type { OcrEngine, OcrProgress, OcrResult } from './runner.js';
 import type { RawImage } from './image.js';
 import type { OcrPageSummary } from './worker.js';
 import { trimEnd } from '../util/trim.js';
+import { logger } from '../logger.js';
+
+const log = logger.child({ module: 'ocr' });
 
 export type VisionSettings = AppConfig['ocr']['vision'];
 
@@ -22,10 +25,22 @@ export type VisionSettings = AppConfig['ocr']['vision'];
 export const DEFAULT_VISION_PROMPT =
   'Transcribe all text on this page exactly as it is written, in reading order. Keep the original language, numbers, dates and line breaks. Do not translate, correct, summarise or explain anything. Output only the text.';
 
-/** Longest side of a page image: enough for print, small enough for the image limits of the models. */
-const MAX_SIDE = 2200;
 /** Most text a page may produce (tokens). */
 const MAX_TOKENS = 8192;
+/**
+ * Context of a page request on Ollama: the image (a few thousand tokens), the instruction and the
+ * text. Without it Ollama takes its default (often 4096) and silently cuts off dense pages.
+ */
+const OLLAMA_NUM_CTX = 16_384;
+/** The automatic size reduction stops here: below it, ordinary print gets hard to read. */
+const MIN_SIDE = 1000;
+
+/** The model ran out of memory on a page or gave no complete answer: a smaller image may work. */
+export class PageTooLargeError extends Error {}
+
+/** Errors of a server whose GPU had too little memory for the image (Ollama, llama.cpp, vLLM). */
+const OUT_OF_MEMORY =
+  /out of memory|cudaMalloc|failed to allocate|insufficient memory|OutOfMemory|runner process has terminated|unexpectedly stopped/i;
 
 /** The model's answer without Markdown fences and a leading "Here is the text:". */
 export function cleanVisionText(raw: string): string {
@@ -41,14 +56,15 @@ export function cleanVisionText(raw: string): string {
   return text.trim();
 }
 
-async function toPng(image: RawImage): Promise<string> {
+/** The page as PNG (base64), its longest side at most `maxSide`. */
+async function toPng(image: RawImage, maxSide: number): Promise<{ data: string; width: number; height: number }> {
   const sharp = (await import('sharp')).default;
-  const png = await sharp(Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength), {
+  let img = sharp(Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength), {
     raw: { width: image.width, height: image.height, channels: 3 },
-  })
-    .png({ compressionLevel: 6 })
-    .toBuffer();
-  return png.toString('base64');
+  });
+  if (Math.max(image.width, image.height) > maxSide) img = img.resize({ width: maxSide, height: maxSide, fit: 'inside' });
+  const { data, info } = await img.png({ compressionLevel: 6 }).toBuffer({ resolveWithObject: true });
+  return { data: data.toString('base64'), width: info.width, height: info.height };
 }
 
 /** The address without slashes at the end. */
@@ -78,7 +94,7 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
   const timeoutMs = v.timeoutSeconds * 1000;
   try {
     if (v.provider === 'ollama') {
-      const res = await request<{ message?: { content?: string }; error?: string }>(
+      const res = await request<{ message?: { content?: string }; error?: string; done?: boolean; done_reason?: string }>(
         `${base(v.url).replace(/\/api$/, '')}/api/chat`,
         {
           method: 'POST',
@@ -86,17 +102,21 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
             model: v.model.trim(),
             stream: false,
             messages: [{ role: 'user', content: prompt, images: [pngBase64] }],
-            options: { temperature: v.temperature, num_predict: MAX_TOKENS },
+            options: { temperature: v.temperature, num_predict: MAX_TOKENS, num_ctx: OLLAMA_NUM_CTX },
           },
           timeoutMs,
           signal,
         },
       );
+      // An unfinished answer comes back when the model stopped on the page (e.g. out of memory).
+      if (res?.done === false) throw new PageTooLargeError('The model gave no complete answer (see the log of Ollama)');
+      if (res?.done_reason === 'length') log.warn(`${v.model.trim()}: the text of a page was cut off at ${MAX_TOKENS} tokens`);
       return cleanVisionText(res?.message?.content ?? '');
     }
     const endpoint = /\/chat\/completions$/.test(base(v.url)) ? base(v.url) : `${base(v.url)}/chat/completions`;
     const key = `${endpoint}\n${v.model.trim()}`;
-    let res: { choices?: { message?: { content?: string | { type: string; text?: string }[] } }[] } | undefined;
+    let res:
+      { choices?: { message?: { content?: string | { type: string; text?: string }[] }; finish_reason?: string }[] } | undefined;
     for (let attempt = 0; ; attempt++) {
       const skip = refused.get(key) ?? {};
       try {
@@ -127,9 +147,19 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
         refused.set(key, { ...skip, [param]: true });
       }
     }
+    if (res?.choices?.[0]?.finish_reason === 'length')
+      log.warn(`${v.model.trim()}: the text of a page was cut off at ${MAX_TOKENS} tokens`);
     const content = res?.choices?.[0]?.message?.content;
     return cleanVisionText(Array.isArray(content) ? content.map((c) => c.text ?? '').join('') : (content ?? ''));
   } catch (err) {
+    if (err instanceof HttpError && err.status >= 500 && OUT_OF_MEMORY.test(`${err.message} ${JSON.stringify(err.body ?? '')}`)) {
+      throw new PageTooLargeError(`The model ran out of memory on the page: ${err.message.slice(0, 200)}`, { cause: err });
+    }
+    if (err instanceof HttpError && err.timedOut) {
+      throw new Error(`${err.message} - the model did not finish the page in time (Settings → OCR → Time per page)`, {
+        cause: err,
+      });
+    }
     if (err instanceof HttpError && err.status === 404 && v.provider === 'ollama') {
       throw new Error(
         `Ollama does not know the model "${v.model.trim()}" - pull it there first (ollama pull ${v.model.trim()})`,
@@ -140,6 +170,9 @@ export async function readPageImage(v: VisionSettings, pngBase64: string, signal
   }
 }
 
+/** The longest side that worked after the GPU ran out of memory, per server, model and setting (until a restart). */
+const fittingSide = new Map<string, number>();
+
 export class VisionOcrEngine implements OcrEngine {
   constructor(private readonly settings: VisionSettings) {}
 
@@ -147,17 +180,51 @@ export class VisionOcrEngine implements OcrEngine {
     return this.settings.model.trim() || 'vision';
   }
 
+  private get key(): string {
+    const v = this.settings;
+    return `${v.provider}|${base(v.url)}|${v.model.trim()}|${v.maxSide}`;
+  }
+
+  /**
+   * Read one page; when the model runs out of memory on it (or stops without an answer), again a
+   * quarter smaller, and the following pages go out at the size that worked.
+   */
+  private async readPage(image: RawImage, signal?: AbortSignal): Promise<{ text: string; width: number; height: number }> {
+    let side = Math.min(this.settings.maxSide, fittingSide.get(this.key) ?? Infinity);
+    for (;;) {
+      const png = await toPng(image, side);
+      try {
+        return { text: await readPageImage(this.settings, png.data, signal), width: png.width, height: png.height };
+      } catch (err) {
+        if (!(err instanceof PageTooLargeError)) throw err;
+        const sent = Math.max(png.width, png.height);
+        const smaller = Math.floor(sent * 0.75);
+        if (smaller < MIN_SIDE) {
+          throw new Error(
+            `${err.message} - also at ${sent} px. Free the GPU (another model on it?) or use a model that needs less memory.`,
+            {
+              cause: err,
+            },
+          );
+        }
+        log.warn(`${this.provider}: ${err.message} (${png.width} × ${png.height} px) - trying again at ${smaller} px`);
+        fittingSide.set(this.key, smaller);
+        side = smaller;
+      }
+    }
+  }
+
   async run(bytes: Uint8Array, render: RenderOptions, onProgress?: OcrProgress, signal?: AbortSignal): Promise<OcrResult> {
     const started = Date.now();
     const pages: OcrPageSummary[] = [];
     let total = 0;
-    for await (const page of renderPages(bytes, { ...render, maxSide: MAX_SIDE })) {
+    for await (const page of renderPages(bytes, { ...render, maxSide: this.settings.maxSide })) {
       signal?.throwIfAborted();
       total = page.total;
       const count = render.maxPages > 0 ? Math.min(total, render.maxPages) : total;
       onProgress?.(page.index + 1, count);
       const t0 = Date.now();
-      const text = await readPageImage(this.settings, await toPng(page.image), signal);
+      const { text, width, height } = await this.readPage(page.image, signal);
       pages.push({
         text,
         lines: text ? text.split('\n').filter((l) => l.trim()).length : 0,
@@ -165,8 +232,8 @@ export class VisionOcrEngine implements OcrEngine {
         layout: { lines: [], textChars: page.textChars },
         meanScore: 0,
         rotation: 0,
-        width: page.image.width,
-        height: page.image.height,
+        width,
+        height,
         ms: Date.now() - t0,
       });
     }
@@ -197,28 +264,33 @@ const TEST_LINES = [
   'Müller & Söhne GmbH',
 ];
 
-/** Send a small printed test page to the model and show what it reads. */
+/**
+ * Send a printed A4 test page to the model, at the size real pages get (resolution of the OCR
+ * quality, Max. page size), and show what it reads.
+ */
 export async function testVision(
   v: VisionSettings,
+  opts: { dpi: number },
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; message: string; text?: string; ms?: number }> {
   const { PDFDocument, StandardFonts } = await import('pdf-lib');
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  const page = doc.addPage([420, 200]);
-  TEST_LINES.forEach((line, i) => page.drawText(line, { x: 30, y: 160 - i * 34, size: i === 0 ? 18 : 15, font }));
+  const page = doc.addPage([595, 842]);
+  TEST_LINES.forEach((line, i) => page.drawText(line, { x: 60, y: 770 - i * 24, size: i === 0 ? 16 : 12, font }));
   const started = Date.now();
   try {
-    let text = '';
-    for await (const p of renderPages(await doc.save(), { dpi: 200, maxPages: 1, maxSide: MAX_SIDE })) {
-      text = await readPageImage(v, await toPng(p.image), signal);
-    }
+    const res = await new VisionOcrEngine(v).run(await doc.save(), { dpi: opts.dpi, maxPages: 1 }, undefined, signal);
+    const { text, width, height } = res.pages[0];
     const ms = Date.now() - started;
     const ok = text.includes('4711') && /1\.234,56/.test(text);
+    // A reduction takes a quarter off; a pixel less is rounding in the rendering.
+    const reduced = Math.max(width, height) < 0.9 * Math.min(v.maxSide, (842 * opts.dpi) / 72);
     return {
       ok,
       message: ok
-        ? `The model read the test page in ${(ms / 1000).toFixed(1)} s`
+        ? `The model read the test page (A4, ${width} × ${height} px) in ${(ms / 1000).toFixed(1)} s` +
+          (reduced ? ` - only after making it smaller: set Max. page size to ${Math.max(width, height)} px` : '')
         : 'The model answered, but did not read the test page correctly - see its answer',
       text: text.slice(0, 2000),
       ms,
