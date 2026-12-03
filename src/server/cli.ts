@@ -8,9 +8,11 @@
  *   paperless-ai migrate sync | status | discard
  *   paperless-ai migrate cutover – stop the server first (it switches the archive mode)
  *   paperless-ai export --format ngx|plain --out <directory> [--library <id> …] [--checksums sha256|md5]
- *   paperless-ai backup - a backup now, with the settings of the backup page
- *   paperless-ai restore <file> [--password-file <file>] - checks and unpacks a backup; it is put in
- *     place at the next start of the server (password also from BACKUP_PASSWORD)
+ *   paperless-ai backup - a backup now, with the settings of the backup page (also the upload to WebDAV)
+ *   paperless-ai backups [--webdav] - the backup files of the backup folder or of the WebDAV folder
+ *   paperless-ai restore <file> [--webdav] [--password-file <file>] - checks and unpacks a backup
+ *     (--webdav: <file> names one in the WebDAV folder of the settings or BACKUP_WEBDAV_*); it is put
+ *     in place at the next start of the server (password also from BACKUP_PASSWORD)
  *
  * Uses the data directory of the server (PAPERLESS_AI_DATA_DIR or ./data, or --data <dir>).
  */
@@ -18,8 +20,12 @@ import './env.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { AppContext, VERSION } from './context.js';
+import fsp from 'node:fs/promises';
+import { backupDir, listBackups } from './backup/backup.js';
 import { stageRestore } from './backup/restore.js';
 import { BackupService } from './backup/service.js';
+import { downloadBackup, webdavTarget } from './backup/targets.js';
+import { ConfigStore } from './config/store.js';
 import { MigrationService } from './migration/service.js';
 import { exportArchive } from './migration/export.js';
 import { LocalBackend } from './archive/backend.js';
@@ -54,7 +60,8 @@ const USAGE = `Usage:
   paperless-ai export --format ngx|plain --out <directory> [--library <id> …] [--checksums sha256|md5 (Paperless-ngx: md5 for older versions)]
   paperless-ai mcp [--url <address>] [--key <API key> | --key-file <file>]   MCP over stdio (for AI agents) – env: PAPERLESS_AI_URL, PAPERLESS_AI_API_KEY
   paperless-ai backup   a backup now, with the settings of the backup page
-  paperless-ai restore <file> [--password-file <file>]   check and unpack a backup (password also from BACKUP_PASSWORD); restart the server to put it in place
+  paperless-ai backups [--webdav]   the backup files in the backup folder (--webdav: in the WebDAV folder)
+  paperless-ai restore <file> [--webdav] [--password-file <file>]   check and unpack a backup (--webdav: <file> names one in the WebDAV folder of the settings or BACKUP_WEBDAV_*; password also from BACKUP_PASSWORD); restart the server to put it in place
 Options: --data <directory> (default: PAPERLESS_AI_DATA_DIR or ./data)`;
 
 export async function main(argv: string[]): Promise<number> {
@@ -74,19 +81,30 @@ export async function main(argv: string[]): Promise<number> {
   const dataDir = path.resolve(arg(all, 'data') ?? process.env.PAPERLESS_AI_DATA_DIR ?? path.join(process.cwd(), 'data'));
   if (cmd === 'restore') {
     // Only unpacked here: the database of a running server is not touched (it is put in place at the start).
-    if (!sub) {
+    // The file: the first argument that is neither an option nor the value of one.
+    const file = all.find((a, i) => a && !a.startsWith('--') && !['--password-file', '--data'].includes(all[i - 1]));
+    if (!file) {
       process.stderr.write(`${USAGE}\n`);
       return 1;
     }
     const passwordFile = arg(all, 'password-file');
     const password = passwordFile ? fs.readFileSync(passwordFile, 'utf8').trim() : process.env.BACKUP_PASSWORD;
+    let downloaded: string | null = null;
     try {
-      const staged = await stageRestore({ dataDir, file: path.resolve(sub), password, version: VERSION });
+      if (all.includes('--webdav')) {
+        // The settings as stored and from the environment, without opening the database of a running server.
+        const webdav = ConfigStore.load(dataDir).current.backup.webdav;
+        process.stderr.write(`Downloading ${file} from ${webdav.url} …\n`);
+        downloaded = await downloadBackup(webdavTarget(webdav), file, dataDir);
+      }
+      const staged = await stageRestore({ dataDir, file: downloaded ?? path.resolve(file), password, version: VERSION });
       print({ ...staged, next: 'Restart Paperless-AI (docker restart …) to put the backup in place' });
       return 0;
     } catch (err) {
       process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
       return 1;
+    } finally {
+      if (downloaded) await fsp.rm(downloaded, { force: true });
     }
   }
   const ctx = new AppContext({ dataDir });
@@ -141,6 +159,16 @@ export async function main(argv: string[]): Promise<number> {
     if (cmd === 'backup') {
       const result = await new BackupService(ctx).run('cli');
       print(result);
+      return 0;
+    }
+    if (cmd === 'backups') {
+      if (all.includes('--webdav')) {
+        const target = webdavTarget(ctx.cfg.backup.webdav);
+        print({ dir: target.label, backups: await target.list() });
+      } else {
+        const dir = backupDir(ctx);
+        print({ dir, backups: await listBackups(dir) });
+      }
       return 0;
     }
     if (cmd === 'export') {

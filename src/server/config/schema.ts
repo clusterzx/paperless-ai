@@ -277,8 +277,20 @@ export const configSchema = z.object({
     .object({
       /** Back up on a schedule; "Back up now" works either way. */
       enabled: bool(false),
+      /** Where the backups go: a folder, or a WebDAV server instead (Nextcloud, …). */
+      target: z.enum(['folder', 'webdav']).default('folder'),
       /** Folder for the backup files; empty = data/backups/archive. Best a mount outside the data folder. */
       dir: str(),
+      /** The WebDAV folder of target "webdav". */
+      webdav: z
+        .object({
+          /** e.g. https://cloud.example.com/remote.php/dav/files/<user>/Backups/ */
+          url: str(),
+          username: str(),
+          /** For Nextcloud: an app password. */
+          password: str(),
+        })
+        .prefault({}),
       schedule: z.enum(['daily', 'weekly']).default('daily'),
       /** Time of day (server time), HH:MM. */
       time: z
@@ -596,6 +608,7 @@ export const SECRET_PATHS = [
   'ocr.vision.apiKey',
   'rag.embeddingApiKey',
   'backup.password',
+  'backup.webdav.password',
 ] as const;
 
 export const SECRET_MASK = '••••••••';

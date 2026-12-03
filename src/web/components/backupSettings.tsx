@@ -1,12 +1,13 @@
 /**
  * Settings → Backup (#1076): the backups of this instance, "Back up now", and when and where they
- * are made. Restoring is part of the setup of a fresh installation.
+ * are made: in a folder, or on a WebDAV server (Nextcloud, …). Restoring is part of the setup of a
+ * fresh installation.
  */
 import { useEffect, useState } from 'react';
-import { DatabaseBackup, Lock } from 'lucide-react';
-import type { BackupStatus } from '@shared/api';
+import { DatabaseBackup, Lock, Plug } from 'lucide-react';
+import type { BackupStatus, ConnectionTestResult } from '@shared/api';
 import { Alert, Badge, Button, Card, Field, Input, NumberInput, Select, Skeleton, Switch, useToast } from './ui';
-import { SecretInput, type Config, type Locked } from './settingsForms';
+import { SecretInput, TestResult, useTest, type Config, type Locked } from './settingsForms';
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { formatDate, formatNumber } from '../lib/format';
@@ -42,7 +43,9 @@ export function BackupSection({
   const status = useAsync((signal) => get<BackupStatus>('/api/backup', signal), []);
   const s = status.data;
   const [starting, setStarting] = useState(false);
+  const test = useTest();
   const path = (p: string) => `backup.${p}`;
+  const webdav = b.target === 'webdav';
 
   // While a backup runs, its progress.
   const { reload } = status;
@@ -93,12 +96,19 @@ export function BackupSection({
             )}
             {s.running && (
               <Alert tone="info">
-                {s.progress?.total
-                  ? t('Backup running: {done} of {total} files', {
-                      done: formatNumber(s.progress.done),
-                      total: formatNumber(s.progress.total),
-                    })
-                  : t('Backup running…')}
+                {s.progress?.phase === 'upload'
+                  ? t('Uploading the backup: {done} of {total}', { done: bytes(s.progress.done), total: bytes(s.progress.total) })
+                  : s.progress?.total
+                    ? t('Backup running: {done} of {total} files', {
+                        done: formatNumber(s.progress.done),
+                        total: formatNumber(s.progress.total),
+                      })
+                    : t('Backup running…')}
+              </Alert>
+            )}
+            {s.listError && (
+              <Alert tone="warn" title={t('The backups on the WebDAV server could not be listed')}>
+                {s.listError}
               </Alert>
             )}
             <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-[auto_1fr]">
@@ -117,8 +127,8 @@ export function BackupSection({
               </dd>
               <dt className="text-muted">{t('Next backup')}</dt>
               <dd>{s.nextRunAt ? formatDate(s.nextRunAt) : t('not scheduled')}</dd>
-              <dt className="text-muted">{t('Folder')}</dt>
-              <dd className="font-mono text-xs break-all">{s.dir}</dd>
+              <dt className="text-muted">{s.target === 'webdav' ? t('WebDAV folder') : t('Folder')}</dt>
+              <dd className="font-mono text-xs break-all">{s.dir || '–'}</dd>
             </dl>
             {s.backups.length > 0 && (
               <ul className="divide-y divide-border rounded-xl border border-border" aria-label={t('Backup files')}>
@@ -185,16 +195,18 @@ export function BackupSection({
           </div>
           <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
             <Field
-              label={t('Folder')}
-              locked={locked[path('dir')]}
-              hint={t('Best a folder mounted outside the data folder, e.g. /backups.')}
+              label={t('Where to')}
+              locked={locked[path('target')]}
+              hint={webdav ? t('Written into the data folder first, then uploaded and deleted there.') : undefined}
             >
-              <Input
-                value={b.dir}
-                placeholder={s?.dir ?? ''}
-                disabled={Boolean(locked[path('dir')])}
-                onChange={(e) => set(path('dir'), e.target.value)}
-              />
+              <Select
+                value={b.target}
+                disabled={Boolean(locked[path('target')])}
+                onChange={(e) => (set(path('target'), e.target.value), test.clear())}
+              >
+                <option value="folder">{t('A folder')}</option>
+                <option value="webdav">{t('WebDAV (Nextcloud, ownCloud, NAS …)')}</option>
+              </Select>
             </Field>
             <Field label={t('Backups kept')} locked={locked[path('keep')]}>
               <NumberInput
@@ -206,6 +218,75 @@ export function BackupSection({
               />
             </Field>
           </div>
+          {webdav ? (
+            <div className="space-y-4">
+              <Field
+                label={t('Address of the WebDAV folder')}
+                locked={locked[path('webdav.url')]}
+                hint={t('Nextcloud: https://<server>/remote.php/dav/files/<user>/<folder>/ – the folder is created when it is missing.')}
+              >
+                <Input
+                  value={b.webdav.url}
+                  placeholder="https://cloud.example.com/remote.php/dav/files/me/Backups/"
+                  disabled={Boolean(locked[path('webdav.url')])}
+                  onChange={(e) => (set(path('webdav.url'), e.target.value), test.clear())}
+                />
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label={t('User name')} locked={locked[path('webdav.username')]}>
+                  <Input
+                    value={b.webdav.username}
+                    autoComplete="off"
+                    disabled={Boolean(locked[path('webdav.username')])}
+                    onChange={(e) => (set(path('webdav.username'), e.target.value), test.clear())}
+                  />
+                </Field>
+                <Field
+                  label={t('Password')}
+                  locked={locked[path('webdav.password')]}
+                  hint={t('Nextcloud: an app password (Settings → Security), not the password of the account.')}
+                >
+                  <SecretInput
+                    value={b.webdav.password}
+                    onChange={(v) => (set(path('webdav.password'), v), test.clear())}
+                    disabled={Boolean(locked[path('webdav.password')])}
+                  />
+                </Field>
+              </div>
+              <div>
+                <Button
+                  icon={<Plug className="size-4" />}
+                  loading={test.busy}
+                  disabled={!b.webdav.url.trim()}
+                  onClick={() =>
+                    void test.run(() =>
+                      post<ConnectionTestResult>('/api/backup/webdav/test', {
+                        url: b.webdav.url,
+                        username: b.webdav.username,
+                        password: b.webdav.password,
+                      }),
+                    )
+                  }
+                >
+                  {t('Test connection')}
+                </Button>
+                <TestResult result={test.result} />
+              </div>
+            </div>
+          ) : (
+            <Field
+              label={t('Folder')}
+              locked={locked[path('dir')]}
+              hint={t('Best a folder mounted outside the data folder, e.g. /backups.')}
+            >
+              <Input
+                value={b.dir}
+                placeholder={s?.target === 'folder' ? s.dir : ''}
+                disabled={Boolean(locked[path('dir')])}
+                onChange={(e) => set(path('dir'), e.target.value)}
+              />
+            </Field>
+          )}
           <Field
             label={t('Password')}
             locked={locked[path('password')]}
@@ -218,7 +299,11 @@ export function BackupSection({
             />
           </Field>
           {!b.password && (
-            <Alert tone="warn">{t('Without a password, anyone who has a backup file can read your documents and the keys of this instance.')}</Alert>
+            <Alert tone="warn">
+              {webdav
+                ? t('Without a password, the WebDAV server and anyone with access to it can read your documents and the keys of this instance.')
+                : t('Without a password, anyone who has a backup file can read your documents and the keys of this instance.')}
+            </Alert>
           )}
           <Switch
             label={t('Include the search index')}
@@ -239,7 +324,11 @@ export function BackupSection({
               onChange={(e) => set(path('webhookUrl'), e.target.value)}
             />
           </Field>
-          <p className="text-xs text-muted">{t('Restoring: in the setup of a fresh installation, from this folder.')}</p>
+          <p className="text-xs text-muted">
+            {webdav
+              ? t('Restoring: in the setup of a fresh installation, from this WebDAV folder.')
+              : t('Restoring: in the setup of a fresh installation, from this folder.')}
+          </p>
         </div>
       </Card>
     </div>

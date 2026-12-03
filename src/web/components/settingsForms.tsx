@@ -84,7 +84,7 @@ interface SectionProps {
   locked: Locked;
 }
 
-function useTest() {
+export function useTest() {
   const [result, setResult] = useState<ConnectionTestResult | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<ConnectionTestResult>) => {

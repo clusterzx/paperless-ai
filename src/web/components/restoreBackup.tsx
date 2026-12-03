@@ -1,11 +1,11 @@
 /**
  * Setup of a fresh installation: restore a backup (#1076) instead of setting up anew. A file of
- * the backup folder, or a small one uploaded; after the check the server restarts and the instance
+ * the backup folder or of a WebDAV folder, or a small one uploaded; after the check the server restarts and the instance
  * is back with its users, settings, documents and files.
  */
-import { useEffect, useState } from 'react';
-import { ArrowLeft, DatabaseBackup, Lock, Upload } from 'lucide-react';
-import type { RestoreResult, SetupBackups } from '@shared/api';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ArrowLeft, Cloud, DatabaseBackup, Lock, Upload } from 'lucide-react';
+import type { BackupFileInfo, RestoreResult, SetupBackups } from '@shared/api';
 import { AuthShell } from '../pages/Login';
 import { Alert, Button, Field, Input, Spinner } from './ui';
 import { ApiError, errorMessage, get, post, postForm } from '../lib/api';
@@ -17,10 +17,39 @@ function size(n: number): string {
   return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`;
 }
 
+function BackupChoice({ backup, checked, onChoose, icon }: { backup: BackupFileInfo; checked: boolean; onChoose: () => void; icon: ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={checked}
+      onClick={onChoose}
+      className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm ${
+        checked ? 'border-accent bg-accent-soft/40' : 'border-border bg-surface hover:border-border-strong'
+      }`}
+    >
+      {icon}
+      <span className="flex-1">{formatDate(backup.createdAt)}</span>
+      {backup.encrypted && <Lock className="size-3.5 text-muted" aria-label={t('encrypted')} />}
+      <span className="text-xs text-muted">{size(backup.bytes)}</span>
+    </button>
+  );
+}
+
+interface DavList {
+  dir: string;
+  backups: BackupFileInfo[];
+}
+
 export function RestoreBackup({ onBack }: { onBack: () => void }) {
   const [info, setInfo] = useState<SetupBackups | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<string | null>(null);
+  /** The chosen backup: of the backup folder or of the WebDAV folder. */
+  const [chosen, setChosenBackup] = useState<{ from: 'folder' | 'webdav'; name: string } | null>(null);
+  const [dav, setDav] = useState({ url: '', username: '', password: '' });
+  const [davList, setDavList] = useState<DavList | null>(null);
+  const [davBusy, setDavBusy] = useState(false);
+  const [davError, setDavError] = useState<string | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [password, setPassword] = useState('');
   const [needsPassword, setNeedsPassword] = useState(false);
@@ -28,13 +57,33 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
   const [result, setResult] = useState<RestoreResult | null>(null);
   const [back, setBack] = useState(false);
 
+  const connect = async (creds = dav, pick = true) => {
+    setDavBusy(true);
+    setDavError(null);
+    try {
+      const list = await post<DavList>('/api/setup/webdav/backups', creds);
+      setDavList(list);
+      if (pick && list.backups[0]) choose('webdav', list.backups[0].name);
+    } catch (err) {
+      setDavList(null);
+      setDavError(errorMessage(err));
+    } finally {
+      setDavBusy(false);
+    }
+  };
+
   useEffect(() => {
     get<SetupBackups>('/api/setup/backups')
       .then((i) => {
         setInfo(i);
-        setChosen(i.backups[0]?.name ?? null);
+        if (i.backups[0]) setChosenBackup({ from: 'folder', name: i.backups[0].name });
+        const creds = { url: i.webdav.url, username: i.webdav.username, password: '' };
+        setDav(creds);
+        // Set up by BACKUP_WEBDAV_*: its backups at once (chosen when the folder has none).
+        if (i.webdav.url && i.webdav.hasPassword) void connect(creds, !i.backups.length);
       })
       .catch((err) => setError(errorMessage(err)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // After the restart the instance answers again: on to the sign-in.
@@ -54,7 +103,10 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
     return () => clearInterval(timer);
   }, [result]);
 
-  const encrypted = file ? needsPassword : Boolean(info?.backups.find((b) => b.name === chosen)?.encrypted);
+  const listOf = (from: 'folder' | 'webdav') => (from === 'folder' ? (info?.backups ?? []) : (davList?.backups ?? []));
+  const encrypted = file ? needsPassword : Boolean(chosen && listOf(chosen.from).find((b) => b.name === chosen.name)?.encrypted);
+  const choose = (from: 'folder' | 'webdav', name: string) => (setFile(null), setChosenBackup({ from, name }), setNeedsPassword(false));
+  const isChosen = (from: 'folder' | 'webdav', name: string) => !file && chosen?.from === from && chosen.name === name;
   const restore = async () => {
     setBusy(true);
     setError(null);
@@ -65,7 +117,13 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
         form.append('file', file);
         setResult(await postForm<RestoreResult>('/api/setup/restore/upload', form));
       } else if (chosen) {
-        setResult(await post<RestoreResult>('/api/setup/restore', { name: chosen, password: password || undefined }));
+        setResult(
+          await post<RestoreResult>('/api/setup/restore', {
+            name: chosen.name,
+            password: password || undefined,
+            webdav: chosen.from === 'webdav' ? dav : undefined,
+          }),
+        );
       }
     } catch (err) {
       if (err instanceof ApiError && (err.body?.details as { code?: string } | undefined)?.code === 'backup_password') setNeedsPassword(true);
@@ -120,21 +178,13 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
             ) : (
               <div role="radiogroup" className="space-y-2">
                 {info.backups.map((b) => (
-                  <button
+                  <BackupChoice
                     key={b.name}
-                    type="button"
-                    role="radio"
-                    aria-checked={!file && chosen === b.name}
-                    onClick={() => (setFile(null), setChosen(b.name), setNeedsPassword(false))}
-                    className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2 text-left text-sm ${
-                      !file && chosen === b.name ? 'border-accent bg-accent-soft/40' : 'border-border bg-surface hover:border-border-strong'
-                    }`}
-                  >
-                    <DatabaseBackup className="size-4 shrink-0 text-muted" />
-                    <span className="flex-1">{formatDate(b.createdAt)}</span>
-                    {b.encrypted && <Lock className="size-3.5 text-muted" aria-label={t('encrypted')} />}
-                    <span className="text-xs text-muted">{size(b.bytes)}</span>
-                  </button>
+                    backup={b}
+                    checked={isChosen('folder', b.name)}
+                    onChoose={() => choose('folder', b.name)}
+                    icon={<DatabaseBackup className="size-4 shrink-0 text-muted" />}
+                  />
                 ))}
               </div>
             )}
@@ -151,6 +201,46 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
             </Field>
           </section>
         )}
+        {info && (
+          <section className="space-y-3" aria-label={t('Backups on a WebDAV server')}>
+            <p className="text-sm font-medium">{t('Or from a WebDAV server (Nextcloud …)')}</p>
+            <Field label={t('Address of the WebDAV folder')}>
+              <Input
+                value={dav.url}
+                placeholder="https://cloud.example.com/remote.php/dav/files/me/Backups/"
+                onChange={(e) => (setDav({ ...dav, url: e.target.value }), setDavList(null))}
+              />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label={t('User name')}>
+                <Input value={dav.username} autoComplete="off" onChange={(e) => setDav({ ...dav, username: e.target.value })} />
+              </Field>
+              <Field label={t('Password')} hint={info.webdav.hasPassword ? t('Empty: the password set for this server.') : undefined}>
+                <Input type="password" value={dav.password} autoComplete="off" onChange={(e) => setDav({ ...dav, password: e.target.value })} />
+              </Field>
+            </div>
+            <Button size="sm" icon={<Cloud className="size-4" />} loading={davBusy} disabled={!dav.url.trim()} onClick={() => void connect()}>
+              {t('Show the backups there')}
+            </Button>
+            {davError && <Alert tone="danger">{davError}</Alert>}
+            {davList &&
+              (davList.backups.length === 0 ? (
+                <p className="text-sm text-muted">{t('No backups in this folder.')}</p>
+              ) : (
+                <div role="radiogroup" className="space-y-2" aria-label={t('Backups in {folder}', { folder: davList.dir })}>
+                  {davList.backups.map((b) => (
+                    <BackupChoice
+                      key={b.name}
+                      backup={b}
+                      checked={isChosen('webdav', b.name)}
+                      onChoose={() => choose('webdav', b.name)}
+                      icon={<Cloud className="size-4 shrink-0 text-muted" />}
+                    />
+                  ))}
+                </div>
+              ))}
+          </section>
+        )}
         {(encrypted || needsPassword) && (
           <Field label={t('Password of the backup')}>
             <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
@@ -163,7 +253,7 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
           </Button>
           <Button
             variant="primary"
-            icon={file ? <Upload className="size-4" /> : <DatabaseBackup className="size-4" />}
+            icon={file ? <Upload className="size-4" /> : chosen?.from === 'webdav' ? <Cloud className="size-4" /> : <DatabaseBackup className="size-4" />}
             loading={busy}
             disabled={!file && !chosen}
             onClick={() => void restore()}

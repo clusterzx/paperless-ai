@@ -108,14 +108,21 @@ async function fsyncFile(file: string): Promise<void> {
  */
 export async function createBackup(
   ctx: AppContext,
-  opts: { dir: string; password?: string; includeIndex?: boolean; onProgress?: (done: number, total: number) => void },
+  opts: {
+    dir: string;
+    password?: string;
+    includeIndex?: boolean;
+    onProgress?: (done: number, total: number) => void;
+    /** Names already used elsewhere (on a remote target): a new backup never gets one of them. */
+    taken?: ReadonlySet<string>;
+  },
 ): Promise<BackupResult> {
   const started = Date.now();
   const encrypted = Boolean(opts.password);
   await fsp.mkdir(opts.dir, { recursive: true });
   let name = `paperless-ai-backup-${stamp()}.tar${encrypted ? '.enc' : ''}`;
   // Two backups within one second: the second waits for its own name.
-  while (fs.existsSync(path.join(opts.dir, name))) {
+  while (fs.existsSync(path.join(opts.dir, name)) || opts.taken?.has(name)) {
     await new Promise((r) => setTimeout(r, 1000));
     name = `paperless-ai-backup-${stamp()}.tar${encrypted ? '.enc' : ''}`;
   }
@@ -241,18 +248,24 @@ export interface BackupFileInfo {
   encrypted: boolean;
 }
 
+/** A file named like a backup (its time comes from the name), or null. */
+export function backupFileInfo(name: string, bytes: number): BackupFileInfo | null {
+  const m = BACKUP_NAME.exec(name);
+  if (!m) return null;
+  const [d, t] = [m[1], m[2]];
+  const created = new Date(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), +t.slice(0, 2), +t.slice(2, 4), +t.slice(4, 6));
+  return { name, bytes, createdAt: created.toISOString(), encrypted: Boolean(m[3]) };
+}
+
 /** The backup files in `dir`, newest first. */
 export async function listBackups(dir: string): Promise<BackupFileInfo[]> {
   const names = await fsp.readdir(dir).catch(() => [] as string[]);
   const out: BackupFileInfo[] = [];
   for (const name of names) {
-    const m = BACKUP_NAME.exec(name);
-    if (!m) continue;
+    if (!BACKUP_NAME.test(name)) continue;
     const st = await fsp.stat(path.join(dir, name)).catch(() => null);
     if (!st?.isFile()) continue;
-    const [d, t] = [m[1], m[2]];
-    const created = new Date(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), +t.slice(0, 2), +t.slice(2, 4), +t.slice(4, 6));
-    out.push({ name, bytes: st.size, createdAt: created.toISOString(), encrypted: Boolean(m[3]) });
+    out.push(backupFileInfo(name, st.size)!);
   }
   return out.sort((a, b) => b.name.localeCompare(a.name));
 }

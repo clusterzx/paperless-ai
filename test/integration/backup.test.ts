@@ -14,11 +14,16 @@ import { makePdf } from '../helpers/pdf.js';
 import { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import { pendingRestore } from '../../src/server/backup/restore.js';
+import { uploadRetryDelays } from '../../src/server/backup/service.js';
+import type { ConnectionTestResult } from '../../src/shared/api.js';
+import { startWebDav, type FakeWebDav } from '../helpers/webdav.js';
 
 const harnesses: Harness[] = [];
 const dirs: string[] = [];
+const davs: FakeWebDav[] = [];
 afterEach(async () => {
   for (const h of harnesses.splice(0)) await h.close();
+  for (const d of davs.splice(0)) await d.close();
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 const temp = () => {
@@ -163,5 +168,114 @@ describe('restoring in the setup', () => {
     expect(pendingRestore(fresh.dataDir)?.manifest.documents).toBe(1);
     // The upload itself is gone again.
     expect(fs.readdirSync(path.join(fresh.dataDir, 'restore')).filter((n) => n.startsWith('upload-'))).toEqual([]);
+  });
+});
+
+describe('backups on WebDAV', () => {
+  uploadRetryDelays.value = [10, 10];
+
+  async function dav() {
+    const d = await startWebDav();
+    davs.push(d);
+    return d;
+  }
+  const webdav = (d: FakeWebDav, password = 'app-password') => ({ target: 'webdav', webdav: { url: `${d.base}Backups/`, username: 'me', password } });
+  const remoteFiles = (d: FakeWebDav) => fs.readdirSync(path.join(d.root, 'Backups')).sort();
+
+  it('uploads the backup instead of keeping it in the folder, and keeps the newest there', async () => {
+    const d = await dav();
+    const local = temp();
+    const { h, cookie } = await archive(local, { ...webdav(d), keep: 2 });
+    const names: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const s = await backupNow(h, cookie);
+      expect(s.lastError, s.lastError?.message).toBeNull();
+      names.push(s.lastSuccess!.file);
+      // A second backup within the same second waits for its own name: no need to wait here.
+    }
+    expect(remoteFiles(d)).toEqual(names.slice(1).sort());
+    // Nothing left in the data folder or the backup folder.
+    expect(fs.readdirSync(local)).toEqual([]);
+    expect(fs.readdirSync(path.join(h.dataDir, 'backups', 'tmp'))).toEqual([]);
+    const s = await status(h, cookie);
+    expect(s).toMatchObject({ target: 'webdav', dir: `${d.base}Backups/`, listError: null });
+    expect(s.backups.map((b) => b.name)).toEqual(names.slice(1).reverse());
+  });
+
+  it('keeps a backup that could not be uploaded in the backup folder (only the latest) and reports it', async () => {
+    const d = await dav();
+    const local = temp();
+    const { h, cookie } = await archive(local, webdav(d));
+    d.faults.putStatus = 507;
+    const first = await backupNow(h, cookie);
+    expect(first.lastError?.message).toMatch(/could not be uploaded .*HTTP 507.*It was kept in/);
+    const kept = fs.readdirSync(local);
+    expect(kept).toHaveLength(1);
+    const second = await backupNow(h, cookie);
+    expect(second.lastError?.at).not.toBe(first.lastError?.at);
+    expect(fs.readdirSync(local)).toHaveLength(1);
+    expect(fs.readdirSync(local)).not.toEqual(kept);
+    const admin = h.ctx.repos.users.byUsername('admin')!.id;
+    expect(h.ctx.repos.notifications.list(admin)[0]).toMatchObject({ title: 'Backup failed' });
+
+    // Uploaded again: the local copy is outdated and goes.
+    d.faults.putStatus = undefined;
+    d.faults.failPuts = 1;
+    const third = await backupNow(h, cookie);
+    expect(third.lastSuccess!.at > second.lastError!.at).toBe(true);
+    expect(fs.readdirSync(local)).toEqual([]);
+    expect(remoteFiles(d)).toEqual([third.lastSuccess!.file]);
+  });
+
+  it('tests the connection, also with the stored password, but sends that only to its own server', async () => {
+    const d = await dav();
+    const other = await dav();
+    const { h, cookie } = await archive(temp(), webdav(d));
+    const test = async (body: Record<string, unknown>) =>
+      (await h.inject({ method: 'POST', url: '/api/backup/webdav/test', headers: { cookie }, payload: body })).json() as ConnectionTestResult;
+    expect(await test({ url: `${d.base}Backups/`, username: 'me', password: '••••••••' })).toMatchObject({ ok: true });
+    expect(await test({ url: `${d.base}Neu/`, username: 'me', password: 'falsch' })).toMatchObject({ ok: false, message: expect.stringMatching(/HTTP 401/) });
+    // Another server gets no stored password.
+    expect(await test({ url: `${other.base}Backups/`, username: 'me' })).toMatchObject({ ok: false });
+    const sent = other.requests.map((r) => Buffer.from((r.auth ?? '').replace(/^Basic /, ''), 'base64').toString());
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((a) => !a.includes('app-password'))).toBe(true);
+  });
+
+  it('restores a fresh installation from the WebDAV folder', async () => {
+    const d = await dav();
+    const { h, cookie } = await archive(temp(), { ...webdav(d), password: 'geheim' });
+    const s = await backupNow(h, cookie);
+    expect(s.lastError).toBeNull();
+
+    const fresh = withSetupCode(await createHarness({ configured: false }));
+    harnesses.push(fresh);
+    // Set up by BACKUP_WEBDAV_*: offered with the address, never with the password.
+    fresh.ctx.config.update({ backup: { webdav: { url: `${d.base}Backups/`, username: 'me', password: 'app-password' } } });
+    const info = (await fresh.inject({ method: 'GET', url: '/api/setup/backups' })).json() as SetupBackups;
+    expect(info.webdav).toEqual({ url: `${d.base}Backups/`, username: 'me', hasPassword: true });
+    expect(JSON.stringify(info)).not.toContain('app-password');
+
+    const creds = { url: `${d.base}Backups/`, username: 'me' };
+    const list = await fresh.inject({ method: 'POST', url: '/api/setup/webdav/backups', payload: creds });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json().backups).toEqual([expect.objectContaining({ name: s.lastSuccess!.file, encrypted: true })]);
+
+    const missing = await fresh.inject({
+      method: 'POST',
+      url: '/api/setup/restore',
+      payload: { name: 'paperless-ai-backup-20200101-000000.tar', webdav: creds },
+    });
+    expect(missing.statusCode).toBe(400);
+    const res = await fresh.inject({
+      method: 'POST',
+      url: '/api/setup/restore',
+      payload: { name: s.lastSuccess!.file, password: 'geheim', webdav: creds },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json() as RestoreResult).toMatchObject({ documents: 1, files: 1, mode: 'builtin' });
+    expect(pendingRestore(fresh.dataDir)).not.toBeNull();
+    // The download is gone again.
+    expect(fs.readdirSync(path.join(fresh.dataDir, 'restore', 'download'))).toEqual([]);
   });
 });

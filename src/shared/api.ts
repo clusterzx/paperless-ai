@@ -1030,9 +1030,12 @@ export interface BackupFileInfo {
 /** GET /api/backup: the backups of this instance. */
 export interface BackupStatus {
   enabled: boolean;
+  target: 'folder' | 'webdav';
+  /** The folder, or the address of the WebDAV folder. */
   dir: string;
   running: boolean;
-  progress: { done: number; total: number } | null;
+  /** backup: files written of all files; upload: bytes uploaded of all bytes. */
+  progress: { phase: 'backup' | 'upload'; done: number; total: number } | null;
   nextRunAt: string | null;
   lastSuccess: {
     at: string;
@@ -1046,6 +1049,8 @@ export interface BackupStatus {
   } | null;
   lastError: { at: string; message: string } | null;
   backups: BackupFileInfo[];
+  /** The backups of the WebDAV server could not be listed. */
+  listError: string | null;
 }
 
 /** GET /api/setup/backups: what a fresh installation can be restored from. */
@@ -1054,6 +1059,16 @@ export interface SetupBackups {
   backups: BackupFileInfo[];
   pending: boolean;
   uploadLimit: number;
+  /** The WebDAV folder of the settings or BACKUP_WEBDAV_* (the password is never sent). */
+  webdav: { url: string; username: string; hasPassword: boolean };
+}
+
+/** POST /api/setup/webdav/backups (and the WebDAV part of POST /api/setup/restore). */
+export interface WebDavCredentials {
+  url: string;
+  username: string;
+  /** Empty or masked: the stored password, when the address is the stored one. */
+  password?: string;
 }
 
 /** A backup checked and unpacked for the restart that puts it in place. */

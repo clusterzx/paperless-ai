@@ -1,6 +1,7 @@
 /**
- * Backups (#1076): status, "Back up now" and the files (administrators); the restore of a fresh
- * installation from the setup (a file from the backup folder, or a small one uploaded).
+ * Backups (#1076): status, "Back up now", the files and the test of a WebDAV folder (administrators);
+ * the restore of a fresh installation from the setup (a file from the backup folder or a WebDAV
+ * folder, or a small one uploaded).
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -11,16 +12,34 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../http/app.js';
 import { badRequest, HttpProblem } from '../http/helpers.js';
+import { SECRET_MASK } from '../config/schema.js';
+import type { ConnectionTestResult, WebDavCredentials } from '../../shared/api.js';
 import { audit } from '../access/context.js';
 import { BACKUP_NAME, backupDir, listBackups } from '../backup/backup.js';
 import { BackupPasswordError } from '../backup/crypto.js';
 import { pendingRestore, stageRestore, type StagedRestore } from '../backup/restore.js';
 import { BackupRunningError, BackupService } from '../backup/service.js';
+import { downloadBackup, webdavTarget } from '../backup/targets.js';
+import type { WebDavTarget } from '../backup/webdav.js';
 import { requestRestart } from '../restart.js';
 import { describeError } from '../util/http.js';
 
 /** Largest backup that may be uploaded in the browser; larger ones go into the backup folder. */
 export const RESTORE_UPLOAD_LIMIT = 1024 * 1024 * 1024;
+
+const webdavBody = z.object({
+  url: z.string().trim().min(1).max(2000),
+  username: z.string().max(500).default(''),
+  password: z.string().max(1000).optional(),
+});
+
+const origin = (url: string) => {
+  try {
+    return new URL(url.trim()).origin.toLowerCase();
+  } catch {
+    return url.trim().toLowerCase();
+  }
+};
 
 export const backupRoutes =
   ({ ctx }: Services): FastifyPluginAsync =>
@@ -35,6 +54,37 @@ export const backupRoutes =
     });
 
     app.get('/api/backup', { config: { auth: 'session' } }, async () => service.status());
+
+    /**
+     * A WebDAV target of the request. Without a password the stored one is used, but only for the
+     * server it belongs to: otherwise whoever reaches the form could send it to a server of their choice.
+     */
+    const webdavOf = (c: WebDavCredentials): WebDavTarget => {
+      const stored = ctx.cfg.backup.webdav;
+      const entered = c.password && c.password !== SECRET_MASK ? c.password : '';
+      const password = entered || (stored.password && origin(c.url) === origin(stored.url) ? stored.password : '');
+      try {
+        return webdavTarget({ url: c.url, username: c.username, password });
+      } catch (err) {
+        throw badRequest(describeError(err));
+      }
+    };
+
+    app.post('/api/backup/webdav/test', { config: { auth: 'session' }, schema: { body: webdavBody } }, async (req): Promise<ConnectionTestResult> => {
+      let target: WebDavTarget;
+      try {
+        target = webdavOf(req.body);
+      } catch (err) {
+        return { ok: false, message: err instanceof HttpProblem ? err.message : describeError(err) };
+      }
+      try {
+        await target.test();
+        const backups = await target.list();
+        return { ok: true, message: `Connected: ${target.label} can be written (${backups.length} backup(s) there)`, details: { backups: backups.length } };
+      } catch (err) {
+        return { ok: false, message: describeError(err) };
+      }
+    });
 
     app.post('/api/backup/run', { config: { auth: 'session' } }, async (req, reply) => {
       const run = service.run('manual');
@@ -76,17 +126,53 @@ export const backupRoutes =
 
     app.get('/api/setup/backups', { config: { auth: 'setup' } }, async () => {
       const dir = backupDir(ctx);
-      return { dir, backups: await listBackups(dir), pending: Boolean(pendingRestore(ctx.dataDir)), uploadLimit: RESTORE_UPLOAD_LIMIT };
+      const w = ctx.cfg.backup.webdav;
+      return {
+        dir,
+        backups: await listBackups(dir),
+        pending: Boolean(pendingRestore(ctx.dataDir)),
+        uploadLimit: RESTORE_UPLOAD_LIMIT,
+        webdav: { url: w.url, username: w.username, hasPassword: Boolean(w.password) },
+      };
+    });
+
+    app.post('/api/setup/webdav/backups', { config: { auth: 'setup' }, schema: { body: webdavBody } }, async (req) => {
+      fresh();
+      const target = webdavOf(req.body);
+      try {
+        return { dir: target.label, backups: await target.list() };
+      } catch (err) {
+        throw badRequest(describeError(err));
+      }
     });
 
     app.post(
       '/api/setup/restore',
       {
         config: { auth: 'setup' },
-        schema: { body: z.object({ name: z.string().regex(BACKUP_NAME), password: z.string().max(1000).optional() }) },
+        schema: {
+          body: z.object({ name: z.string().regex(BACKUP_NAME), password: z.string().max(1000).optional(), webdav: webdavBody.optional() }),
+        },
       },
       async (req) => {
         fresh();
+        if (req.body.webdav) {
+          // Downloaded into the data folder, checked and unpacked like any other, then deleted.
+          const target = webdavOf(req.body.webdav);
+          let file: string;
+          try {
+            file = await downloadBackup(target, req.body.name, ctx.dataDir);
+          } catch (err) {
+            throw badRequest(describeError(err));
+          }
+          try {
+            const staged = await stage(file, req.body.password);
+            audit(ctx, req.access, 'backup.restore_prepared', `webdav:${req.body.name}`);
+            return restored(staged);
+          } finally {
+            await fsp.rm(file, { force: true });
+          }
+        }
         // The file as the folder lists it: only a backup that is there, never a path from the request.
         const dir = backupDir(ctx);
         const found = (await listBackups(dir)).find((b) => b.name === req.body.name);
