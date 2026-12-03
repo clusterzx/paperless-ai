@@ -127,9 +127,9 @@ Administrators of an installation that uses Paperless-ngx see *Move to built-in 
 2. **Plan** – how permissions become libraries and people; a preview shows who will see what.
 3. **Import** – documents keep their Paperless-ngx ids, so the AI history, OCR results, calendar and *Ask your archive* stay valid (no new analysis, no new costs). Paperless-ngx is only read. The API token should see all documents (a superuser).
 4. **Sync** – changes in Paperless-ngx can be taken over as often as needed.
-5. **Switch to the built-in archive** – without a restart. Switching back is possible as long as Paperless-ngx exists.
+5. **Switch to the built-in archive** – without a restart. Switching back is possible as long as Paperless-ngx exists. Documents Paperless-AI never processed (e.g. automatic processing was off) are analysed after the switch, unless *Analyse documents never analysed* is turned off: then they keep the metadata from Paperless-ngx.
 
-An installation that already uses the built-in archive gets *Import from Paperless-ngx* instead: documents are imported with new ids and are not analysed again unless chosen. On the command line: `paperless-ai migrate analyse | plan | start | sync | status | cutover | discard`.
+An installation that already uses the built-in archive gets *Import from Paperless-ngx* instead: documents are imported with new ids and are not analysed again unless chosen. On the command line: `paperless-ai migrate analyse | plan | start | sync | status | cutover [--no-analyze] | discard`.
 
 ## Export
 

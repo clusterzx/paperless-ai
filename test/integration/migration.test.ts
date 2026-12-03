@@ -260,6 +260,30 @@ describe('migration from Paperless-ngx', () => {
     expect(h.ctx.archiveMode()).toBe('builtin');
   });
 
+  it('switches without analysing documents never analysed, and a switch back forgets that', async () => {
+    await seed();
+    // Added after the last scan (or with automatic processing off): no processing state.
+    h.paperless.addDocument({ id: 104, title: 'Nie analysiert', content: 'Nie analysiert', owner: null, created: '2024-06-01' });
+    const processed = h.ctx.repos.documents.get(101);
+    await post('/api/migration/start', { strategy: { kind: 'single', libraryName: 'Archiv' }, options: { archived: false, createUsers: false, concurrency: 4 } });
+    await waitFor(async () => ((await h.inject({ method: 'GET', url: '/api/migration/status', headers: { cookie } })).json() as MigrationStatus).state === 'imported');
+    // Before the switch the processing state belongs to companion mode: the import leaves it alone.
+    expect(h.ctx.repos.documents.get(104)).toBeUndefined();
+
+    const cut = await post('/api/migration/cutover', { analyze: false });
+    expect(cut.json() as MigrationStatus).toMatchObject({ state: 'cutover', mode: 'builtin' });
+    expect(h.ctx.repos.documents.get(104)).toMatchObject({ status: 'skipped', reason: IMPORTED_REASON });
+    expect(h.ctx.repos.documents.get(101)).toEqual(processed);
+    h.llm.clearRequests();
+    await h.engine.scan();
+    await h.engine.drain();
+    expect(h.llm.chatRequests()).toHaveLength(0);
+
+    expect((await post('/api/migration/rollback')).statusCode).toBe(200);
+    expect(h.ctx.repos.documents.get(104)).toBeUndefined();
+    expect(h.ctx.repos.documents.get(101)).toEqual(processed);
+  });
+
   it('discards an import before the cutover', async () => {
     await seed();
     h.paperless.checksums = 'md5'; // an older Paperless-ngx: its MD5 checksums are checked as well

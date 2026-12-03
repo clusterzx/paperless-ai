@@ -750,8 +750,11 @@ export class MigrationService {
     return { added, updated, deleted };
   }
 
-  /** Pause, final sync, switch to the built-in archive, resume. */
-  async cutover(hooks: { pause?: () => void; resume?: () => void }): Promise<MigrationStatus> {
+  /**
+   * Pause, final sync, switch to the built-in archive, resume. `analyze: false`: imported documents
+   * never processed (e.g. automatic processing was off) are not analysed after the switch either.
+   */
+  async cutover(hooks: { pause?: () => void; resume?: () => void }, { analyze = true }: { analyze?: boolean } = {}): Promise<MigrationStatus> {
     if (this.ctx.archiveMode() === 'builtin') throw new Error('The built-in archive is in use already');
     const st = this.status();
     if (!st.strategy || st.counts.imported === 0) throw new Error('Import the documents first');
@@ -760,6 +763,10 @@ export class MigrationService {
       await this.sync();
       const failed = this.status().counts.failed;
       if (failed) log.warn(`Cutover with ${failed} document(s) that could not be imported – they stay in Paperless-ngx`);
+      if (!analyze) {
+        const n = this.markUnanalysed();
+        log.info(`${n} imported document(s) that were never analysed stay without analysis`);
+      }
       await this.local?.close();
       this.local = null;
       this.ctx.config.update({ archive: { mode: 'builtin' } });
@@ -769,6 +776,21 @@ export class MigrationService {
       hooks.resume?.();
     }
     return this.status();
+  }
+
+  /** Documents imported with their ids, without a processing state: marked "imported – not analysed". Returns how many. */
+  private markUnanalysed(): number {
+    const rows = this.ctx.db
+      .prepare(
+        `SELECT d.id, d.title, d.modified FROM migration_items m JOIN lib_documents d ON d.id = m.ngx_id
+         WHERE m.status = 'imported' AND m.local_id IS NULL AND NOT EXISTS (SELECT 1 FROM documents s WHERE s.id = d.id)`,
+      )
+      .all() as { id: number; title: string; modified: string }[];
+    const repo = this.ctx.repos.documents;
+    this.ctx.db.transaction(() => {
+      for (const r of rows) repo.markSkipped(r.id, r.title, IMPORTED_REASON, r.modified);
+    })();
+    return rows.length;
   }
 
   /** Before the cutover (or after an import with new ids): remove everything the migration imported. */
@@ -824,6 +846,10 @@ export class MigrationService {
     const s = this.stored();
     if (s.state !== 'cutover') throw new Error('This installation was not switched by the migration – there is no Paperless-ngx to switch back to');
     const changes = s.cutoverAt ? (this.ctx.db.prepare("SELECT COUNT(*) AS c FROM lib_document_events WHERE at > ? AND actor_type != 'import'").get(s.cutoverAt) as { c: number }).c : 0;
+    // Documents the switch left "imported – not analysed" are again without a processing state, as before it.
+    this.ctx.db
+      .prepare("DELETE FROM documents WHERE status = 'skipped' AND reason = ? AND id IN (SELECT ngx_id FROM migration_items WHERE local_id IS NULL)")
+      .run(IMPORTED_REASON);
     this.ctx.config.update({ archive: { mode: 'paperless' } });
     this.save({ state: 'imported', cutoverAt: null });
     log.warn(`Switched back to Paperless-ngx – ${changes} change(s) made in the built-in archive since the switch are not in Paperless-ngx`);
