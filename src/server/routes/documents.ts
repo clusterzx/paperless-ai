@@ -16,7 +16,7 @@ import type {
   DocumentUpdateInput,
   UploadResult,
 } from '../../shared/api.js';
-import { documentFilterParams, documentSort, parseDocumentFilter, toRow, type FileChecksums } from '../http/documentQuery.js';
+import { documentFilterParams, documentSort, parseDocumentFilter, sha256Hex, toRow, type FileChecksums } from '../http/documentQuery.js';
 import { LocalBackend } from '../archive/backend.js';
 import { safeZipName, ZipWriter } from '../util/zip.js';
 import { describeError } from '../util/http.js';
@@ -64,14 +64,8 @@ export const documentRoutes =
   async (fastify) => {
     const app = fastify.withTypeProvider<ZodTypeProvider>();
 
-    /** SHA-256 of the current files (built-in archive; Paperless-ngx: none). */
-    const checksumsOf = (docs: ArchiveDocument[]): Map<number, FileChecksums> | null => {
-      const b = ctx.archive();
-      return b instanceof LocalBackend ? b.fileChecksums(docs) : null;
-    };
-
-    const detail = (d: ArchiveDocument, scope: AccessScope): DocumentDetail => ({
-      ...toRow(d, ctx.repos.documents, undefined, checksumsOf([d])?.get(d.id)),
+    const detail = (d: ArchiveDocument, scope: AccessScope, sums?: FileChecksums): DocumentDetail => ({
+      ...toRow(d, ctx.repos.documents, undefined, sums),
       content: d.content ?? '',
       user_can_change: d.user_can_change,
       modified: d.modified,
@@ -135,11 +129,11 @@ export const documentRoutes =
           withCount: q.count ?? true,
         });
         const states = ctx.repos.documents;
-        const sums = checksumsOf(res.results);
+        const sums = await ctx.backend(req.access!).fileChecksums(res.results);
         return {
           count: res.count,
           ...(page ? { page } : {}),
-          results: res.results.map((d) => toRow(d, states, res.snippets?.[d.id], sums?.get(d.id))),
+          results: res.results.map((d) => toRow(d, states, res.snippets?.[d.id], sums.get(d.id))),
           nextCursor: res.nextCursor,
           ...(terms.length ? { search: terms } : {}),
         };
@@ -158,6 +152,23 @@ export const documentRoutes =
       async (req): Promise<{ ids: number[] }> => {
         const { filter } = await applySearchSyntax(ctx, req.access!, parseDocumentFilter(req.query));
         return { ids: await ctx.backend(req.access!).documentIds(filter) };
+      },
+    );
+
+    app.post(
+      '/api/documents/lookup',
+      {
+        schema: {
+          description:
+            'Which files are already in the archive (sync clients, before uploading): the SHA-256 of original files → the id of a document the caller can read ' +
+            'that has it, or null. The keys are the checksums in lowercase. With Paperless-ngx: 3.0 or newer (409 before, where checksums are MD5).',
+          body: z.object({ sha256: z.array(sha256Hex).min(1).max(1000) }),
+        },
+      },
+      async (req): Promise<Record<string, number | null>> => {
+        const wanted = [...new Set(req.body.sha256.map((h) => h.toLowerCase()))];
+        const found = await ctx.backend(req.access!).documentsBySha256(wanted);
+        return Object.fromEntries(wanted.map((h) => [h, found.get(h) ?? null]));
       },
     );
 
@@ -226,8 +237,9 @@ export const documentRoutes =
     );
 
     app.get('/api/documents/:id', { schema: { params: z.object({ id: z.coerce.number().int().positive() }) } }, async (req): Promise<DocumentDetail> => {
-      const d = await ctx.backend(req.access!).getDocument(req.params.id);
-      return detail(d, req.access!);
+      const backend = ctx.backend(req.access!);
+      const d = await backend.getDocument(req.params.id);
+      return detail(d, req.access!, (await backend.fileChecksums([d], { detail: true })).get(d.id));
     });
 
     app.get('/api/documents/:id/thumb', { schema: { params: z.object({ id: z.coerce.number().int().positive() }), hide: true } }, async (req, reply) => {
@@ -272,7 +284,9 @@ export const documentRoutes =
         }
         const userId = userIdOf(req.access!);
         const updated = await applyPlannedUpdate(ctx, doc, plan, { source: 'edit', origin: { actor: 'user', actorId: userId }, scope: req.access! });
-        return { document: detail(updated, req.access!), notes: plan.notes, changed: Object.keys(plan.patch) };
+        // Without the extra request a detail may need (Paperless-ngx: metadata) – GET /api/documents/:id has it.
+        const sums = (await backend.fileChecksums([updated])).get(updated.id);
+        return { document: detail(updated, req.access!, sums), notes: plan.notes, changed: Object.keys(plan.patch) };
       },
     );
 

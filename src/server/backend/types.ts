@@ -125,6 +125,8 @@ export interface DocumentFilter {
   asn?: number;
   /** true: only documents with a tag; false: only documents without any tag. */
   tagged?: boolean;
+  /** SHA-256 of the original file (lowercase hex). */
+  sha256?: string;
 }
 
 /** Conditions on custom field values combined with AND, OR and NOT (`custom_field_query` of Paperless-ngx). */
@@ -307,6 +309,17 @@ export interface MetadataUpdate {
   selectOptions?: string[];
 }
 
+/**
+ * SHA-256 (hex) of the files of a document's current version; null where it is not known.
+ * `file`: of the file GET /api/documents/:id/file sends – left out, it is the archived PDF if
+ * there is one, else the original.
+ */
+export interface FileChecksums {
+  original: string | null;
+  archive: string | null;
+  file?: string | null;
+}
+
 export interface DocumentBackend {
   readonly kind: BackendKind;
   /** Name shown in the UI ("Paperless-ngx", "Archive"). */
@@ -349,6 +362,16 @@ export interface DocumentBackend {
 
   /** Built-in archive: take a document back out of the trash. */
   restoreDocument?(scope: AccessScope, id: number, origin: ChangeOrigin): Promise<void>;
+  /**
+   * SHA-256 of the current files of these documents (as the backend returned them), without
+   * reading a file. `detail`: one document is shown – a backend may ask for more there.
+   */
+  fileChecksums?(scope: AccessScope, docs: ArchiveDocument[], opts?: { detail?: boolean }): Promise<Map<number, FileChecksums>>;
+  /**
+   * The documents the caller can read whose original file has one of these SHA-256 checksums
+   * (lowercase hex) → the lowest such id per checksum; checksums without one are left out.
+   */
+  documentsBySha256?(scope: AccessScope, sha256: string[]): Promise<Map<string, number>>;
   /** Ids of all documents of the filter the caller can read, ascending. */
   documentIds?(scope: AccessScope, filter?: DocumentFilter): Promise<number[]>;
   /** Next free archive serial number (in the library of the built-in archive). */

@@ -2,6 +2,7 @@
  * Contract test suite for DocumentBackend implementations. Every backend (Paperless-ngx via the
  * mock server, the built-in archive) must pass the same tests – see docs/standalone/testing-and-operations.md.
  */
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import { MetadataCache } from '../../src/server/backend/metadata.js';
@@ -182,6 +183,17 @@ export function backendContract(name: string, make: () => Promise<ContractFixtur
       expect(file.contentType).toContain('pdf');
       const thumb = await backend.thumbnail(scope, ids[0]);
       expect(thumb.data.byteLength).toBeGreaterThan(0);
+    });
+
+    it('knows the SHA-256 of an original and finds the document by it', async () => {
+      const data = Buffer.from('%PDF-1.4\n% checksum contract\n%%EOF\n', 'latin1');
+      const sha = createHash('sha256').update(data).digest('hex');
+      const [id] = await fx.seed([{ title: 'Checksum letter', content: 'checksum', created: '2024-01-01', file: { data, contentType: 'application/pdf', filename: 'checksum.pdf' } }]);
+      const doc = await backend.getDocument(scope, id);
+      expect((await backend.fileChecksums!(scope, [doc])).get(id)?.original).toBe(sha);
+      const found = await backend.documentsBySha256!(scope, [sha, '0'.repeat(64)]);
+      expect(found.get(sha)).toBe(id);
+      expect(found.has('0'.repeat(64))).toBe(false);
     });
 
     it('deletes documents', async () => {

@@ -16,6 +16,7 @@ import type {
   DocumentQuery,
   DocumentQueryResult,
   DocumentSearchQuery,
+  FileChecksums,
   FileData,
   IngestChannel,
   IngestFile,
@@ -24,6 +25,7 @@ import type {
   MetadataKind,
   MetadataUpdate,
 } from './types.js';
+import { notSupported } from './types.js';
 
 export class BackendView {
   constructor(
@@ -65,6 +67,18 @@ export class BackendView {
 
   countDocuments(filter?: DocumentFilter): Promise<number> {
     return this.backend.countDocuments(this.scope, filter);
+  }
+
+  /** SHA-256 of the current files (see DocumentBackend.fileChecksums); empty where the backend cannot tell. */
+  async fileChecksums(docs: ArchiveDocument[], opts?: { detail?: boolean }): Promise<Map<number, FileChecksums>> {
+    if (!this.backend.fileChecksums || !docs.length) return new Map();
+    return this.backend.fileChecksums(this.scope, docs, opts);
+  }
+
+  /** Documents by the SHA-256 of their original (see DocumentBackend.documentsBySha256). */
+  async documentsBySha256(sha256: string[]): Promise<Map<string, number>> {
+    if (!this.backend.documentsBySha256) throw notSupported('Looking up documents by checksum');
+    return this.backend.documentsBySha256(this.scope, sha256);
   }
 
   /** Ids of all documents of the filter the caller can read, ascending. */
