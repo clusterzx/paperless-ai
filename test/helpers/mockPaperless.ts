@@ -54,6 +54,18 @@ export interface MockDoc {
   notes: { id: number; note: string; created: string; user: number | null }[];
   /** Versions uploaded with update_version (Paperless-ngx with document versions), oldest first. */
   versions: { id: number; label: string | null; data: Buffer; added: string; content: string }[];
+  /** Paperless-ngx ≥ 3.0: documents with the same checksum (it consumes duplicates and flags them). */
+  duplicate_documents: number[];
+}
+
+/** A consumption task (post_document) as /api/tasks/ reports it. */
+export interface MockTask {
+  task_id: string;
+  task_file_name: string;
+  status: 'PENDING' | 'STARTED' | 'SUCCESS' | 'FAILURE' | 'REVOKED';
+  result: string | null;
+  /** The document it made (SUCCESS). */
+  documentId: number | null;
 }
 
 /** What the mock "reads" from an uploaded version unless `versionText` says otherwise. */
@@ -140,6 +152,16 @@ export class MockPaperless {
 
   /** Files received through post_document. */
   readonly uploads: { documentId: number; filename: string; size: number }[] = [];
+  /** Consumption tasks of post_document, by task id. */
+  readonly tasks = new Map<string, MockTask>();
+  /**
+   * What the consumer does with an upload: `consume` (default, at once), `pending` (the task waits –
+   * finish it with `finishTask`) or a failure message.
+   */
+  consume: (filename: string) => 'consume' | 'pending' | { fail: string } = () => 'consume';
+  /** PAPERLESS_CONSUMER_DELETE_DUPLICATES: a duplicate fails instead of being consumed and flagged. */
+  deleteDuplicates = false;
+  private nextTaskId = 1;
   /** Document versions (update_version, versions in the document); false: an older Paperless-ngx without them. */
   documentVersions = true;
   /** The text Paperless-ngx reads from an uploaded version (it runs pdftotext on the PDF). */
@@ -218,8 +240,22 @@ export class MockPaperless {
       permissions: d.permissions ?? { view: { users: [], groups: [] }, change: { users: [], groups: [] } },
       notes: d.notes ?? [],
       versions: d.versions ?? [],
+      duplicate_documents: d.duplicate_documents ?? [],
     };
     this.docs.set(id, doc);
+    return doc;
+  }
+
+  /** Paperless-ngx ≥ 3.0 consumes duplicates and lists them in `duplicate_documents`. */
+  flagsDuplicates(): boolean {
+    return Number(this.serverVersion.split('.')[0]) >= 3;
+  }
+
+  /** A waiting consumption task (`consume` answered `pending`) consumes the file now. */
+  finishTask(taskId: string, filename = 'upload.pdf'): MockDoc {
+    const task = this.tasks.get(taskId)!;
+    const doc = this.addDocument({ title: filename.replace(/\.[^.]+$/, ''), original_file_name: filename });
+    Object.assign(task, { status: 'SUCCESS', result: `Success. New document id ${doc.id} created`, documentId: doc.id });
     return doc;
   }
 
@@ -406,7 +442,24 @@ export class MockPaperless {
       if (!(file instanceof Blob)) return send(400, { document: ['No file was submitted.'] });
       const data = Buffer.from(await file.arrayBuffer());
       const name = (file as File).name || 'upload.pdf';
+      const taskId = `task-${this.nextTaskId++}`;
+      const task: MockTask = { task_id: taskId, task_file_name: name, status: 'PENDING', result: null, documentId: null };
+      this.tasks.set(taskId, task);
+      const outcome = this.consume(name);
+      if (outcome === 'pending') return send(200, taskId);
+      if (typeof outcome === 'object') {
+        Object.assign(task, { status: 'FAILURE', result: outcome.fail });
+        return send(200, taskId);
+      }
+      const sum = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+      const same = [...this.docs.values()].filter((d) => sum(d.file.data) === sum(data));
+      // Paperless-ngx 3.x consumes duplicates and flags them; before (or with DELETE_DUPLICATES) it refuses them.
+      if (same.length && (this.deleteDuplicates || !this.flagsDuplicates())) {
+        Object.assign(task, { status: 'FAILURE', result: `Not consuming ${name}: It is a duplicate of ${same[0].title} (#${same[0].id}).` });
+        return send(200, taskId);
+      }
       const doc = this.addDocument({
+        duplicate_documents: same.map((d) => d.id),
         title: String(form.get('title') ?? name.replace(/\.[^.]+$/, '')),
         content: '',
         tags: form.getAll('tags').map((t) => Number(t)),
@@ -416,8 +469,30 @@ export class MockPaperless {
         original_file_name: name,
         file: { data, contentType: file.type || 'application/pdf' },
       });
+      for (const d of same) d.duplicate_documents.push(doc.id);
       this.uploads.push({ documentId: doc.id, filename: name, size: data.length });
-      return send(200, `task-${doc.id}`);
+      Object.assign(task, { status: 'SUCCESS', result: `Success. New document id ${doc.id} created`, documentId: doc.id });
+      return send(200, taskId);
+    }
+    if (path === '/api/tasks/' && record.method === 'GET') {
+      const wanted = q.get('task_id');
+      const list = [...this.tasks.values()].filter((t) => !wanted || t.task_id === wanted);
+      // Not paginated. API 10: related_document_ids; before: related_document (a string).
+      return send(
+        200,
+        list.map((t) => ({
+          id: Number(t.task_id.replace(/\D/g, '')),
+          task_id: t.task_id,
+          task_file_name: t.task_file_name,
+          type: 'file',
+          status: t.status,
+          result: t.result,
+          acknowledged: false,
+          ...(version >= 10
+            ? { related_document_ids: t.documentId != null ? [t.documentId] : [] }
+            : { related_document: t.documentId != null ? String(t.documentId) : null }),
+        })),
+      );
     }
     if ((m = /^\/api\/documents\/(\d+)\/update_version\/$/.exec(path)) && record.method === 'POST' && this.documentVersions) {
       const doc = this.docs.get(Number(m[1]));
@@ -561,6 +636,7 @@ export class MockPaperless {
       mime_type: doc.file.contentType,
       page_count: doc.page_count,
     };
+    if (this.flagsDuplicates()) out.duplicate_documents = doc.duplicate_documents.map((id) => ({ id, title: this.docs.get(id)?.title ?? '', deleted_at: null }));
     if (version < 9) out.created_date = doc.created;
     if (this.documentVersions) {
       // Newest first, the root (the first upload) last.

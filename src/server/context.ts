@@ -138,6 +138,7 @@ export class AppContext {
         token: this.cfg.paperless.token,
         publicUrl: this.cfg.paperless.publicUrl,
         metadata: () => this.metadata(null),
+        intake: { db: this.db, events: this.events },
       });
     }
     this.backendCache = { key, backend, metadata };

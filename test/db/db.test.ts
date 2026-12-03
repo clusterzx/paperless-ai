@@ -99,7 +99,7 @@ describe('migrations', () => {
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[]).map(
       (r) => r.version,
     );
-    expect(versions).toEqual(Array.from({ length: 27 }, (_, i) => i + 1));
+    expect(versions).toEqual(Array.from({ length: 28 }, (_, i) => i + 1));
     const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type IN ('table')`).all() as { name: string }[]).map(
       (t) => t.name,
     );
@@ -130,7 +130,7 @@ describe('migrations', () => {
     const db = memoryDb();
     migrate(db);
     migrate(db);
-    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(27);
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(28);
   });
 
   it('accepts "leave" as what happens to processed e-mails (and nothing unknown)', () => {

@@ -7,7 +7,7 @@
 | Channel | Built-in archive | Companion mode | Milestone |
 | --- | --- | --- | --- |
 | Web upload (drag & drop, file picker, camera on phones) | native | forwarded to ngx `post_document` | M2 (forward), M3 (native) |
-| REST upload `POST /api/documents/upload` | native | forwarded | M2 / M3 |
+| REST upload `POST /api/documents/upload` | native | forwarded; the ngx task is followed for the outcome (`/api/intake`) | M2 / M3 |
 | Upload endpoint compatible with `post_document` | native | – (ngx has it itself) | M3 |
 | Watch folder | native | – (ngx consume folder) | M3 |
 | E-mail (IMAP) | native | – (ngx mail rules) | M6 |

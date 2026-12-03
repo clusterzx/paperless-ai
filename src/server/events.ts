@@ -34,6 +34,8 @@ export interface IntakeEvent {
   intakeId: number;
   status: 'pending' | 'stored' | 'duplicate' | 'failed' | 'rejected';
   documentId?: number | null;
+  /** A duplicate Paperless-ngx consumed anyway (companion mode, 3.x): the new document; documentId is the existing one. */
+  newDocumentId?: number | null;
   filename?: string | null;
   libraryId?: number | null;
   /** The user who sent the file (an attempt without a library is shown to them and administrators). */

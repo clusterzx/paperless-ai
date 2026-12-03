@@ -41,6 +41,8 @@ Fields: `file` (several allowed), `libraryId` or `library`, `title`, `created` (
 
 For many files add `?background=true`: the answer comes as soon as the files are kept (`queued` with an `intakeId`), they are stored in the background; `GET /api/intake?ids=<id>,<id>` gives the outcome (`stored` with `documentId`, `duplicate`, `rejected` or `failed` with the reason).
 
+In companion mode the files go on to Paperless-ngx: the answer is `forwarded` with the `taskId` of Paperless-ngx and an `intakeId`. Paperless-AI follows the consumption task, and `GET /api/intake?ids=<id>` (and the intake events on `/api/events`) give the outcome: `stored` with `documentId`, `failed` with the reason, or `duplicate` with the `documentId` of the existing document. Since 3.0, Paperless-ngx consumes a duplicate anyway and only flags it; the copy it made is then in `newDocumentId`. With `PAPERLESS_CONSUMER_DELETE_DUPLICATES=true` it refuses the duplicate, and `newDocumentId` stays empty. An `Idempotency-Key` sends a file to Paperless-ngx only once.
+
 ## Paperless-ngx compatible upload
 
 Scanner apps and shortcuts that “upload to Paperless-ngx” can upload here:

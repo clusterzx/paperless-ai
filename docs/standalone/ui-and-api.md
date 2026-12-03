@@ -166,7 +166,7 @@ Conventions:
 | POST | `/api/documents/:id/events/:eventId/undo` | W, B | M5 |
 | POST | `/api/documents/upload` (multipart, `Idempotency-Key`) | U | M2 / M3 |
 | POST | `/api/documents/post_document/` (ngx-compatible upload) | U, B | M3 |
-| GET | `/api/intake?status=&limit=` | R | M3 |
+| GET | `/api/intake?status=&limit=&ids=` (also companion mode: forwarded uploads) | R | M3 |
 | POST | `/api/intake/:id/retry` | W | M3 |
 | GET / POST | `/api/trash`, `/api/trash/purge` | R / O, B | M3 |
 | GET POST PATCH DELETE | `/api/tags`, `/api/correspondents`, `/api/document-types`, `/api/custom-fields` | R / W | M2 |

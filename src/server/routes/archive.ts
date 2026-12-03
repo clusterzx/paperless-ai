@@ -931,8 +931,8 @@ export const archiveRoutes =
           }),
         },
       },
+      // Both modes: companion mode records the uploads forwarded to Paperless-ngx here.
       async (req) => {
-        local('The inbox');
         const scope = req.access!;
         const libs = scope.libraries ? [...scope.libraries.keys()] : null;
         // Attempts of the caller's libraries, their own (also refused ones without a library) and –
@@ -960,6 +960,7 @@ export const archiveRoutes =
           filename: string | null;
           status: string;
           document_id: number | null;
+          new_document_id: number | null;
           library_id: number | null;
           error: string | null;
           created_at: number;
@@ -970,6 +971,7 @@ export const archiveRoutes =
           filename: r.filename,
           status: r.status,
           documentId: r.document_id,
+          newDocumentId: r.new_document_id,
           libraryId: r.library_id,
           error: r.error,
           createdAt: r.created_at,

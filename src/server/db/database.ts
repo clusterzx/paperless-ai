@@ -635,6 +635,17 @@ const MIGRATIONS: Migration[] = [
         ALTER TABLE intake_mail_accounts ADD COLUMN after_label TEXT;
       `),
   },
+  {
+    version: 28,
+    name: 'intake: uploads forwarded to Paperless-ngx',
+    up: (db) =>
+      db.exec(`
+        -- companion mode: the consumption task of Paperless-ngx that is followed for the outcome
+        ALTER TABLE lib_intake ADD COLUMN task_id TEXT;
+        -- a duplicate Paperless-ngx consumed anyway (3.x): the new document (document_id: the existing one)
+        ALTER TABLE lib_intake ADD COLUMN new_document_id INTEGER;
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

@@ -357,6 +357,8 @@ export type LiveEvent =
       intakeId: number;
       status: string;
       documentId?: number | null;
+      /** A duplicate Paperless-ngx consumed anyway (companion mode, 3.x): the new document; documentId is the existing one. */
+      newDocumentId?: number | null;
       filename?: string | null;
       reason?: string | null;
     };

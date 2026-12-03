@@ -7,6 +7,9 @@ import { documentUrl, PaperlessClient } from '../paperless/client.js';
 import type { Paginated } from '../paperless/types.js';
 import type { AccessScope } from '../access/scope.js';
 import { describeError } from '../util/http.js';
+import type { Db } from '../db/database.js';
+import type { DocumentEvents } from '../events.js';
+import { ForwardedUploads } from './forwarded.js';
 import type { MetadataCache } from './metadata.js';
 import {
   type ArchiveDocument,
@@ -62,6 +65,8 @@ export interface PaperlessBackendOptions {
   publicUrl?: string;
   /** Metadata cache of the companion namespace (for names in upload hints). */
   metadata: () => MetadataCache;
+  /** Record forwarded uploads as intake attempts and follow their consumption task. */
+  intake?: { db: Db; events: DocumentEvents; pollMs?: number };
 }
 
 export class PaperlessBackend implements DocumentBackend {
@@ -69,9 +74,16 @@ export class PaperlessBackend implements DocumentBackend {
   readonly label = 'Paperless-ngx';
   readonly capabilities = CAPABILITIES;
   readonly client: PaperlessClient;
+  /** Uploads forwarded to Paperless-ngx and the outcome of their consumption (null: not recorded). */
+  readonly forwarded: ForwardedUploads | null;
 
   constructor(private readonly opts: PaperlessBackendOptions) {
     this.client = new PaperlessClient({ url: opts.url, token: opts.token });
+    this.forwarded = opts.intake ? new ForwardedUploads({ ...opts.intake, client: this.client }) : null;
+  }
+
+  async close(): Promise<void> {
+    this.forwarded?.close();
   }
 
   async info(_scope: AccessScope): Promise<BackendInfo> {
@@ -190,10 +202,20 @@ export class PaperlessBackend implements DocumentBackend {
     return documentUrl(this.opts.publicUrl || this.opts.url, id);
   }
 
-  /** Upload to Paperless-ngx (post_document); the document arrives later through the webhook or the scan. */
-  async ingest(_scope: AccessScope, file: IngestFile, _channel: IngestChannel, hints: IngestHints): Promise<IngestResult> {
+  /**
+   * Upload to Paperless-ngx (post_document); the document arrives later through the webhook or the
+   * scan. The attempt is recorded and its consumption task followed (`forwarded`).
+   */
+  async ingest(scope: AccessScope, file: IngestFile, channel: IngestChannel, hints: IngestHints): Promise<IngestResult> {
     const data = file.data ?? (file.path ? await fs.readFile(file.path) : null);
     if (!data) return { status: 'rejected', reason: 'No file content' };
+    const post = () => this.postDocument(data, file, hints);
+    if (this.forwarded) return this.forwarded.send(scope, file.filename, channel, hints.channelRef, post);
+    return { status: 'forwarded', taskId: await post() };
+  }
+
+  /** post_document with the hints; the id of the consumption task. */
+  private async postDocument(data: Uint8Array, file: IngestFile, hints: IngestHints): Promise<string | undefined> {
     const meta = this.opts.metadata();
     const form = new FormData();
     form.append('document', new Blob([data], { type: file.mimeType || 'application/octet-stream' }), file.filename);
@@ -213,8 +235,7 @@ export class PaperlessBackend implements DocumentBackend {
       for (const id of r.ids) form.append('tags', String(id));
     }
     const res = await this.client.req<unknown>('/documents/post_document/', { method: 'POST', body: form, timeoutMs: 300_000 });
-    const taskId = typeof res === 'string' ? res : typeof (res as { task_id?: unknown })?.task_id === 'string' ? (res as { task_id: string }).task_id : undefined;
-    return { status: 'forwarded', taskId };
+    return typeof res === 'string' ? res : typeof (res as { task_id?: unknown })?.task_id === 'string' ? (res as { task_id: string }).task_id : undefined;
   }
 
   // ---------------------------------------------------------------- metadata
