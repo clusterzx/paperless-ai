@@ -14,7 +14,7 @@ import {
   type OcrQuality,
   type OcrRelease,
 } from '@shared/ocr';
-import { buildWizardPrompt } from '@shared/promptWizard';
+import { buildWizardPrompt, WIZARD_LANGUAGES } from '@shared/promptWizard';
 import { retirementOf } from '@shared/aiModels';
 import { autoEmbeddingPrompts, DEFAULT_EMBEDDING_MODELS, promptTemplate } from '@shared/embeddingPrompts';
 import type { RagStatus } from '@shared/api';
@@ -819,6 +819,69 @@ export function FunctionsSection({ draft, set, locked }: SectionProps) {
 
 // ------------------------------------------------------------------ prompt
 
+/** Names of the languages in WIZARD_LANGUAGES, in the language of the interface (the value stays English: it goes into the prompt). */
+const LANGUAGE_NAMES: Record<string, string> = {
+  German: t('German'),
+  English: t('English'),
+  French: t('French'),
+  Spanish: t('Spanish'),
+  Italian: t('Italian'),
+  Dutch: t('Dutch'),
+  Portuguese: t('Portuguese'),
+  Polish: t('Polish'),
+  Swedish: t('Swedish'),
+  Danish: t('Danish'),
+  Czech: t('Czech'),
+  Turkish: t('Turkish'),
+};
+
+/** A language the AI writes in: a common one or any other typed in. With `emptyLabel`, an empty value is an option of its own. */
+export function LanguageSelect({
+  value,
+  onChange,
+  emptyLabel,
+  disabled,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  emptyLabel?: string;
+  disabled?: boolean;
+}) {
+  const [otherPicked, setOtherPicked] = useState(false);
+  // An empty value is "Other…" with nothing typed in yet – unless it has an option of its own.
+  const other = otherPicked || (!WIZARD_LANGUAGES.includes(value) && (value !== '' || emptyLabel === undefined));
+  return (
+    <>
+      <Select
+        value={other ? '__other' : value}
+        disabled={disabled}
+        onChange={(e) => {
+          setOtherPicked(e.target.value === '__other');
+          onChange(e.target.value === '__other' ? '' : e.target.value);
+        }}
+      >
+        {emptyLabel !== undefined && <option value="">{emptyLabel}</option>}
+        {WIZARD_LANGUAGES.map((l) => (
+          <option key={l} value={l}>
+            {LANGUAGE_NAMES[l] ?? l}
+          </option>
+        ))}
+        <option value="__other">{t('Other…')}</option>
+      </Select>
+      {other && (
+        <Input
+          className="mt-2"
+          placeholder={t('Language')}
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label={t('Other language')}
+        />
+      )}
+    </>
+  );
+}
+
 export function PromptSection({
   draft,
   set,
@@ -898,6 +961,20 @@ export function PromptSection({
           {t('Use default prompt')}
         </Button>
       </div>
+      <Field
+        label={t('Output language')}
+        locked={locked['processing.outputLanguage']}
+        hint={t(
+          'Title, tags and document type are written in this language, whatever the prompt – also for prompt rules. Not set: the language chosen in the prompt wizard, otherwise the language of each document.',
+        )}
+      >
+        <LanguageSelect
+          value={p.outputLanguage}
+          onChange={(v) => set('processing.outputLanguage', v)}
+          emptyLabel={t('Not set')}
+          disabled={Boolean(locked['processing.outputLanguage'])}
+        />
+      </Field>
       <div className="space-y-4 rounded-xl border border-border p-4">
         <Switch
           label={t('Only use a fixed list of tags')}

@@ -396,6 +396,8 @@ export const configSchema = z.object({
       shareCreatedObjects: bool(true),
       systemPrompt: z.string().default(DEFAULT_SYSTEM_PROMPT),
       promptWizard: promptWizardSchema.prefault({}),
+      /** Language of title, tags and document type for every prompt (e.g. "French"); empty = the prompt wizard's fixed language, else the document's. */
+      outputLanguage: z.string().trim().max(40).default(''),
       functions: z
         .object({
           tags: bool(true),

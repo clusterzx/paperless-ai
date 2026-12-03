@@ -56,6 +56,11 @@ export function enabledFields(p: Processing) {
   };
 }
 
+/** Language of title, tags and document type: the setting, else the prompt wizard's fixed language; null = the document's. */
+export function outputLanguage(p: Processing): string | null {
+  return p.outputLanguage || wizardLanguage(p.promptWizard);
+}
+
 /** Join names until the token budget is used up. */
 function joinLimited(names: string[], maxTokens: number): string {
   const out: string[] = [];
@@ -92,8 +97,7 @@ export function buildJsonSchema(p: Processing, ctx: PromptContext): Record<strin
   const str = (description: string) => ({ type: 'string', description });
 
   if (f.title) {
-    const language = wizardLanguage(p.promptWizard);
-    properties.title = str(`Short, meaningful document title in ${language ?? 'the document language'}`);
+    properties.title = str(`Short, meaningful document title in ${outputLanguage(p) ?? 'the document language'}`);
     required.push('title');
   }
   if (f.correspondent) {
@@ -192,7 +196,7 @@ export function buildOutputInstructions(p: Processing, ctx: PromptContext): stri
     'Return the result EXCLUSIVELY as one JSON object (no markdown, no explanations) with exactly this structure:',
     JSON.stringify(example, null, 2),
     'Rules:',
-    `- Tags, title${f.events ? ', event titles' : ''} and document type MUST be written in ${wizardLanguage(p.promptWizard) ?? 'the language of the document'}.`,
+    `- Tags, title${f.events ? ', event titles' : ''} and document type MUST be written in ${outputLanguage(p) ?? 'the language of the document'}.`,
     '- Use an empty string for values that cannot be determined. Never ask questions.',
   ];
   if (f.documentDate) {

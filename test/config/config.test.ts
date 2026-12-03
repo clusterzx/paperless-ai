@@ -111,14 +111,19 @@ describe('legacy helpers', () => {
       TOKEN_LIMIT: 'abc',
       TAGS: ' a, b ,,c ',
       EXCLUDE_TAGS: 'do-not-ai, private',
+      OUTPUT_LANGUAGE: ' French ',
       UNRELATED: 'x',
     });
-    expect(values).toEqual({ paperless: { url: 'http://p:8000' }, processing: { automatic: false, tags: ['a', 'b', 'c'], excludeTags: ['do-not-ai', 'private'] } });
+    expect(values).toEqual({
+      paperless: { url: 'http://p:8000' },
+      processing: { automatic: false, tags: ['a', 'b', 'c'], excludeTags: ['do-not-ai', 'private'], outputLanguage: 'French' },
+    });
     expect(Object.fromEntries(paths)).toEqual({
       'paperless.url': 'PAPERLESS_API_URL',
       'processing.automatic': 'DISABLE_AUTOMATIC_PROCESSING',
       'processing.tags': 'TAGS',
       'processing.excludeTags': 'EXCLUDE_TAGS',
+      'processing.outputLanguage': 'OUTPUT_LANGUAGE',
     });
   });
 

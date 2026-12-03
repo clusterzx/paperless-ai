@@ -213,6 +213,10 @@ const de: Record<string, string> = {
   'Describe how documents should be analyzed. The required JSON output format is appended automatically. Placeholders:':
     'Beschreibe, wie Dokumente analysiert werden sollen. Das nötige JSON-Ausgabeformat wird automatisch angehängt. Platzhalter:',
   'Use default prompt': 'Standard-Prompt verwenden',
+  'Output language': 'Ausgabesprache',
+  'Title, tags and document type are written in this language, whatever the prompt – also for prompt rules. Not set: the language chosen in the prompt wizard, otherwise the language of each document.':
+    'Titel, Tags und Dokumenttyp werden in dieser Sprache geschrieben, egal mit welchem Prompt – auch bei Prompt-Regeln. Nicht festgelegt: die Sprache aus dem Prompt-Assistenten, sonst die Sprache des jeweiligen Dokuments.',
+  'Not set': 'Nicht festgelegt',
   'Only use a fixed list of tags': 'Nur eine feste Liste von Tags verwenden',
   'Replaces the system prompt with a prompt that only assigns tags from this list.':
     'Ersetzt den System-Prompt durch einen Prompt, der nur Tags aus dieser Liste vergibt.',

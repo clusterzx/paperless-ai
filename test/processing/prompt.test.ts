@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { configSchema, type AppConfig } from '../../src/server/config/schema.js';
+import { configSchema, promptRuleSchema, type AppConfig } from '../../src/server/config/schema.js';
 import { deepMerge } from '../../src/server/config/store.js';
 import { estimateTokens } from '../../src/server/ai/tokens.js';
 import {
@@ -8,8 +8,10 @@ import {
   buildOutputInstructions,
   buildSystemPrompt,
   enabledFields,
+  outputLanguage,
   type PromptContext,
 } from '../../src/server/processing/prompt.js';
+import { ruleProcessing } from '../../src/server/processing/promptRules.js';
 
 function config(patch: Record<string, unknown> = {}): AppConfig {
   return configSchema.parse(deepMerge({}, patch));
@@ -88,6 +90,29 @@ describe('enabledFields / buildJsonSchema', () => {
     expect(instructions).toContain('"Status": exactly one of: "Open", "Paid"');
     expect(instructions).toContain('"Notes": text, may span several lines');
     expect(instructions).toContain('"Ref": short text (max. 128 characters)');
+  });
+});
+
+describe('output language', () => {
+  const titleDescription = (cfg: AppConfig) => (buildJsonSchema(cfg.processing, ctx) as unknown as Schema).properties.title.description;
+
+  it('applies to any prompt, without the prompt wizard', () => {
+    const cfg = config({ processing: { systemPrompt: 'My own prompt', outputLanguage: 'French' } });
+    expect(buildOutputInstructions(cfg.processing, ctx)).toContain('MUST be written in French.');
+    expect(titleDescription(cfg)).toContain('in French');
+    expect(titleDescription(config())).toContain('in the document language');
+  });
+
+  it('wins over the language of the prompt wizard, which applies when it is not set', () => {
+    const wizard = { used: true, language: 'fixed', fixedLanguage: 'German' };
+    expect(outputLanguage(config({ processing: { promptWizard: wizard } }).processing)).toBe('German');
+    expect(outputLanguage(config({ processing: { promptWizard: wizard, outputLanguage: 'French' } }).processing)).toBe('French');
+  });
+
+  it('applies to the prompt of a prompt rule', () => {
+    const base = config({ processing: { outputLanguage: 'French' } }).processing;
+    const rule = promptRuleSchema.parse({ prompt: 'Household', overrides: { functions: { correspondent: false } } });
+    expect(buildOutputInstructions(ruleProcessing(base, rule, 'Rule prompt'), ctx)).toContain('MUST be written in French.');
   });
 });
 

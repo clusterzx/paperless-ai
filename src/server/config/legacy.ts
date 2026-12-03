@@ -205,6 +205,7 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'OVERWRITE_CORRESPONDENT', path: 'processing.overwriteCorrespondent', parse: b },
   { env: 'SHARE_CREATED_OBJECTS', path: 'processing.shareCreatedObjects', parse: b },
   { env: 'SYSTEM_PROMPT', path: 'processing.systemPrompt', parse: (v) => decodeLegacyPrompt(v) || undefined },
+  { env: 'OUTPUT_LANGUAGE', path: 'processing.outputLanguage', parse: s },
   { env: 'ACTIVATE_TAGGING', path: 'processing.functions.tags', parse: b },
   { env: 'ACTIVATE_CORRESPONDENTS', path: 'processing.functions.correspondent', parse: b },
   { env: 'ACTIVATE_DOCUMENT_TYPE', path: 'processing.functions.documentType', parse: b },

@@ -20,14 +20,8 @@ import {
   Wand2,
 } from 'lucide-react';
 import type { AnalysisResult, DocumentSummary, PromptLibrary } from '@shared/api';
-import {
-  buildWizardPrompt,
-  TAG_AVOID_LABELS,
-  TITLE_PLACEHOLDERS,
-  WIZARD_LANGUAGES,
-  type PromptWizardAnswers,
-} from '@shared/promptWizard';
-import type { Config } from '../components/settingsForms';
+import { buildWizardPrompt, TAG_AVOID_LABELS, TITLE_PLACEHOLDERS, type PromptWizardAnswers } from '@shared/promptWizard';
+import { LanguageSelect, type Config } from '../components/settingsForms';
 import { Page } from '../components/Layout';
 import { SavePromptModal } from '../components/promptLibrary';
 import {
@@ -39,7 +33,6 @@ import {
   Input,
   NumberInput,
   PageHeader,
-  Select,
   Skeleton,
   Switch,
   TagInput,
@@ -105,21 +98,6 @@ const TYPE_SUGGESTIONS = [
   'Offer',
   'Reminder',
 ];
-/** Names of the languages in WIZARD_LANGUAGES, in the language of the interface (the value stays English: it goes into the prompt). */
-const LANGUAGE_NAMES: Record<string, string> = {
-  German: t('German'),
-  English: t('English'),
-  French: t('French'),
-  Spanish: t('Spanish'),
-  Italian: t('Italian'),
-  Dutch: t('Dutch'),
-  Portuguese: t('Portuguese'),
-  Polish: t('Polish'),
-  Swedish: t('Swedish'),
-  Danish: t('Danish'),
-  Czech: t('Czech'),
-  Turkish: t('Turkish'),
-};
 /** The labels of TAG_AVOID_LABELS in the language of the interface. */
 const TAG_AVOID_TEXT: Record<keyof typeof TAG_AVOID_LABELS, string> = {
   years: t('Years and dates (“2024”)'),
@@ -457,27 +435,15 @@ export default function PromptWizardPage() {
         />
         {a.language === 'fixed' && (
           <Field label={t('Language')} hint={t('Title, tags and document type are written in this language.')}>
-            <Select
-              value={WIZARD_LANGUAGES.includes(a.fixedLanguage) ? a.fixedLanguage : '__other'}
-              onChange={(e) => setA('fixedLanguage', e.target.value === '__other' ? '' : e.target.value)}
-            >
-              {WIZARD_LANGUAGES.map((l) => (
-                <option key={l} value={l}>
-                  {LANGUAGE_NAMES[l] ?? l}
-                </option>
-              ))}
-              <option value="__other">{t('Other…')}</option>
-            </Select>
-            {!WIZARD_LANGUAGES.includes(a.fixedLanguage) && (
-              <Input
-                className="mt-2"
-                placeholder={t('Language')}
-                value={a.fixedLanguage}
-                onChange={(e) => setA('fixedLanguage', e.target.value)}
-                aria-label={t('Other language')}
-              />
-            )}
+            <LanguageSelect value={a.fixedLanguage} onChange={(v) => setA('fixedLanguage', v)} />
           </Field>
+        )}
+        {p.outputLanguage && (
+          <Alert tone="info">
+            {t('The output language in Settings → Prompt ({language}) applies to every prompt and wins over this answer.', {
+              language: p.outputLanguage,
+            })}
+          </Alert>
         )}
       </div>
     ),

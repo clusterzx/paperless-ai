@@ -67,6 +67,8 @@ const de: Record<string, string> = {
     'Titel, Tags und Dokumenttyp werden in dieser Sprache geschrieben.',
   'Other…': 'Andere …',
   'Other language': 'Andere Sprache',
+  'The output language in Settings → Prompt ({language}) applies to every prompt and wins over this answer.':
+    'Die Ausgabesprache unter Einstellungen → Prompt ({language}) gilt für jeden Prompt und hat Vorrang vor dieser Antwort.',
   Descriptive: 'Beschreibend',
   'Says what the document is about.': 'Sagt, worum es im Dokument geht.',
   Short: 'Kurz',
