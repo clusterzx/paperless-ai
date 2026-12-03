@@ -54,7 +54,7 @@ import { CustomFieldInput, fieldDraftValue } from '../components/customFieldInpu
 import { kindOf } from '@shared/fileTypes';
 import { t } from '../lib/i18n';
 
-type TabId = 'details' | 'text' | 'versions' | 'notes' | 'activity' | 'chat';
+export type TabId = 'details' | 'text' | 'versions' | 'notes' | 'activity' | 'chat';
 
 interface Draft {
   title: string;
