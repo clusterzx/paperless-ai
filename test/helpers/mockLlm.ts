@@ -299,6 +299,8 @@ export class MockLlm {
         });
       }
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+      // The thinking comes first, in message.thinking (as Ollama streams it).
+      if (r.thinking) res.write(`${JSON.stringify({ model, message: { role: 'assistant', content: '', thinking: r.thinking }, done: false })}\n`);
       for (const p of r.chunks ?? split(content, r.chunkSize ?? 4)) {
         res.write(`${JSON.stringify({ model, message: { role: 'assistant', content: p }, done: false })}\n`);
       }
