@@ -127,8 +127,12 @@ re-embedding.
 3. Switch `archive.mode` to `builtin` (config change, the backend is rebuilt without a restart).
    With "Analyse documents never analysed" off (`POST /api/migration/cutover { "analyze": false }`,
    `migrate cutover --no-analyze`), the imported documents without a processing state – e.g.
-   automatic processing was off in companion mode – are marked like an import with new ids (§2.3)
-   instead of being analysed after the switch. Documents with a processing state keep it.
+   automatic processing was off in companion mode – are then marked like an import with new ids
+   (§2.3) instead of being analysed after the switch. Documents with a processing state keep it.
+   Only once the built-in archive is in use (not when `PAPERLESS_AI_ARCHIVE` pins the mode). Jobs
+   of marked documents still queued from before are skipped (unless forced, e.g. "Analyse"); the
+   choice is kept, so documents a later sync brings in are marked too. Like the other marks, a
+   trigger tag added later does not analyse them.
 4. Resume. The RAG index stays valid. Chunks keep their copied text until they are re-indexed,
    then they switch to offsets.
 5. The report recommends keeping Paperless-ngx (read-only) for a while before shutting it down.

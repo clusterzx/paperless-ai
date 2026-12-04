@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { analysisJson, createHarness, type Harness } from '../helpers/appHarness.js';
+import { analysisJson, createHarness, type Harness, type HarnessOptions } from '../helpers/appHarness.js';
 import { makePdf } from '../helpers/pdf.js';
 import type { MigrationPlan, MigrationReport, MigrationStatus } from '../../src/shared/migration.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
@@ -26,8 +26,8 @@ const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const pdfA = makePdf([['Stromrechnung März', 'Stadtwerke', '84,20 EUR']]);
 const pdfB = makePdf([['Mietvertrag', 'Leopoldstraße 12']]);
 
-async function seed() {
-  h = await createHarness();
+async function seed(opts?: HarnessOptions) {
+  h = await createHarness(opts);
   cookie = await h.login();
   const p = h.paperless;
   p.user = { id: 1, username: 'paperless-admin', is_superuser: true };
@@ -84,6 +84,7 @@ async function seed() {
 }
 
 const post = (url: string, payload: unknown = {}) => h.inject({ method: 'POST', url, headers: { cookie }, payload: payload as object });
+const status = async () => (await h.inject({ method: 'GET', url: '/api/migration/status', headers: { cookie } })).json() as MigrationStatus;
 
 describe('migration from Paperless-ngx', () => {
   it('analyses, plans, imports with the same ids, syncs and switches over', async () => {
@@ -227,7 +228,6 @@ describe('migration from Paperless-ngx', () => {
         .prepare("INSERT INTO lib_documents (id, library_id, title, added, modified, mime_type, source) VALUES (?, ?, 'Mein eigenes Dokument', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'application/pdf', 'upload')")
         .run(id, lib);
     const title = (id: number) => (db.prepare('SELECT title FROM lib_documents WHERE id = ?').get(id) as { title: string } | undefined)?.title;
-    const status = async () => (await h.inject({ method: 'GET', url: '/api/migration/status', headers: { cookie } })).json() as MigrationStatus;
     const start = () => post('/api/migration/start', { strategy: { kind: 'single', libraryName: 'Archiv' }, options: { archived: false, createUsers: false, concurrency: 4 } });
 
     // Same id as a Paperless-ngx document: the import does not start at all.
@@ -260,28 +260,48 @@ describe('migration from Paperless-ngx', () => {
     expect(h.ctx.archiveMode()).toBe('builtin');
   });
 
-  it('switches without analysing documents never analysed, and a switch back forgets that', async () => {
+  it('switches without analysing documents never analysed – queued, imported or synced later – and a switch back forgets that', async () => {
     await seed();
     // Added after the last scan (or with automatic processing off): no processing state.
     h.paperless.addDocument({ id: 104, title: 'Nie analysiert', content: 'Nie analysiert', owner: null, created: '2024-06-01' });
     const processed = h.ctx.repos.documents.get(101);
     await post('/api/migration/start', { strategy: { kind: 'single', libraryName: 'Archiv' }, options: { archived: false, createUsers: false, concurrency: 4 } });
-    await waitFor(async () => ((await h.inject({ method: 'GET', url: '/api/migration/status', headers: { cookie } })).json() as MigrationStatus).state === 'imported');
+    await waitFor(async () => (await status()).state === 'imported');
     // Before the switch the processing state belongs to companion mode: the import leaves it alone.
     expect(h.ctx.repos.documents.get(104)).toBeUndefined();
+    // A scan queued it, but processing is behind (paused here): the job is still waiting at the switch.
+    h.engine.pause();
+    expect(h.engine.enqueue(104, { source: 'scan' })).toBe(true);
 
+    h.llm.clearRequests();
     const cut = await post('/api/migration/cutover', { analyze: false });
     expect(cut.json() as MigrationStatus).toMatchObject({ state: 'cutover', mode: 'builtin' });
+    await h.engine.drain();
     expect(h.ctx.repos.documents.get(104)).toMatchObject({ status: 'skipped', reason: IMPORTED_REASON });
     expect(h.ctx.repos.documents.get(101)).toEqual(processed);
-    h.llm.clearRequests();
+    // A later sync: a document added in Paperless-ngx since then is left as imported, too.
+    h.paperless.addDocument({ id: 105, title: 'Später', content: 'Später hinzugefügt', owner: null, created: '2024-07-01' });
+    expect(((await post('/api/migration/sync')).json() as { added: number }).added).toBe(1);
+    expect(h.ctx.repos.documents.get(105)).toMatchObject({ status: 'skipped', reason: IMPORTED_REASON });
     await h.engine.scan();
     await h.engine.drain();
     expect(h.llm.chatRequests()).toHaveLength(0);
 
     expect((await post('/api/migration/rollback')).statusCode).toBe(200);
     expect(h.ctx.repos.documents.get(104)).toBeUndefined();
+    expect(h.ctx.repos.documents.get(105)).toBeUndefined();
     expect(h.ctx.repos.documents.get(101)).toEqual(processed);
+  });
+
+  it('marks nothing when the archive mode cannot switch (pinned by the environment)', async () => {
+    await seed({ env: { PAPERLESS_AI_ARCHIVE: 'paperless' } });
+    h.paperless.addDocument({ id: 104, title: 'Nie analysiert', content: 'Nie analysiert', owner: null, created: '2024-06-01' });
+    await post('/api/migration/start', { strategy: { kind: 'single', libraryName: 'Archiv' }, options: { archived: false, createUsers: false, concurrency: 4 } });
+    await waitFor(async () => (await status()).state === 'imported');
+    await post('/api/migration/cutover', { analyze: false });
+    expect(h.ctx.archiveMode()).toBe('paperless');
+    // Still in companion mode: the next scan analyses it as usual.
+    expect(h.ctx.repos.documents.get(104)).toBeUndefined();
   });
 
   it('discards an import before the cutover', async () => {
@@ -339,7 +359,6 @@ describe('import into a built-in archive with documents of its own', () => {
     p.addDocument({ id: ownA, title: 'Stromrechnung März', content: 'Stromrechnung März Stadtwerke 84,20 EUR', owner: null, tags: [10], correspondent: 20, created: '2024-03-31', archive_serial_number: 17, file: { data: pdfA, contentType: 'application/pdf' } });
     p.addDocument({ id: ownB, title: 'Mietvertrag', content: 'Mietvertrag Leopoldstraße 12', owner: null, created: '2023-05-01', file: { data: pdfB, contentType: 'application/pdf' } });
 
-    const status = async () => (await h.inject({ method: 'GET', url: '/api/migration/status', headers: { cookie } })).json() as MigrationStatus;
     expect(await status()).toMatchObject({ ids: 'new', ownDocuments: 2 });
     h.llm.clearRequests();
     const libName = h.ctx.repos.libraries.get(lib)!.name;

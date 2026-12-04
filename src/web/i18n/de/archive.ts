@@ -384,8 +384,8 @@ const de: Record<string, string> = {
   'Back on Paperless-ngx – {n} change(s) since the switch stay in the built-in archive':
     'Zurück auf Paperless-ngx – {n} Änderung(en) seit der Umstellung bleiben im integrierten Archiv',
   'Analyse documents never analysed': 'Nie analysierte Dokumente analysieren',
-  'Only documents Paperless-AI has not processed yet (e.g. automatic processing was off). Off: they keep the metadata from Paperless-ngx (no AI costs). On: they are analysed after the switch.':
-    'Nur Dokumente, die Paperless-AI noch nicht verarbeitet hat (z. B. weil die automatische Verarbeitung aus war). Aus: Sie behalten die Metadaten aus Paperless-ngx (keine KI-Kosten). An: Sie werden nach der Umstellung analysiert.',
+  'Only documents Paperless-AI has not processed yet (e.g. automatic processing was off), also those later syncs bring in. Off: they keep the metadata from Paperless-ngx (no AI costs), even when a trigger tag is added later. On: they are analysed after the switch.':
+    'Nur Dokumente, die Paperless-AI noch nicht verarbeitet hat (z. B. weil die automatische Verarbeitung aus war), auch die aus späteren Abgleichen. Aus: Sie behalten die Metadaten aus Paperless-ngx (keine KI-Kosten), auch wenn später ein Auslöser-Tag hinzukommt. An: Sie werden nach der Umstellung analysiert.',
   'Switch to the built-in archive?': 'Auf das integrierte Archiv umstellen?',
   'From now on documents are stored and changed in Paperless-AI. Paperless-ngx stays as it is.':
     'Ab jetzt werden Dokumente in Paperless-AI gespeichert und geändert. Paperless-ngx bleibt, wie es ist.',

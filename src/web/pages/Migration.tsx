@@ -635,7 +635,7 @@ export default function MigrationPage() {
                       onChange={setAnalyzeUnprocessed}
                       label={t('Analyse documents never analysed')}
                       description={t(
-                        'Only documents Paperless-AI has not processed yet (e.g. automatic processing was off). Off: they keep the metadata from Paperless-ngx (no AI costs). On: they are analysed after the switch.',
+                        'Only documents Paperless-AI has not processed yet (e.g. automatic processing was off), also those later syncs bring in. Off: they keep the metadata from Paperless-ngx (no AI costs), even when a trigger tag is added later. On: they are analysed after the switch.',
                       )}
                     />
                   )}
