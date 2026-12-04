@@ -27,6 +27,7 @@ import {
   type DocumentQueryResult,
   type DocumentSearchQuery,
   type DocumentSort,
+  type FileChecksums,
   type FileData,
   type IngestChannel,
   type IngestFile,
@@ -503,6 +504,11 @@ export class LocalBackend implements DocumentBackend {
     if (f.modifiedFrom) {
       conds.push('d.modified >= ?');
       params.push(f.modifiedFrom);
+    }
+    if (f.sha256) {
+      // Like the duplicate check of the intake: the original of any version.
+      conds.push("EXISTS (SELECT 1 FROM lib_document_files f WHERE f.document_id = d.id AND f.kind = 'original' AND f.blob_sha256 = ?)");
+      params.push(f.sha256);
     }
     if (f.createdYear) {
       const y = f.createdYear;
@@ -1156,10 +1162,8 @@ export class LocalBackend implements DocumentBackend {
    * SHA-256 of the files of the current versions (the blobs are stored by it): original and
    * archived PDF per document – for sync clients, without reading a file.
    */
-  fileChecksums(
-    docs: { id: number; current_version?: number }[],
-  ): Map<number, { original: string | null; archive: string | null }> {
-    const out = new Map<number, { original: string | null; archive: string | null }>();
+  async fileChecksums(_scope: AccessScope, docs: { id: number; current_version?: number }[]): Promise<Map<number, FileChecksums>> {
+    const out = new Map<number, FileChecksums>();
     const current = new Map(docs.map((d) => [d.id, d.current_version ?? 1]));
     const ids = [...current.keys()];
     for (let i = 0; i < ids.length; i += 500) {
@@ -1175,6 +1179,22 @@ export class LocalBackend implements DocumentBackend {
         sums[r.kind] = r.blob_sha256;
         out.set(r.document_id, sums);
       }
+    }
+    return out;
+  }
+
+  /** Documents by the SHA-256 of an original (any version), as the duplicate check of the intake. */
+  async documentsBySha256(scope: AccessScope, sha256: string[]): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    const w = this.whereOf(scope, {});
+    for (let i = 0; i < sha256.length; i += 500) {
+      const chunk = sha256.slice(i, i + 500);
+      const rows = await this.reader.all<{ sha: string; id: number }>(
+        `SELECT f.blob_sha256 AS sha, MIN(d.id) AS id FROM lib_documents d JOIN lib_document_files f ON f.document_id = d.id
+         WHERE ${w.sql} AND f.kind = 'original' AND f.blob_sha256 IN (${chunk.map(() => '?').join(',')}) GROUP BY f.blob_sha256`,
+        [...w.params, ...chunk],
+      );
+      for (const r of rows) out.set(r.sha, r.id);
     }
     return out;
   }
