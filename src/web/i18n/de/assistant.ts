@@ -100,6 +100,12 @@ const de: Record<string, string> = {
   'The password must be at least 8 characters long': 'Das Passwort muss mindestens 8 Zeichen lang sein',
   'The passwords do not match': 'Die Passwörter stimmen nicht überein',
   'Create your account': 'Erstelle dein Konto',
+  'How should the AI write?': 'Wie soll die KI schreiben?',
+  'Owners, language and titles': 'Eigentümer, Sprache und Titel',
+  'These answers make the prompt the AI works with. Tags, document types and own rules can be refined later with the prompt wizard (Settings → Prompt).':
+    'Aus diesen Antworten entsteht der Prompt, mit dem die KI arbeitet. Tags, Dokumenttypen und eigene Regeln kannst du später mit dem Prompt-Assistenten verfeinern (Einstellungen → Prompt).',
+  'Always in {language}': 'Immer auf {language}',
+  'In the language of the document': 'In der Sprache des Dokuments',
   'Where do your documents live?': 'Wo liegen deine Dokumente?',
   'Connect Paperless-ngx': 'Paperless-ngx verbinden',
   'Choose your AI provider': 'Wähle deinen KI-Anbieter',

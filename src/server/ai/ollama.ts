@@ -132,10 +132,16 @@ export class OllamaClient implements LlmClient {
   async complete(messages: ChatMessage[], opts: CompletionOptions = {}): Promise<CompletionResult> {
     const started = Date.now();
     let res = await this.chat(messages, opts);
-    if (!res.message?.content?.trim() && res.done_reason === 'length' && !this.thinks && this.opts.think !== 'off') {
-      // The token limit was used up by thinking – retry once with room for it.
-      thinkingModels.add(this.key);
-      res = await this.chat(messages, opts);
+    if (!this.thinks && this.opts.think !== 'off') {
+      const thought = Boolean(res.message?.thinking?.trim());
+      // A model that thinks (gemma4 does by default when `think` is not sent): from now on its
+      // requests get room for the thinking, also when it still answered this time (#1074).
+      if (thought) thinkingModels.add(this.key);
+      // The token limit was used up by thinking (no answer, or one cut off): retry once with room for it.
+      if (res.done_reason === 'length' && (thought || !res.message?.content?.trim())) {
+        thinkingModels.add(this.key);
+        res = await this.chat(messages, opts);
+      }
     }
     let text = res.message?.content ?? '';
     if (!text.trim() && res.message?.thinking && (opts.json || opts.jsonSchema)) {
@@ -229,6 +235,8 @@ export class OllamaClient implements LlmClient {
     let produced = false;
     for await (const chunk of parseNdjson<OllamaChatResponse>(res.body)) {
       if (chunk.error) throw new AiError(`Ollama: ${chunk.error}`);
+      // A model that thinks: the next requests get room for the thinking (#1074).
+      if (chunk.message?.thinking?.trim() && this.opts.think !== 'off') thinkingModels.add(this.key);
       const text = think.push(chunk.message?.content ?? '');
       if (text) {
         produced = true;

@@ -129,6 +129,8 @@ Administrators of an installation that uses Paperless-ngx see *Move to built-in 
 4. **Sync** – changes in Paperless-ngx can be taken over as often as needed.
 5. **Switch to the built-in archive** – without a restart. Switching back is possible as long as Paperless-ngx exists. Documents Paperless-AI never processed (e.g. automatic processing was off) are analysed after the switch, unless *Analyse documents never analysed* is turned off: then they keep the metadata from Paperless-ngx.
 
+Links to document pages of Paperless-ngx (`/documents/12/details`, `…/notes` and its other tabs) open the same document in Paperless-AI once it answers at their address. That holds after this move, which keeps the ids; after *Import from Paperless-ngx* (new ids, below) the same number is a different document.
+
 An installation that already uses the built-in archive gets *Import from Paperless-ngx* instead: documents are imported with new ids and are not analysed again unless chosen. On the command line: `paperless-ai migrate analyse | plan | start | sync | status | cutover [--no-analyze] | discard`.
 
 ## Export

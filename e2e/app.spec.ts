@@ -85,6 +85,10 @@ test('setup wizard configures Paperless-AI', async ({ page, request }) => {
   // Keep automatic processing off for a deterministic test; documents are processed via "Scan now".
   await page.getByRole('switch', { name: 'Process new documents automatically' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
+  // The first prompt from the basics of the prompt wizard (#1083); the defaults are fine.
+  await expect(page.getByRole('heading', { name: 'How should the AI write?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText('In the language of the document')).toBeVisible();
   await page.getByRole('button', { name: 'Finish setup' }).click();
 
   await expect(dashboardHeading(page)).toBeVisible();
@@ -159,6 +163,16 @@ test('document chat streams an answer in the tab of the document (old links lead
   await page.getByPlaceholder('Ask about this document…').fill('Fasse das Dokument kurz zusammen.');
   await page.keyboard.press('Enter');
   await expect(page.getByText('kurze Zusammenfassung')).toBeVisible();
+});
+
+test('document links of Paperless-ngx open the document', async ({ page }) => {
+  await login(page);
+  await page.goto('/documents/4/details');
+  await expect(page).toHaveURL(/\/documents\/4$/);
+  await expect(page.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true');
+  await page.goto('/documents/4/content');
+  await expect(page).toHaveURL(/\/documents\/4\?tab=text$/);
+  await expect(page.getByRole('tab', { name: 'Text' })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('manual review analyses and saves a document', async ({ page }) => {

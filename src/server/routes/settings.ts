@@ -4,10 +4,10 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import type { Services } from '../http/app.js';
 import { badRequest } from '../http/helpers.js';
-import { configSchema, SECRET_MASK, type AppConfig, type DeepPartial } from '../config/schema.js';
+import { configSchema, DEFAULT_SYSTEM_PROMPT, SECRET_MASK, type AppConfig, type DeepPartial } from '../config/schema.js';
 import { deepMerge } from '../config/store.js';
 import { normalizePaperlessUrl } from '../config/legacy.js';
-import { DEFAULT_SYSTEM_PROMPT } from '../config/defaults.js';
+import { PREVIOUS_DEFAULT_SYSTEM_PROMPT } from '../config/defaults.js';
 import { newApiKey } from '../auth.js';
 import { audit } from '../access/context.js';
 import { validateCron } from '../processing/engine.js';
@@ -33,7 +33,7 @@ export const settingsRoutes =
     app.get('/api/settings', { config: { auth: 'session' } }, async () => ({
       config: ctx.config.redacted(),
       locked: ctx.config.lockedPaths,
-      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT },
+      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, previousSystemPrompt: PREVIOUS_DEFAULT_SYSTEM_PROMPT },
       localEmbeddings: await localEmbeddingsAvailable(),
       ocr: { available: await ocr.isAvailable(), cudaAvailable: cudaProviderInstalled() },
     }));

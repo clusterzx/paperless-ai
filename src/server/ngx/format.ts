@@ -89,7 +89,8 @@ const dayAfter = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_0
 
 /**
  * The document filters of Paperless-ngx (query parameters of /api/documents/) as a DocumentFilter.
- * Unknown parameters are ignored, as Paperless-ngx (django-filter) does.
+ * Unknown parameters are ignored, as Paperless-ngx (django-filter) does. The name filters need the
+ * names: the caller adds them (nameMatches).
  */
 export function filterFromQuery(q: Record<string, string | undefined>, today = new Date()): DocumentFilter {
   const f: DocumentFilter = {};
@@ -149,6 +150,40 @@ export function filterFromQuery(q: Record<string, string | undefined>, today = n
   if (q.is_tagged === 'false' || q.is_tagged === '0') f.tagged = false;
   if (q.is_tagged === 'true' || q.is_tagged === '1') f.tagged = true;
   return f;
+}
+
+/** The lookups of the name filters of Paperless-ngx (`name__icontains=…`), on lowercase text. */
+const NAME_LOOKUPS: Record<string, (name: string, value: string) => boolean> = {
+  iexact: (name, value) => name === value,
+  icontains: (name, value) => name.includes(value),
+  istartswith: (name, value) => name.startsWith(value),
+  iendswith: (name, value) => name.endsWith(value),
+};
+
+/**
+ * The name filters of a query under a prefix (`name` for the label lists, `correspondent__name` for
+ * documents) as tests of a name, ignoring case. Empty values are ignored, as by django-filter.
+ */
+export function nameTests(q: Record<string, string | undefined>, prefix: string): ((name: string) => boolean)[] {
+  return Object.entries(NAME_LOOKUPS).flatMap(([lookup, test]) => {
+    const value = q[`${prefix}__${lookup}`]?.trim().toLowerCase();
+    return value ? [(name: string) => test(name.toLowerCase(), value)] : [];
+  });
+}
+
+/**
+ * The name filters of a field in a document query (`document_type__name__iexact=Invoice`), each as the
+ * ids of the items whose name matches; the items are only read when there is such a filter.
+ */
+export function nameMatches(
+  q: Record<string, string | undefined>,
+  field: 'correspondent' | 'document_type' | 'storage_path' | 'tags',
+  items: () => { id: number; name: string }[],
+): number[][] {
+  const tests = nameTests(q, `${field}__name`);
+  if (!tests.length) return [];
+  const list = items();
+  return tests.map((test) => list.filter((i) => test(i.name)).map((i) => i.id));
 }
 
 /** A point in time of Whoosh's relative syntax ("now", "-1 week", "-3 month", "-1 year", a date) as a day. */

@@ -8,8 +8,8 @@ import {
   DEFAULT_OPENAI_MODEL,
   DEFAULT_PROCESSED_TAG,
   DEFAULT_SCAN_INTERVAL,
-  DEFAULT_SYSTEM_PROMPT,
 } from './defaults.js';
+import { buildWizardPrompt } from '../../shared/promptWizard.js';
 import { normalizePaperlessUrl } from './url.js';
 import {
   OCR_DEVICES,
@@ -154,6 +154,12 @@ export const promptWizardSchema = z.object({
   /** Additional rules in the user's words. */
   extra: z.string().trim().max(4000).default(''),
 });
+
+/**
+ * The system prompt of a new installation: what the prompt wizard makes of its default answers, so
+ * that the setup, the wizard and the default are one source (#1083).
+ */
+export const DEFAULT_SYSTEM_PROMPT = buildWizardPrompt(promptWizardSchema.parse({}));
 
 export const AI_PROVIDERS = ['openai', 'anthropic', 'ollama', 'custom', 'azure'] as const;
 /** Thinking of Ollama models: auto = the model's default, levels for models such as gpt-oss. */

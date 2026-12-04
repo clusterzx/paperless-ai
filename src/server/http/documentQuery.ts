@@ -4,13 +4,16 @@
  */
 import { z } from 'zod';
 import type { DocumentFilterParams, DocumentRow, DocumentSortKey } from '../../shared/api.js';
-import type { ArchiveDocument, DocumentFilter } from '../backend/types.js';
+import type { ArchiveDocument, DocumentFilter, FileChecksums } from '../backend/types.js';
 import { datePart } from '../processing/dates.js';
 import type { DocumentsRepo } from '../db/repos.js';
 import { badRequest } from './helpers.js';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const idList = z.string().regex(/^(\d+)(,\d+)*$/);
+
+/** A SHA-256 checksum in hex (either case). */
+export const sha256Hex = z.string().regex(/^[0-9a-fA-F]{64}$/, 'a SHA-256 checksum: 64 hex characters');
 
 export const documentFilterParams = z.object({
   q: z.string().max(500).optional(),
@@ -31,6 +34,7 @@ export const documentFilterParams = z.object({
     .refine((v) => /^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(v) && Number.isFinite(Date.parse(v)), 'an ISO 8601 date or date and time')
     .optional(),
   cf: z.string().max(4000).optional(),
+  sha256: sha256Hex.optional(),
 });
 
 export const documentSort = z.enum(['created', '-created', 'added', '-added', 'title', '-title', 'modified', '-modified', 'relevance']);
@@ -71,6 +75,7 @@ export function parseDocumentFilter(p: DocumentFilterParams): DocumentFilter {
   if (p.addedTo) f.addedTo = p.addedTo;
   // Stored as ISO 8601 in UTC: compared as text in the same form.
   if (p.modifiedFrom) f.modifiedFrom = new Date(/T| /.test(p.modifiedFrom) ? p.modifiedFrom : `${p.modifiedFrom}T00:00:00Z`).toISOString();
+  if (p.sha256) f.sha256 = p.sha256.toLowerCase();
   if (p.cf) {
     let parsed: unknown;
     try {
@@ -86,7 +91,7 @@ export function parseDocumentFilter(p: DocumentFilterParams): DocumentFilter {
   return f;
 }
 
-export type FileChecksums = { original: string | null; archive: string | null };
+export type { FileChecksums };
 
 export function toRow(d: ArchiveDocument, states: DocumentsRepo, snippet?: string, sums?: FileChecksums | null): DocumentRow {
   return {
@@ -109,7 +114,7 @@ export function toRow(d: ArchiveDocument, states: DocumentsRepo, snippet?: strin
     status: (states.get(d.id)?.status as DocumentRow['status']) ?? null,
     original_sha256: sums?.original ?? null,
     archive_sha256: sums?.archive ?? null,
-    sha256: sums?.archive ?? sums?.original ?? null,
+    sha256: (sums?.file !== undefined ? sums.file : (sums?.archive ?? sums?.original)) ?? null,
     ...(snippet ? { snippet } : {}),
   };
 }

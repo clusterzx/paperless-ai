@@ -110,7 +110,7 @@ export class MockPaperless {
   defaultVersion: number;
   serverVersion: string;
   user: { id: number; username: string; is_superuser?: boolean };
-  /** Checksum algorithm of the metadata endpoint: current Paperless-ngx SHA-256, older versions MD5. */
+  /** Checksum algorithm (versions, metadata, `checksum` filter): Paperless-ngx ≥ 3.0 SHA-256, 2.x MD5. */
   checksums: 'sha256' | 'md5' = 'sha256';
 
   readonly docs = new Map<number, MockDoc>();
@@ -379,8 +379,19 @@ export class MockPaperless {
     if ((m = /^\/api\/documents\/(\d+)\/metadata\/$/.exec(path)) && record.method === 'GET') {
       const doc = this.docs.get(Number(m[1]));
       if (!doc) return send(404, { detail: 'Not found.' });
-      // Paperless-ngx 2.x reports SHA-256; older versions (and their documents) MD5.
-      const sum = (b: Buffer) => createHash(this.checksums).update(b).digest('hex');
+      // As Paperless-ngx 3.x without ?version=: the files of the newest version (as /download/ sends).
+      const sum = (b: Buffer) => this.checksum(b);
+      const newest = doc.versions.at(-1);
+      if (newest)
+        return send(200, {
+          original_checksum: sum(newest.data),
+          original_size: newest.data.length,
+          original_mime_type: 'application/pdf',
+          original_filename: doc.original_file_name,
+          has_archive_version: false,
+          archive_checksum: null,
+          archive_size: null,
+        });
       return send(200, {
         original_checksum: sum(doc.file.data),
         original_size: doc.file.data.length,
@@ -540,6 +551,11 @@ export class MockPaperless {
     return out;
   }
 
+  /** Paperless-ngx ≥ 3.0: SHA-256; 2.x: MD5. */
+  private checksum(data: Buffer): string {
+    return createHash(this.checksums).update(data).digest('hex');
+  }
+
   private serialize(doc: MockDoc, version: number): Record<string, unknown> {
     const out: Record<string, unknown> = {
       id: doc.id,
@@ -554,6 +570,7 @@ export class MockPaperless {
       added: doc.added,
       archive_serial_number: doc.archive_serial_number,
       original_file_name: doc.original_file_name,
+      archived_file_name: doc.archive ? `${(doc.original_file_name ?? `${doc.id}.pdf`).replace(/\.[^.]+$/, '')}.pdf` : null,
       owner: doc.owner,
       user_can_change: doc.user_can_change,
       custom_fields: doc.custom_fields.map((f) => ({ ...f })),
@@ -565,8 +582,8 @@ export class MockPaperless {
     if (this.documentVersions) {
       // Newest first, the root (the first upload) last.
       out.versions = [
-        ...[...doc.versions].reverse().map((v) => ({ id: v.id, added: v.added, version_label: v.label, checksum: null, is_root: false })),
-        { id: doc.id, added: doc.added, version_label: null, checksum: null, is_root: true },
+        ...[...doc.versions].reverse().map((v) => ({ id: v.id, added: v.added, version_label: v.label, checksum: this.checksum(v.data), is_root: false })),
+        { id: doc.id, added: doc.added, version_label: null, checksum: this.checksum(doc.file.data), is_root: true },
       ];
     }
     return out;
@@ -598,6 +615,8 @@ export class MockPaperless {
     if (q.get('document_type__isnull')) docs = docs.filter((d) => d.document_type === null);
     if (q.has('storage_path__id')) docs = docs.filter((d) => d.storage_path === Number(q.get('storage_path__id')));
     if (q.has('owner__id')) docs = docs.filter((d) => d.owner === Number(q.get('owner__id')));
+    // Document.checksum: the file of the document itself (its first upload).
+    if (q.has('checksum__iexact')) docs = docs.filter((d) => this.checksum(d.file.data) === q.get('checksum__iexact')!.toLowerCase());
     const createdGte = q.get('created__gte') ?? q.get('created__date__gte');
     const createdLte = q.get('created__lte') ?? q.get('created__date__lte');
     if (createdGte) docs = docs.filter((d) => d.created >= createdGte);

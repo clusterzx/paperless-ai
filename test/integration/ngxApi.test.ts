@@ -252,6 +252,9 @@ describe('documents', () => {
     expect(byTag.results.map((d: { id: number }) => d.id)).toEqual([a]);
     const byText = (await get('/ngx/api/documents/?query=Wohnung')).json();
     expect(byText.results.map((d: { title: string }) => d.title)).toEqual(['Mietvertrag']);
+    // Matched words in <b>, as Paperless-ngx marks them.
+    expect(byText.results[0].__search_hit__.highlights).toContain('<b>Wohnung</b>');
+    expect(byText.results[0].__search_hit__.highlights).not.toContain('<mark>');
     expect((await get('/ngx/api/documents/?created__date__gt=2024-01-01&ordering=created')).json().results.map((d: { title: string }) => d.title)).toEqual(['Stromrechnung März', 'Versicherung']);
     expect((await get('/ngx/api/documents/?is_tagged=0')).json().results.map((d: { title: string }) => d.title)).toEqual(['Versicherung']);
     expect((await get('/ngx/api/documents/?storage_path__id=3')).json().count).toBe(0);
@@ -270,6 +273,37 @@ describe('documents', () => {
     expect((await get(`/ngx/api/documents/${a}/metadata/`)).json()).toMatchObject({ original_mime_type: 'application/pdf', has_archive_version: false });
     expect((await get(`/ngx/api/documents/${a}/suggestions/`)).json()).toEqual({ correspondents: [], tags: [], document_types: [], storage_paths: [], dates: [] });
     expect((await get('/ngx/api/documents/999/')).statusCode).toBe(404);
+  });
+
+  it('filters by names as Paperless-ngx does – a name that matches nothing matches no document', async () => {
+    const edf = await addDocument('Facture EDF', 'Électricité facture', { tags: ['Facture', 'Energie'], correspondent: 'EDF' });
+    const engie = await addDocument('Facture Engie', 'Gaz facture', { tags: ['Facture'], correspondent: 'Engie' });
+    const ordonnance = await addDocument('Ordonnance', 'Pharmacie ordonnance', { tags: ['Santé'] });
+    const type = (await h.inject({ method: 'POST', url: '/ngx/api/document_types/', headers: auth(), payload: { name: 'Ordonnance' } })).json();
+    await h.inject({ method: 'PATCH', url: `/ngx/api/documents/${ordonnance}/`, headers: auth(), payload: { document_type: type.id } });
+    const sp = (await h.inject({ method: 'POST', url: '/ngx/api/storage_paths/', headers: auth(), payload: { name: 'Factures', path: 'Factures/{{ title }}' } })).json();
+    await h.inject({ method: 'PATCH', url: `/ngx/api/documents/${engie}/`, headers: auth(), payload: { storage_path: sp.id } });
+    const tags = (await get('/ngx/api/tags/')).json().results as { id: number; name: string }[];
+    const sante = tags.find((t) => t.name === 'Santé')!.id;
+    const ids = async (query: string) =>
+      ((await get(`/ngx/api/documents/?${query}`)).json().results as { id: number }[]).map((d) => d.id).sort((a, b) => a - b);
+
+    expect(await ids('correspondent__name__iexact=edf')).toEqual([edf]);
+    expect(await ids('correspondent__name__istartswith=E')).toEqual([edf, engie]);
+    expect(await ids('correspondent__name__istartswith=e&correspondent__name__iendswith=GIE')).toEqual([engie]);
+    expect(await ids('document_type__name__icontains=DONN')).toEqual([ordonnance]);
+    expect(await ids('storage_path__name__iexact=factures')).toEqual([engie]);
+    expect(await ids('tags__name__iexact=facture')).toEqual([edf, engie]);
+    // Each tag filter is a tag of its own, and any tag of the name counts.
+    expect(await ids('tags__name__iendswith=e&tags__name__icontains=ner')).toEqual([edf]);
+    expect(await ids(`tags__id__in=${sante}&tags__name__iendswith=e`)).toEqual([]);
+    expect(await ids(`tags__id__in=${sante}&tags__name__istartswith=s`)).toEqual([ordonnance]);
+    // A name nobody has: no document, not all of them. An empty value is no filter.
+    expect(await ids('document_type__name__iexact=Rechnung')).toEqual([]);
+    expect(await ids('correspondent__name__icontains=EDF&tags__name__iexact=Santé')).toEqual([]);
+    expect(await ids('correspondent__name__iexact=')).toEqual([edf, engie, ordonnance]);
+    // The same lookups on the label lists.
+    expect((await get('/ngx/api/tags/?name__iendswith=IE')).json().results.map((t: { name: string }) => t.name)).toEqual(['Energie']);
   });
 
   it('reads all ids of a large page in parts', async () => {

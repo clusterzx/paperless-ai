@@ -1,6 +1,11 @@
 import { DEFAULT_EMBEDDING_MODELS } from '../../shared/embeddingPrompts.js';
 
-export const DEFAULT_SYSTEM_PROMPT = `You are a personalized document analyzer. Your task is to analyze documents and extract relevant information.
+/**
+ * The default system prompt until 4.9. It is no longer used: new installations get the prompt of the
+ * prompt wizard (DEFAULT_SYSTEM_PROMPT in schema.ts). Installations that never changed it still
+ * have it stored; the wizard and the settings recognise it as a default, not as a prompt of their own.
+ */
+export const PREVIOUS_DEFAULT_SYSTEM_PROMPT = `You are a personalized document analyzer. Your task is to analyze documents and extract relevant information.
 
 Analyze the document content and extract the following information into a structured JSON object:
 

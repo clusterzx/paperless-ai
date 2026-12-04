@@ -145,6 +145,9 @@ const ENTRIES: Entry[] = [
   ['POST', '/ngx/api/documents/post_document', upload],
   ['POST', '/api/webhook/document', webhook],
 
+  // ---------------------------------------------------------------- reading by POST (a list of checksums)
+  ['POST', '/api/documents/lookup', read],
+
   // ---------------------------------------------------------------- library administration (owners, checked per library)
   ['GET', '/api/audit-log', read],
 

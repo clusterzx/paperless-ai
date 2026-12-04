@@ -20,9 +20,9 @@ import {
 } from '../auth.js';
 import { OIDC_ID_TOKEN_COOKIE, oidcService, oidcUsable, passwordLoginAllowed } from '../oidc.js';
 import { twoFactorStatus } from '../twoFactor.js';
-import { configSchema, type AppConfig, type DeepPartial } from '../config/schema.js';
+import { configSchema, DEFAULT_SYSTEM_PROMPT, type AppConfig, type DeepPartial } from '../config/schema.js';
 import { deepMerge } from '../config/store.js';
-import { DEFAULT_SYSTEM_PROMPT } from '../config/defaults.js';
+import { PREVIOUS_DEFAULT_SYSTEM_PROMPT } from '../config/defaults.js';
 import { localEmbeddingsAvailable } from '../rag/localEmbedder.js';
 import { request } from '../util/http.js';
 import { logBuffer, logger, type LogEntry } from '../logger.js';
@@ -145,7 +145,7 @@ export const systemRoutes =
     app.get('/api/setup/defaults', { config: { auth: 'setup' } }, async () => ({
       config: ctx.config.redacted(),
       locked: ctx.config.lockedPaths,
-      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT },
+      defaults: { systemPrompt: DEFAULT_SYSTEM_PROMPT, previousSystemPrompt: PREVIOUS_DEFAULT_SYSTEM_PROMPT },
       localEmbeddings: await localEmbeddingsAvailable(),
       needsUser: ctx.repos.users.count() === 0,
       archive: {

@@ -59,7 +59,7 @@ volumes:
 docker compose up -d
 ```
 
-Open `http://<your-server>:3000` – the setup wizard asks for your account, the archive (Paperless-ngx or built-in), the AI provider and the processing options.
+Open `http://<your-server>:3000`: the setup wizard asks for your account, the archive (Paperless-ngx or built-in), the AI provider, the processing options and how the AI should write (language and titles).
 
 > [!IMPORTANT]
 > Complete the setup before the instance is reachable from other networks, and keep Paperless-AI in your local network or behind a VPN or an authenticating reverse proxy.
