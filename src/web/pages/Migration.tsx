@@ -66,6 +66,8 @@ export default function MigrationPage() {
   const [rules, setRules] = useState<MigrationRule[]>([]);
   const [fallback, setFallback] = useState(t('Archive'));
   const [options, setOptions] = useState<MigrationOptions>({ archived: false, createUsers: true, concurrency: 4 });
+  // Cutover: analyse the documents Paperless-AI never processed (as in companion mode), or leave them as imported.
+  const [analyzeUnprocessed, setAnalyzeUnprocessed] = useState(true);
   const strategy: MigrationStrategy =
     kind === 'single'
       ? { kind, libraryName: single }
@@ -626,29 +628,43 @@ export default function MigrationPage() {
                   )}
                 </div>
               ) : (
-                <Button
-                  variant="primary"
-                  disabled={!started || s.running || s.counts.imported === 0}
-                  loading={busy === 'cutover'}
-                  onClick={async () => {
-                    if (
-                      !(await confirm({
-                        title: t('Switch to the built-in archive?'),
-                        message: t('From now on documents are stored and changed in Paperless-AI. Paperless-ngx stays as it is.'),
-                        confirmLabel: t('Switch'),
-                      }))
-                    )
-                      return;
-                    await run(
-                      'cutover',
-                      () => post('/api/migration/cutover'),
-                      () => t('The built-in archive is in use now'),
-                    );
-                    await refresh();
-                  }}
-                >
-                  {t('Switch to the built-in archive')}
-                </Button>
+                <div className="space-y-4">
+                  {!newIds && (
+                    <Switch
+                      checked={analyzeUnprocessed}
+                      onChange={setAnalyzeUnprocessed}
+                      label={t('Analyse documents never analysed')}
+                      description={t(
+                        'Only documents Paperless-AI has not processed yet (e.g. automatic processing was off), also those later syncs bring in. Off: they keep the metadata from Paperless-ngx (no AI costs), even when a trigger tag is added later. On: they are analysed after the switch.',
+                      )}
+                    />
+                  )}
+                  <Button
+                    variant="primary"
+                    disabled={!started || s.running || s.counts.imported === 0}
+                    loading={busy === 'cutover'}
+                    onClick={async () => {
+                      if (
+                        !(await confirm({
+                          title: t('Switch to the built-in archive?'),
+                          message: t(
+                            'From now on documents are stored and changed in Paperless-AI. Paperless-ngx stays as it is.',
+                          ),
+                          confirmLabel: t('Switch'),
+                        }))
+                      )
+                        return;
+                      await run(
+                        'cutover',
+                        () => post('/api/migration/cutover', { analyze: analyzeUnprocessed }),
+                        () => t('The built-in archive is in use now'),
+                      );
+                      await refresh();
+                    }}
+                  >
+                    {t('Switch to the built-in archive')}
+                  </Button>
+                </div>
               )}
             </Card>
           )}

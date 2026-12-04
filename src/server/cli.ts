@@ -6,7 +6,8 @@
  *   paperless-ai migrate plan    --strategy single:<library> | owner:<shared library> [--archived] [--no-create-users] [--analyze]
  *   paperless-ai migrate start   (same options) – imports and waits until it is done
  *   paperless-ai migrate sync | status | discard
- *   paperless-ai migrate cutover – stop the server first (it switches the archive mode)
+ *   paperless-ai migrate cutover [--no-analyze] – stop the server first (it switches the archive mode);
+ *     --no-analyze: documents never analysed are not analysed after the switch either
  *   paperless-ai export --format ngx|plain --out <directory> [--library <id> …] [--checksums sha256|md5]
  *   paperless-ai backup - a backup now, with the settings of the backup page
  *   paperless-ai restore <file> [--password-file <file>] - checks and unpacks a backup; it is put in
@@ -51,6 +52,7 @@ const print = (v: unknown) => process.stdout.write(`${JSON.stringify(v, (_, x) =
 
 const USAGE = `Usage:
   paperless-ai migrate analyse|plan|start|sync|status|cutover|discard [--strategy single:<name>|owner:<shared>] [--archived] [--no-create-users] [--concurrency n] [--analyze]
+  paperless-ai migrate cutover [--no-analyze]   documents never analysed are not analysed after the switch either
   paperless-ai export --format ngx|plain --out <directory> [--library <id> …] [--checksums sha256|md5 (Paperless-ngx: md5 for older versions)]
   paperless-ai mcp [--url <address>] [--key <API key> | --key-file <file>]   MCP over stdio (for AI agents) – env: PAPERLESS_AI_URL, PAPERLESS_AI_API_KEY
   paperless-ai backup   a backup now, with the settings of the backup page
@@ -123,7 +125,7 @@ export async function main(argv: string[]): Promise<number> {
             print(m.status());
             break;
           case 'cutover':
-            print(await m.cutover({}));
+            print(await m.cutover({}, { analyze: !all.includes('--no-analyze') }));
             break;
           case 'discard':
             await m.discard();

@@ -61,6 +61,8 @@ interface StoredState {
   users: Record<string, number>;
   /** Decided at the first start: keep the ngx ids, or new ids (archive with documents of its own). */
   ids: 'keep' | 'new' | null;
+  /** The cutover's choice (kept ids): false – documents never analysed stay as imported, also those of later syncs. */
+  analyzeUnprocessed: boolean;
 }
 
 interface ItemRow {
@@ -150,6 +152,7 @@ export class MigrationService {
       libraries: [],
       users: {},
       ids: null,
+      analyzeUnprocessed: true,
       ...this.ctx.repos.kv.get<Partial<StoredState>>(STATE_KEY),
     };
   }
@@ -608,7 +611,10 @@ export class MigrationService {
       return null;
     }
     const meta = await c.req<{ original_checksum?: string; has_archive_version?: boolean; archive_checksum?: string | null }>(`/documents/${id}/metadata/`);
-    const opts = this.stored().options;
+    const s = this.stored();
+    const opts = s.options;
+    // Switched with `analyze: false`: a document a later sync brings in stays as imported, too.
+    const leaveUnanalysed = keep && s.state === 'cutover' && !s.analyzeUnprocessed && this.ctx.archiveMode() === 'builtin';
     const fileChanged = !existing || item?.checksum !== (meta.original_checksum ?? null);
     let original: { sha256: string; size: number; mime: string; filename: string } | null = null;
     let archived: { sha256: string; size: number } | null = null;
@@ -698,8 +704,10 @@ export class MigrationService {
       db.prepare(
         "UPDATE migration_items SET status = 'imported', imported_modified = ?, checksum = COALESCE(?, checksum), local_id = ?, error = NULL, attempts = attempts + 1, updated_at = ? WHERE ngx_id = ?",
       ).run(d.modified ?? null, meta.original_checksum ?? null, keep ? null : docId, now, id);
-      // New ids: the documents come with their metadata – analysed only when chosen (by the next scan).
-      if (!keep && !existing && !opts?.analyze) this.ctx.repos.documents.markSkipped(docId, d.title, IMPORTED_REASON, d.modified ?? null);
+      // The documents come with their metadata – analysed only when chosen: new ids at the start (by the
+      // next scan), kept ids at the cutover (documents without a processing state).
+      const leave = keep ? leaveUnanalysed && !this.ctx.repos.documents.get(docId) : !opts?.analyze;
+      if (!existing && leave) this.ctx.repos.documents.markSkipped(docId, d.title, IMPORTED_REASON, d.modified ?? null);
     })();
     return Array.isArray(d.notes) && d.notes.length ? { documentId: docId, notes: d.notes } : null;
   }
@@ -750,8 +758,12 @@ export class MigrationService {
     return { added, updated, deleted };
   }
 
-  /** Pause, final sync, switch to the built-in archive, resume. */
-  async cutover(hooks: { pause?: () => void; resume?: () => void }): Promise<MigrationStatus> {
+  /**
+   * Pause, final sync, switch to the built-in archive, resume. `analyze: false`: imported documents
+   * never processed (e.g. automatic processing was off) are not analysed after the switch either,
+   * nor those later syncs bring in.
+   */
+  async cutover(hooks: { pause?: () => void; resume?: () => void }, { analyze = true }: { analyze?: boolean } = {}): Promise<MigrationStatus> {
     if (this.ctx.archiveMode() === 'builtin') throw new Error('The built-in archive is in use already');
     const st = this.status();
     if (!st.strategy || st.counts.imported === 0) throw new Error('Import the documents first');
@@ -763,12 +775,32 @@ export class MigrationService {
       await this.local?.close();
       this.local = null;
       this.ctx.config.update({ archive: { mode: 'builtin' } });
-      this.save({ state: 'cutover', cutoverAt: Date.now() });
+      // Only once the built-in archive is in use: in companion mode no scan would process them again.
+      if (!analyze && this.ctx.archiveMode() === 'builtin') {
+        const n = this.markUnanalysed();
+        log.info(`${n} imported document(s) that were never analysed stay without analysis`);
+      }
+      this.save({ state: 'cutover', cutoverAt: Date.now(), analyzeUnprocessed: analyze });
       log.info('Switched to the built-in archive');
     } finally {
       hooks.resume?.();
     }
     return this.status();
+  }
+
+  /** Documents imported with their ids, without a processing state: marked "imported – not analysed". Returns how many. */
+  private markUnanalysed(): number {
+    const rows = this.ctx.db
+      .prepare(
+        `SELECT d.id, d.title, d.modified FROM migration_items m JOIN lib_documents d ON d.id = m.ngx_id
+         WHERE m.status = 'imported' AND m.local_id IS NULL AND NOT EXISTS (SELECT 1 FROM documents s WHERE s.id = d.id)`,
+      )
+      .all() as { id: number; title: string; modified: string }[];
+    const repo = this.ctx.repos.documents;
+    this.ctx.db.transaction(() => {
+      for (const r of rows) repo.markSkipped(r.id, r.title, IMPORTED_REASON, r.modified);
+    })();
+    return rows.length;
   }
 
   /** Before the cutover (or after an import with new ids): remove everything the migration imported. */
@@ -824,6 +856,10 @@ export class MigrationService {
     const s = this.stored();
     if (s.state !== 'cutover') throw new Error('This installation was not switched by the migration – there is no Paperless-ngx to switch back to');
     const changes = s.cutoverAt ? (this.ctx.db.prepare("SELECT COUNT(*) AS c FROM lib_document_events WHERE at > ? AND actor_type != 'import'").get(s.cutoverAt) as { c: number }).c : 0;
+    // Documents the switch left "imported – not analysed" are again without a processing state, as before it.
+    this.ctx.db
+      .prepare("DELETE FROM documents WHERE status = 'skipped' AND reason = ? AND id IN (SELECT ngx_id FROM migration_items WHERE local_id IS NULL)")
+      .run(IMPORTED_REASON);
     this.ctx.config.update({ archive: { mode: 'paperless' } });
     this.save({ state: 'imported', cutoverAt: null });
     log.warn(`Switched back to Paperless-ngx – ${changes} change(s) made in the built-in archive since the switch are not in Paperless-ngx`);
