@@ -126,10 +126,11 @@ describe('sync helpers with Paperless-ngx', () => {
     const file = await h.inject({ method: 'GET', url: '/api/documents/3/file', headers: auth });
     expect(file.headers.etag).toBe(`"${sha(archived)}"`);
 
-    // A newer version: the original is the version's; the metadata (of the first upload) is not used.
+    // A newer version: the metadata describes it (Paperless-ngx 3.x), so the detail knows the file /file sends.
     const v2 = Buffer.from('%PDF-1.4 version two');
     h.paperless.docs.get(3)!.versions.push({ id: 50_001, label: null, data: v2, added: '2024-02-01T00:00:00Z', content: '' });
-    expect(await get(3)).toMatchObject({ original_sha256: sha(v2), archive_sha256: null, sha256: null });
+    expect(await get(3)).toMatchObject({ original_sha256: sha(v2), archive_sha256: null, sha256: sha(v2) });
+    expect((await h.inject({ method: 'GET', url: '/api/documents/3/file', headers: auth })).headers.etag).toBe(`"${sha(v2)}"`);
   });
 
   it('has no checksums with Paperless-ngx 2.x (MD5)', async () => {

@@ -165,8 +165,8 @@ export class PaperlessBackend implements DocumentBackend {
 
   /**
    * SHA-256 from Paperless-ngx ≥ 3.0: the original from the newest entry of `versions` (in the
-   * list, no request per document). The archived PDF only with `detail`, from the metadata – used
-   * only when its original is the one of the current version.
+   * list, no request per document). The archived PDF only with `detail`, from the metadata, which
+   * describes the newest version; used only when its original matches that entry.
    */
   async fileChecksums(_scope: AccessScope, docs: ArchiveDocument[], opts: { detail?: boolean } = {}): Promise<Map<number, FileChecksums>> {
     const out = new Map<number, FileChecksums>();
@@ -186,7 +186,8 @@ export class PaperlessBackend implements DocumentBackend {
             .catch(() => null);
           const metaOriginal = sha256Of(meta?.original_checksum);
           const sums = out.get(d.id)!;
-          // The metadata describes the root document: only if that is the current file (or no versions are known).
+          // Without ?version= the metadata describes the newest version: taken when its original is the
+          // one of the newest entry of `versions` (or no versions are known).
           if (!meta || !metaOriginal || (sums.original ? sums.original !== metaOriginal : newerVersion(d))) return;
           const archive = meta.has_archive_version ? sha256Of(meta.archive_checksum) : null;
           out.set(d.id, { original: metaOriginal, archive, file: meta.has_archive_version ? archive : metaOriginal });

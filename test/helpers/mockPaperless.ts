@@ -379,8 +379,19 @@ export class MockPaperless {
     if ((m = /^\/api\/documents\/(\d+)\/metadata\/$/.exec(path)) && record.method === 'GET') {
       const doc = this.docs.get(Number(m[1]));
       if (!doc) return send(404, { detail: 'Not found.' });
-      // The root document's files (not those of a newer version).
+      // As Paperless-ngx 3.x without ?version=: the files of the newest version (as /download/ sends).
       const sum = (b: Buffer) => this.checksum(b);
+      const newest = doc.versions.at(-1);
+      if (newest)
+        return send(200, {
+          original_checksum: sum(newest.data),
+          original_size: newest.data.length,
+          original_mime_type: 'application/pdf',
+          original_filename: doc.original_file_name,
+          has_archive_version: false,
+          archive_checksum: null,
+          archive_size: null,
+        });
       return send(200, {
         original_checksum: sum(doc.file.data),
         original_size: doc.file.data.length,
