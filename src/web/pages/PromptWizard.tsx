@@ -24,12 +24,12 @@ import {
   buildWizardPrompt,
   TAG_AVOID_LABELS,
   TITLE_PLACEHOLDERS,
-  WIZARD_LANGUAGES,
   type PromptWizardAnswers,
 } from '@shared/promptWizard';
 import type { Config } from '../components/settingsForms';
 import { Page } from '../components/Layout';
 import { SavePromptModal } from '../components/promptLibrary';
+import { Choice, LanguageChoice } from '../components/promptWizardParts';
 import {
   Alert,
   Badge,
@@ -39,7 +39,6 @@ import {
   Input,
   NumberInput,
   PageHeader,
-  Select,
   Skeleton,
   Switch,
   TagInput,
@@ -65,7 +64,8 @@ type WizardState = {
 interface SettingsResponse {
   config: Config;
   locked: Record<string, string>;
-  defaults: { systemPrompt: string };
+  /** previousSystemPrompt: the default until 4.9 (still stored where it was never changed). */
+  defaults: { systemPrompt: string; previousSystemPrompt?: string };
 }
 
 const STEPS = [
@@ -105,21 +105,6 @@ const TYPE_SUGGESTIONS = [
   'Offer',
   'Reminder',
 ];
-/** Names of the languages in WIZARD_LANGUAGES, in the language of the interface (the value stays English: it goes into the prompt). */
-const LANGUAGE_NAMES: Record<string, string> = {
-  German: t('German'),
-  English: t('English'),
-  French: t('French'),
-  Spanish: t('Spanish'),
-  Italian: t('Italian'),
-  Dutch: t('Dutch'),
-  Portuguese: t('Portuguese'),
-  Polish: t('Polish'),
-  Swedish: t('Swedish'),
-  Danish: t('Danish'),
-  Czech: t('Czech'),
-  Turkish: t('Turkish'),
-};
 /** The labels of TAG_AVOID_LABELS in the language of the interface. */
 const TAG_AVOID_TEXT: Record<keyof typeof TAG_AVOID_LABELS, string> = {
   years: t('Years and dates (“2024”)'),
@@ -150,42 +135,6 @@ function exampleTitle(a: PromptWizardAnswers): string {
       .trim();
   }
   return `${t('Electricity bill')}${a.titleDate ? ` ${t('October 2026')}` : ''}${a.titleReference ? ` – ${t('invoice 4711')}` : ''}`;
-}
-
-function Choice<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: { value: T; title: string; text: ReactNode }[];
-}) {
-  return (
-    <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={value === o.value}
-          onClick={() => onChange(o.value)}
-          className={cn(
-            'rounded-xl border p-3 text-left transition',
-            value === o.value
-              ? 'border-accent bg-accent-soft/50 ring-1 ring-accent'
-              : 'border-border hover:border-border-strong hover:bg-surface-2',
-          )}
-        >
-          <div className="flex items-center justify-between text-sm font-medium">
-            {o.title}
-            {value === o.value && <Check className="size-4 text-accent" />}
-          </div>
-          <div className="mt-1 text-xs text-muted">{o.text}</div>
-        </button>
-      ))}
-    </div>
-  );
 }
 
 function TestPanel({ state, prompt }: { state: WizardState; prompt: string }) {
@@ -355,7 +304,8 @@ export default function PromptWizardPage() {
   const manualPrompt =
     savedPrompt !== '' &&
     savedPrompt !== buildWizardPrompt(p.promptWizard).trim() &&
-    savedPrompt !== loaded.defaults.systemPrompt.trim();
+    savedPrompt !== loaded.defaults.systemPrompt.trim() &&
+    savedPrompt !== loaded.defaults.previousSystemPrompt?.trim();
   const promptLocked = locked['processing.systemPrompt'];
 
   const save = async () => {
@@ -437,50 +387,7 @@ export default function PromptWizardPage() {
         </Field>
       </div>
     ),
-    language: (
-      <div className="space-y-6">
-        <Choice
-          value={a.language}
-          onChange={(v) => setA('language', v)}
-          options={[
-            {
-              value: 'document',
-              title: t('Like the document'),
-              text: t('German letters get German titles and tags, English ones English.'),
-            },
-            {
-              value: 'fixed',
-              title: t('Always one language'),
-              text: t('Everything in one language – recommended for mixed-language archives, keeps tags consistent.'),
-            },
-          ]}
-        />
-        {a.language === 'fixed' && (
-          <Field label={t('Language')} hint={t('Title, tags and document type are written in this language.')}>
-            <Select
-              value={WIZARD_LANGUAGES.includes(a.fixedLanguage) ? a.fixedLanguage : '__other'}
-              onChange={(e) => setA('fixedLanguage', e.target.value === '__other' ? '' : e.target.value)}
-            >
-              {WIZARD_LANGUAGES.map((l) => (
-                <option key={l} value={l}>
-                  {LANGUAGE_NAMES[l] ?? l}
-                </option>
-              ))}
-              <option value="__other">{t('Other…')}</option>
-            </Select>
-            {!WIZARD_LANGUAGES.includes(a.fixedLanguage) && (
-              <Input
-                className="mt-2"
-                placeholder={t('Language')}
-                value={a.fixedLanguage}
-                onChange={(e) => setA('fixedLanguage', e.target.value)}
-                aria-label={t('Other language')}
-              />
-            )}
-          </Field>
-        )}
-      </div>
-    ),
+    language: <LanguageChoice answers={a} onChange={setA} />,
     title: (
       <div className="space-y-6">
         <Choice

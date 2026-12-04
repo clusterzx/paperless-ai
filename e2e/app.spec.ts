@@ -85,6 +85,10 @@ test('setup wizard configures Paperless-AI', async ({ page, request }) => {
   // Keep automatic processing off for a deterministic test; documents are processed via "Scan now".
   await page.getByRole('switch', { name: 'Process new documents automatically' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
+  // The first prompt from the basics of the prompt wizard (#1083); the defaults are fine.
+  await expect(page.getByRole('heading', { name: 'How should the AI write?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText('In the language of the document')).toBeVisible();
   await page.getByRole('button', { name: 'Finish setup' }).click();
 
   await expect(dashboardHeading(page)).toBeVisible();

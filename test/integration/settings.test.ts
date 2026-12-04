@@ -25,7 +25,9 @@ describe('settings', () => {
     expect(body.config.ai.openai.apiKey).toBe('');
     expect(body.config.security).toMatchObject({ apiKey: SECRET_MASK, jwtSecret: SECRET_MASK });
     expect(body.locked).toEqual({});
-    expect(body.defaults.systemPrompt).toContain('document analyzer');
+    // The default prompt is the wizard's (#1083); the default until 4.9 is named so it is recognised.
+    expect(body.defaults.systemPrompt).toContain('in the language of the document');
+    expect(body.defaults.previousSystemPrompt).toContain('document analyzer');
     expect(typeof body.localEmbeddings).toBe('boolean');
     expect(JSON.stringify(body)).not.toContain(h.paperless.token);
     expect(JSON.stringify(body)).not.toContain(h.ctx.cfg.security.apiKey);

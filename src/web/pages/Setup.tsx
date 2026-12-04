@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Archive, ArrowLeft, ArrowRight, Bot, Check, Plug, Rocket, Sparkles, Workflow } from 'lucide-react';
+import { Archive, ArrowLeft, ArrowRight, Bot, Check, Languages, Plug, Rocket, Sparkles, Workflow } from 'lucide-react';
 import type { ConnectionTestResult, SessionInfo } from '@shared/api';
 import { AuthShell, OrDivider } from './Login';
 import { SsoButton } from '../components/singleSignOn';
 import { RestoreBackup } from '../components/restoreBackup';
+import { LANGUAGE_NAMES, PromptBasics } from '../components/promptWizardParts';
+import { buildWizardPrompt, type PromptWizardAnswers } from '@shared/promptWizard';
 import {
   AiSection,
   ConnectionSection,
@@ -23,7 +25,7 @@ import { useSession } from '../lib/session';
 interface Defaults {
   config: Config;
   locked: Locked;
-  defaults: { systemPrompt: string };
+  defaults: { systemPrompt: string; previousSystemPrompt?: string };
   localEmbeddings: boolean;
   needsUser: boolean;
   archive?: { defaultStorageDir: string; networkWarning: string | null };
@@ -170,7 +172,7 @@ function SetupCodeForm({ error, onCode }: { error: string | null; onCode: (code:
   );
 }
 
-type StepId = 'account' | 'archive' | 'paperless' | 'ai' | 'processing' | 'finish';
+type StepId = 'account' | 'archive' | 'paperless' | 'ai' | 'processing' | 'prompt' | 'finish';
 
 function Wizard({
   defaults,
@@ -187,6 +189,11 @@ function Wizard({
   const locked = defaults.locked;
   const builtin = draft.archive.mode === 'builtin';
   const [libraryName, setLibraryName] = useState(t('Archive'));
+  // The first prompt comes from the prompt wizard's basics (#1083), unless a prompt is already set:
+  // by an environment variable, or one kept from an earlier installation.
+  const askPrompt =
+    !locked['processing.systemPrompt'] && defaults.config.processing.systemPrompt.trim() === defaults.defaults.systemPrompt.trim();
+  const answers = draft.processing.promptWizard;
   const steps = useMemo<{ id: StepId; label: string }[]>(
     () => [
       ...(defaults.needsUser ? [{ id: 'account' as const, label: t('Account') }] : []),
@@ -194,9 +201,10 @@ function Wizard({
       ...(builtin ? [] : [{ id: 'paperless' as const, label: 'Paperless-ngx' }]),
       { id: 'ai', label: t('AI provider') },
       { id: 'processing', label: t('Processing') },
+      ...(askPrompt ? [{ id: 'prompt' as const, label: t('Prompt') }] : []),
       { id: 'finish', label: t('Finish') },
     ],
-    [defaults.needsUser, builtin],
+    [defaults.needsUser, builtin, askPrompt],
   );
   const [index, setIndex] = useState(0);
   const step = steps[index].id;
@@ -248,7 +256,9 @@ function Wizard({
             ? { libraryName, ocr: locked['ocr.enabled'] ? {} : { enabled: true, mode: draft.ocr.mode } }
             : { paperless: draft.paperless }),
           ai: draft.ai,
-          processing: draft.processing,
+          processing: askPrompt
+            ? { ...draft.processing, promptWizard: { ...answers, used: true }, systemPrompt: buildWizardPrompt(answers) }
+            : draft.processing,
           rag: draft.rag,
         },
         force,
@@ -268,6 +278,7 @@ function Wizard({
     paperless: t('Connect Paperless-ngx'),
     ai: t('Choose your AI provider'),
     processing: t('Processing'),
+    prompt: t('How should the AI write?'),
     finish: t('Ready to go'),
   };
   const descriptions: Record<StepId, string> = {
@@ -276,6 +287,7 @@ function Wizard({
     paperless: t('URL and API token'),
     ai: t('Cloud, compatible API or local'),
     processing: t('What the AI may change'),
+    prompt: t('Owners, language and titles'),
     finish: t('Review and start'),
   };
   const stepper = (
@@ -482,6 +494,17 @@ function Wizard({
             </div>
           </div>
         )}
+        {step === 'prompt' && (
+          <div className="space-y-6">
+            <p className="text-sm text-muted">
+              {t('These answers make the prompt the AI works with. Tags, document types and own rules can be refined later with the prompt wizard (Settings → Prompt).')}
+            </p>
+            <PromptBasics
+              answers={answers}
+              onChange={<K extends keyof PromptWizardAnswers>(key: K, value: PromptWizardAnswers[K]) => set(`processing.promptWizard.${key}`, value)}
+            />
+          </div>
+        )}
         {step === 'finish' && (
           <div className="space-y-5">
             <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface shadow-card">
@@ -515,6 +538,18 @@ function Wizard({
                       : t('On ({interval}) · all documents', { interval: draft.processing.scanInterval })
                     : t('Off'),
                 },
+                ...(askPrompt
+                  ? [
+                      {
+                        icon: <Languages />,
+                        label: t('Prompt'),
+                        value:
+                          answers.language === 'fixed' && answers.fixedLanguage.trim()
+                            ? t('Always in {language}', { language: LANGUAGE_NAMES[answers.fixedLanguage] ?? answers.fixedLanguage })
+                            : t('In the language of the document'),
+                      },
+                    ]
+                  : []),
                 {
                   icon: <Sparkles />,
                   label: t('Ask your archive'),
