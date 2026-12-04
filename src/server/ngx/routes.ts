@@ -43,6 +43,8 @@ import {
   documentDateOf,
   filterFromQuery,
   matchesNothing,
+  nameMatches,
+  nameTests,
   ngxDocument,
   shownCreated,
   NGX_VERSION,
@@ -528,16 +530,15 @@ export const ngxRoutes =
       if (kind === 'correspondent') return { ...base, last_correspondence: null };
       return base;
     };
-    const labelFilter = (q: Query) => (i: { item: { id: number; name: string } }) => {
+    const labelFilter = (q: Query) => {
       const idList = q.id__in ?? q.ids__in;
       const ids = idList ? idList.split(',').map(Number) : null;
-      if (ids && !ids.includes(i.item.id)) return false;
-      if (q.id && Number(q.id) !== i.item.id) return false;
-      const name = (q.name__icontains ?? q.name__istartswith ?? '').toLowerCase();
-      if (name && !(q.name__istartswith ? i.item.name.toLowerCase().startsWith(name) : i.item.name.toLowerCase().includes(name)))
-        return false;
-      if (q.name__iexact && i.item.name.toLowerCase() !== q.name__iexact.toLowerCase()) return false;
-      return true;
+      const names = nameTests(q, 'name');
+      return (i: { item: { id: number; name: string } }) => {
+        if (ids && !ids.includes(i.item.id)) return false;
+        if (q.id && Number(q.id) !== i.item.id) return false;
+        return names.every((test) => test(i.item.name));
+      };
     };
     /** The label and its library; 404 when the caller cannot see it, 403 when they cannot change it. */
     const labelOf = async (scope: AccessScope, kind: MetadataKind, id: number, forChange: boolean) => {
@@ -812,6 +813,43 @@ export const ngxRoutes =
       }
     };
 
+    /**
+     * The name filters of Paperless-ngx (`correspondent__name__iexact=…`, `tags__name__icontains=…`) added
+     * to the filter as ids; false when a name filter matches nothing – then no document matches either.
+     */
+    const addNameFilters = async (scope: AccessScope, q: Query, filter: DocumentFilter): Promise<boolean> => {
+      if (!Object.keys(q).some((k) => k.includes('__name__'))) return true;
+      const labels = await labelLists(scope);
+      const named = (entries: LabelEntry[]) => () => entries.map((e) => e.item);
+      const keep = (prev: number[] | undefined, ids: number[]) => {
+        const wanted = new Set(ids);
+        return (prev ?? ids).filter((id) => wanted.has(id));
+      };
+      const fields = [
+        ['correspondent', 'correspondents', named(labels.correspondent)],
+        ['document_type', 'documentTypes', named(labels.documentType)],
+        ['storage_path', 'storagePaths', () => local().storagePaths(scope)],
+      ] as const;
+      for (const [field, key, items] of fields) {
+        for (const ids of nameMatches(q, field, items)) {
+          filter[key] = keep(filter[key], ids);
+          if (!filter[key].length) return false;
+        }
+      }
+      // Each tag filter is a tag of its own (`tags__name__istartswith=a&tags__name__iendswith=b`: a tag
+      // starting with a and a tag ending with b), and any tag of the name counts.
+      for (const ids of nameMatches(q, 'tags', named(labels.tag))) {
+        if (!ids.length) return false;
+        if (ids.length === 1) filter.tagsAll = [...(filter.tagsAll ?? []), ids[0]];
+        else if (!filter.tagsAny?.length) filter.tagsAny = ids;
+        else {
+          filter.ids = keep(filter.ids, await ctx.backend(scope).documentIds({ tagsAny: ids }));
+          if (!filter.ids.length) return false;
+        }
+      }
+      return true;
+    };
+
     /** The document list: Paperless-ngx filters, ordering and pages. */
     app.get('/ngx/api/documents/', auth, async (req) => {
       local();
@@ -820,6 +858,7 @@ export const ngxRoutes =
       const { page, pageSize } = pageParams(q, 25, 100_000);
       const filter: DocumentFilter = filterFromQuery(q);
       if (q.custom_field_query) filter.customFieldQuery = await customFieldQueryOf(scope, q.custom_field_query);
+      if (!(await addNameFilters(scope, q, filter))) return paginate(req, [], 0, page, pageSize, []);
       const view = ctx.backend(scope);
       // "More like this": the documents closest in meaning with AI search, ranked among those the other
       // filters leave as in Paperless-ngx; else those sharing its words (its title as a full text query).
@@ -881,7 +920,8 @@ export const ngxRoutes =
         if (ranked)
           json.__search_hit__ = {
             score: similar?.get(d.id) ?? 1,
-            highlights: res.snippets?.[d.id] ?? '',
+            // Words marked with <b>, as Paperless-ngx marks them.
+            highlights: (res.snippets?.[d.id] ?? '').replace(/<(\/?)mark>/g, '<$1b>'),
             note_highlights: '',
             rank: null,
           };

@@ -161,6 +161,16 @@ test('document chat streams an answer in the tab of the document (old links lead
   await expect(page.getByText('kurze Zusammenfassung')).toBeVisible();
 });
 
+test('document links of Paperless-ngx open the document', async ({ page }) => {
+  await login(page);
+  await page.goto('/documents/4/details');
+  await expect(page).toHaveURL(/\/documents\/4$/);
+  await expect(page.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true');
+  await page.goto('/documents/4/content');
+  await expect(page).toHaveURL(/\/documents\/4\?tab=text$/);
+  await expect(page.getByRole('tab', { name: 'Text' })).toHaveAttribute('aria-selected', 'true');
+});
+
 test('manual review analyses and saves a document', async ({ page }) => {
   await login(page);
   await page.goto('/review?doc=3');

@@ -53,6 +53,7 @@ Storage paths (they place files in the [folder view](built-in-archive.md#folder-
 - Paths: `/ngx/api/…` with the trailing slash of Paperless-ngx; answers carry `X-Api-Version: 9` and `X-Version: 2.17.1`; versions above 9 are answered with 406, so apps fall back to 9.
 - As in Paperless-ngx, the API root (`/ngx/api/`) and the version check (`/ngx/api/remote_version/`) answer without signing in – apps test the server address with them. Everything else needs the token.
 - Errors in the format of Paperless-ngx (`{"detail": …}`, `{"non_field_errors": […]}`).
+- Document filters by name as in Paperless-ngx: `correspondent__name__`, `document_type__name__`, `storage_path__name__` and `tags__name__` with `iexact`, `icontains`, `istartswith` or `iendswith`; a name that matches nothing gives no document. Search highlights mark the words with `<b>`.
 - A document without a document date shows the day it was added (Paperless-ngx always has a date, and the apps need one). That date is not saved when the app sends the document back; a date picked in the app is.
 - Changes made through the apps appear in the change log of the document with “ngx-api” as their source and can be undone in Paperless-AI.
 - With Paperless-ngx as the archive the compatible API is not there – connect the app to Paperless-ngx itself.
