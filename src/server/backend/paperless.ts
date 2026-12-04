@@ -9,6 +9,7 @@ import type { AccessScope } from '../access/scope.js';
 import { describeError } from '../util/http.js';
 import type { MetadataCache } from './metadata.js';
 import {
+  ArchiveError,
   type ArchiveDocument,
   type BackendCapabilities,
   type BackendInfo,
@@ -22,6 +23,7 @@ import {
   type DocumentQuery,
   type DocumentQueryResult,
   type DocumentSearchQuery,
+  type FileChecksums,
   type FileData,
   type IngestChannel,
   type IngestFile,
@@ -52,9 +54,16 @@ const ENDPOINT: Record<MetadataKind, string> = {
 };
 
 /** Fields of list rows (no content – it is large). */
-const LIST_FIELDS = ['id', 'title', 'created', 'modified', 'added', 'tags', 'correspondent', 'document_type', 'storage_path', 'owner', 'archive_serial_number', 'original_file_name', 'mime_type', 'page_count', 'custom_fields', 'notes'];
+const LIST_FIELDS = ['id', 'title', 'created', 'modified', 'added', 'tags', 'correspondent', 'document_type', 'storage_path', 'owner', 'archive_serial_number', 'original_file_name', 'archived_file_name', 'mime_type', 'page_count', 'custom_fields', 'notes', 'versions'];
+/** A SHA-256 checksum (Paperless-ngx ≥ 3.0; 2.x uses MD5, which is never taken for one). */
+const SHA256 = /^[0-9a-f]{64}$/i;
+const sha256Of = (v: unknown): string | null => (typeof v === 'string' && SHA256.test(v) ? v.toLowerCase() : null);
 /** Above this many matches, filtered facets fall back to the unfiltered counts. */
 const FACET_LIMIT = 20_000;
+/** API version of Paperless-ngx 3.0 – the first with SHA-256 checksums (paperless-ngx#12432). */
+const SHA256_API_VERSION = 10;
+/** Checksum lookups sent to Paperless-ngx at the same time (its filter takes one checksum per request). */
+const LOOKUP_CONCURRENCY = 8;
 
 export interface PaperlessBackendOptions {
   url: string;
@@ -152,6 +161,67 @@ export class PaperlessBackend implements DocumentBackend {
 
   getDocument(_scope: AccessScope, id: number): Promise<ArchiveDocument> {
     return this.client.getDocument(id);
+  }
+
+  /**
+   * SHA-256 from Paperless-ngx ≥ 3.0: the original from the newest entry of `versions` (in the
+   * list, no request per document). The archived PDF only with `detail`, from the metadata, which
+   * describes the newest version; used only when its original matches that entry.
+   */
+  async fileChecksums(_scope: AccessScope, docs: ArchiveDocument[], opts: { detail?: boolean } = {}): Promise<Map<number, FileChecksums>> {
+    const out = new Map<number, FileChecksums>();
+    const newerVersion = (d: ArchiveDocument) => (d.versions?.length ?? 0) > 1;
+    for (const d of docs) {
+      const original = sha256Of(d.versions?.[0]?.checksum);
+      // Without an archived PDF /file sends the original; with versions it is not known which file of which version.
+      const file = original && d.archived_file_name === null && !newerVersion(d) ? original : null;
+      out.set(d.id, { original, archive: null, file });
+    }
+    // Paperless-ngx 2.x: the metadata has MD5 checksums – not worth a request.
+    if (opts.detail && (await this.client.connect()).apiVersion >= SHA256_API_VERSION) {
+      await Promise.all(
+        docs.map(async (d) => {
+          const meta = await this.client
+            .req<{ original_checksum?: string | null; has_archive_version?: boolean; archive_checksum?: string | null }>(`/documents/${d.id}/metadata/`)
+            .catch(() => null);
+          const metaOriginal = sha256Of(meta?.original_checksum);
+          const sums = out.get(d.id)!;
+          // Without ?version= the metadata describes the newest version: taken when its original is the
+          // one of the newest entry of `versions` (or no versions are known).
+          if (!meta || !metaOriginal || (sums.original ? sums.original !== metaOriginal : newerVersion(d))) return;
+          const archive = meta.has_archive_version ? sha256Of(meta.archive_checksum) : null;
+          out.set(d.id, { original: metaOriginal, archive, file: meta.has_archive_version ? archive : metaOriginal });
+        }),
+      );
+    }
+    return out;
+  }
+
+  /**
+   * Paperless-ngx's `checksum` filter, one request per checksum (it has no "one of"). It matches
+   * Document.checksum – the first upload, not a newer version of the document.
+   */
+  async documentsBySha256(_scope: AccessScope, sha256: string[]): Promise<Map<string, number>> {
+    await this.requireSha256();
+    const out = new Map<string, number>();
+    const queue = [...sha256];
+    const worker = async () => {
+      for (let h = queue.shift(); h !== undefined; h = queue.shift()) {
+        const res = await this.client.req<Paginated<{ id: number }>>('/documents/', {
+          query: { checksum__iexact: h, fields: 'id', ordering: 'id', page_size: 1 },
+        });
+        if (res.results[0]) out.set(h, res.results[0].id);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(LOOKUP_CONCURRENCY, queue.length) }, worker));
+    return out;
+  }
+
+  /** Paperless-ngx 2.x keeps MD5 checksums: a SHA-256 would find nothing, which a client must not take for "not there". */
+  private async requireSha256(): Promise<void> {
+    if ((await this.client.connect()).apiVersion < SHA256_API_VERSION) {
+      throw new ArchiveError('Looking up documents by SHA-256 needs Paperless-ngx 3.0 or newer (older versions keep MD5 checksums)', 409, 'not_supported_by_backend');
+    }
   }
 
   /** Paperless-ngx ≥ 1.13 answers the next free ASN; older versions: the highest one plus one. */
@@ -277,6 +347,10 @@ export class PaperlessBackend implements DocumentBackend {
     if (f.addedFrom) q.added__date__gte = f.addedFrom;
     if (f.addedTo) q.added__date__lte = f.addedTo;
     if (f.modifiedFrom) q.modified__gte = f.modifiedFrom;
+    if (f.sha256) {
+      await this.requireSha256();
+      q.checksum__iexact = f.sha256;
+    }
     // Words to leave out: Paperless-ngx's full text search understands NOT (next to other words).
     const exclude = (f.notQuery ?? '').split(/\s+/).filter(Boolean);
     if (f.query?.trim()) q.query = [f.query.trim(), ...exclude.map((w) => `NOT ${w.replace(/["()]/g, '')}`)].join(' ');

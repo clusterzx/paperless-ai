@@ -71,9 +71,24 @@ test('setup wizard sets up the built-in archive', async ({ page, request }) => {
   await page.getByPlaceholder('deepseek-chat').fill('mock-gpt');
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
+  // The first prompt: whose archive it is, the language and the titles (#1083).
+  await expect(page.getByRole('heading', { name: 'How should the AI write?' })).toBeVisible();
+  const owners = page.getByPlaceholder('e.g. Max Mustermann, Mustermann GmbH');
+  await owners.fill('Familie Muster');
+  await owners.press('Enter');
+  await page.getByRole('radio', { name: /Always one language/ }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByText(/Built-in · library “Familie”/)).toBeVisible();
+  await expect(page.getByText('Always in German')).toBeVisible();
   await page.getByRole('button', { name: 'Finish setup' }).click();
   await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening|night)/ })).toBeVisible();
+  // The prompt of the wizard is the system prompt now.
+  const settings = (await (await page.request.get('/api/settings')).json()) as {
+    config: { processing: { systemPrompt: string; promptWizard: { used: boolean; owners: string[]; language: string } } };
+  };
+  expect(settings.config.processing.promptWizard).toMatchObject({ used: true, owners: ['Familie Muster'], language: 'fixed' });
+  expect(settings.config.processing.systemPrompt).toContain('Familie Muster');
+  expect(settings.config.processing.systemPrompt).toContain('in German');
 });
 
 test('uploads a document, which is stored, read and analysed', async ({ page }) => {

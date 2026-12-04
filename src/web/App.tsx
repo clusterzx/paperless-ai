@@ -5,6 +5,7 @@ import { Layout } from './components/Layout';
 import { Button, ConfirmProvider, EmptyState, Spinner, ToastProvider } from './components/ui';
 import { SessionProvider, ThemeProvider, useSession } from './lib/session';
 import { t } from './lib/i18n';
+import type { TabId } from './pages/Document';
 
 const LoginPage = lazy(() => import('./pages/Login'));
 const SetupPage = lazy(() => import('./pages/Setup'));
@@ -120,6 +121,8 @@ function Routes() {
             <Route path="/" component={DashboardPage} />
             <Route path="/documents" component={DocumentsPage} />
             <Route path="/documents/:id" component={DocumentPage} />
+            {/* Document pages of Paperless-ngx (/documents/12/details, …/notes): ids stay the same when moving here */}
+            <Route path="/documents/:id/:section" component={NgxDocumentRedirect} />
             <Route path="/inbox" component={InboxPage} />
             <Route path="/metadata" component={MetadataPage} />
             <Route path="/trash" component={TrashPage} />
@@ -169,6 +172,18 @@ function Routes() {
 function ChatRedirect() {
   const doc = Number(new URLSearchParams(window.location.search).get('doc'));
   return <Redirect to={Number.isInteger(doc) && doc > 0 ? `/documents/${doc}?tab=chat` : '/documents'} replace />;
+}
+
+/** The tabs of a document page in Paperless-ngx that have one here; the others open the details. */
+const NGX_TABS = new Map<string, TabId>([
+  ['content', 'text'],
+  ['notes', 'notes'],
+  ['history', 'activity'],
+]);
+
+function NgxDocumentRedirect({ params }: { params: { id: string; section: string } }) {
+  const tab = NGX_TABS.get(params.section);
+  return <Redirect to={`/documents/${params.id}${tab ? `?tab=${tab}` : ''}`} replace />;
 }
 
 export default function App() {

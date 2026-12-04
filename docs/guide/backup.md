@@ -33,7 +33,7 @@ One file per backup, named `paperless-ai-backup-<date>-<time>.tar` (or `.tar.enc
         - /srv/backups/paperless-ai:/backups
   ```
 
-  and set the folder to `/backups` (or `BACKUP_DIR=/backups`, which also lets a fresh installation find the backups there).
+  and set the folder to `/backups` (or `BACKUP_DIR=/backups`, which also lets a fresh installation find the backups there). A NAS or Nextcloud works the same way: [On a NAS or in Nextcloud](#on-a-nas-or-in-nextcloud).
 - **Backups kept:** the newest ones stay (default 7); older backup files in the folder are deleted. Only files named like a backup are ever touched.
 - **Password** (optional): encrypts the backup (AES-256-GCM, key from the password with scrypt). **Without the password a backup cannot be restored**: keep it outside Paperless-AI, e.g. in a password manager. Without a password, anyone who has a backup file can read your documents and the keys of this instance.
 - **Include the search index** (default off): the backup gets larger; after a restore *Ask your archive* works at once instead of embedding the archive again.
@@ -46,6 +46,50 @@ docker compose exec paperless-ai node dist/server/cli.js backup
 ```
 
 A file the database knows but the archive no longer has is noted in the backup (*… files of the archive were missing*) instead of failing it.
+
+### On a NAS or in Nextcloud
+
+Paperless-AI writes the backups into a folder, and any folder mounted into the container works. Mount it as `/backups` and set the folder to `/backups` (or `BACKUP_DIR=/backups`).
+
+**NAS share (SMB/CIFS)** as a Docker volume, without changes on the host:
+
+```yaml
+services:
+  paperless-ai:
+    volumes:
+      - paperless-ai_data:/app/data
+      - nas_backups:/backups
+
+volumes:
+  paperless-ai_data:
+  nas_backups:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: //nas.local/backups/paperless-ai
+      o: "username=backup,password=${NAS_PASSWORD},vers=3.0"
+```
+
+**NFS:** the same volume with
+
+```yaml
+    driver_opts:
+      type: nfs
+      device: ":/volume1/backups/paperless-ai"
+      o: "addr=nas.local,rw,nfsvers=4"
+```
+
+**Nextcloud, ownCloud or another WebDAV server:** mount it on the host with [rclone](https://rclone.org/webdav/) and bind-mount that folder (as in the example above):
+
+```bash
+# once: rclone config, a remote "nextcloud" of type webdav (vendor nextcloud),
+# URL https://cloud.example.com/remote.php/dav/files/<user>/ and an app password
+rclone mount nextcloud:Backups/paperless-ai /srv/backups/paperless-ai --vfs-cache-mode writes --daemon
+```
+
+Or keep the default folder and copy it after each backup, e.g. with a nightly `rclone copy /path/to/data/backups/archive nextcloud:Backups/paperless-ai`. Nextcloud keeps deleted files in its trash bin, so old backups that Paperless-AI removes still count towards the quota there until the trash is emptied.
+
+To restore on a new server, mount the same folder there: the setup lists its backups.
 
 ## Restoring
 

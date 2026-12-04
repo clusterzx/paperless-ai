@@ -31,7 +31,7 @@ volumes:
 docker compose up -d
 ```
 
-Open `http://<your-server>:3000`. The setup wizard asks for your account, the archive (Paperless-ngx or the [built-in archive](built-in-archive.md)), the AI provider and the processing options. No restart is needed afterwards.
+Open `http://<your-server>:3000`. The setup wizard asks for your account, the archive (Paperless-ngx or the [built-in archive](built-in-archive.md)), the AI provider, the processing options and how the AI should write: who owns the archive, the language of titles and tags, and the kind of titles. From these answers it makes the system prompt; the prompt wizard (*Settings → Prompt*) refines it later. With `SYSTEM_PROMPT` set, that step is skipped. No restart is needed afterwards.
 
 > [!IMPORTANT]
 > Until the first account exists, the setup wizard is open to everyone who can reach it. Complete the setup before the instance is reachable from other networks, and keep Paperless-AI in your local network or behind a VPN or an authenticating reverse proxy.

@@ -9,7 +9,7 @@ import {
   parseBool,
   parseLegacyCustomFields,
 } from '../../src/server/config/legacy.js';
-import { DEFAULT_SYSTEM_PROMPT } from '../../src/server/config/defaults.js';
+import { buildWizardPrompt } from '../../src/shared/promptWizard.js';
 import { configSchema, defaultConfig, SECRET_MASK } from '../../src/server/config/schema.js';
 import { makeTempDir } from '../helpers/appHarness.js';
 
@@ -389,8 +389,10 @@ describe('ConfigStore', () => {
     expect(store.current.processing.systemPrompt).toBe('Mine');
   });
 
-  it('defaults include the default system prompt', () => {
-    expect(configSchema.parse({}).processing.systemPrompt).toBe(DEFAULT_SYSTEM_PROMPT);
+  it('defaults include the default system prompt: the prompt of the wizard with its default answers', () => {
+    const p = configSchema.parse({}).processing;
+    expect(p.systemPrompt).toBe(buildWizardPrompt(p.promptWizard));
+    expect(p.systemPrompt).toContain('in the language of the document');
     expect(deepMerge({ a: { b: 1, c: [1] } }, { a: { c: [2], d: undefined } })).toEqual({ a: { b: 1, c: [2] } });
   });
 });

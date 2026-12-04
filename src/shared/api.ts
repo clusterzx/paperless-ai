@@ -155,7 +155,7 @@ export interface DocumentDetail extends DocumentSummary {
   role?: LibraryRole | null;
   /** Notes on the document (built-in archive). */
   note_count?: number;
-  /** SHA-256 of the current files, as in DocumentRow (built-in archive; null with Paperless-ngx). */
+  /** SHA-256 of the current files, as in DocumentRow. */
   original_sha256?: string | null;
   archive_sha256?: string | null;
   sha256?: string | null;
@@ -177,8 +177,10 @@ export interface DocumentRow extends DocumentSummary {
   custom_fields: CustomFieldValue[];
   status: DocumentStatus | null;
   /**
-   * SHA-256 (hex) of the files of the current version – built-in archive; null with Paperless-ngx.
+   * SHA-256 (hex) of the files of the current version; null where it is not known.
    * `sha256` is the file GET /api/documents/:id/file sends (the archived PDF if there is one).
+   * Paperless-ngx ≥ 3.0: the original in the list and the detail; the archived PDF (and so
+   * `sha256` of a document with one) only in GET /api/documents/:id. Paperless-ngx 2.x: null (MD5).
    */
   original_sha256: string | null;
   archive_sha256: string | null;
@@ -239,6 +241,8 @@ export interface DocumentFilterParams {
   modifiedFrom?: string;
   /** JSON array of custom field conditions: [{ field, op: exists|eq|gte|lte|contains, value }] */
   cf?: string;
+  /** SHA-256 (hex, 64 characters) of the original file: the documents that have it. */
+  sha256?: string;
 }
 
 export interface DocumentUpdateInput {

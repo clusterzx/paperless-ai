@@ -108,6 +108,33 @@ describe('OllamaClient.complete', () => {
     await expect(c.complete(messages, { maxTokens: 300 })).rejects.toThrow(/whole output budget/);
   });
 
+  it('learns that a model thinks from an answer with thinking, also when it still answered (#1074)', async () => {
+    // gemma4 thinks by default when `think` is not sent: it answers, but the thinking ate tokens.
+    llm.reply({ content: '{"title":"ok"}', thinking: 'Let me look at the document first.' });
+    const c = client({ model: 'gemma4:12b' });
+    expect((await c.complete(messages, { maxTokens: 300 })).text).toBe('{"title":"ok"}');
+    await c.complete(messages, { maxTokens: 300 });
+    expect(chatBodies().map((b) => (b.options as { num_predict: number }).num_predict)).toEqual([300, 300 + 8192]);
+  });
+
+  it('retries a cut-off answer of a model that thought, with room for the thinking (#1074)', async () => {
+    llm.reply((req) => {
+      const opts = req.body.options as { num_predict?: number };
+      return (opts.num_predict ?? 0) <= 300 ? { content: '{"title": "Cu', thinking: 'Long thoughts', finishReason: 'length' } : '{"title":"Complete"}';
+    });
+    const res = await client({ model: 'gemma4:12b' }).complete(messages, { maxTokens: 300 });
+    expect(res).toMatchObject({ text: '{"title":"Complete"}', truncated: false });
+    expect(chatBodies().map((b) => (b.options as { num_predict: number }).num_predict)).toEqual([300, 300 + 8192]);
+  });
+
+  it('does not learn thinking when thinking is switched off', async () => {
+    llm.reply({ content: '{"title": "Cu', thinking: 'Still thinking', finishReason: 'length' });
+    const c = client({ model: 'gemma4:12b', think: 'off' });
+    expect((await c.complete(messages, { maxTokens: 300 })).truncated).toBe(true);
+    await c.complete(messages, { maxTokens: 300 });
+    expect(chatBodies().map((b) => (b.options as { num_predict: number }).num_predict)).toEqual([300, 300]);
+  });
+
   it('marks answers that were cut off at num_predict (#1001)', async () => {
     llm.reply({ content: '{"title": "Cut', finishReason: 'length' });
     expect(await client().complete(messages, { maxTokens: 300 })).toMatchObject({ text: '{"title": "Cut', truncated: true });
@@ -208,6 +235,14 @@ describe('OllamaClient.stream', () => {
     expect(text).toBe('Streaming from Ollama');
     expect(chunks[chunks.length - 1]).toEqual({ type: 'usage', usage: { promptTokens: 11, completionTokens: 3, totalTokens: 14 } });
     expect(chatBodies()[0]).toMatchObject({ stream: true, options: { num_predict: 64 } });
+  });
+
+  it('learns from a streamed answer that the model thinks (#1074)', async () => {
+    llm.reply({ content: 'Answer', thinking: 'Hmm, let me think.' });
+    const c = client({ model: 'gemma4:12b' });
+    expect((await collect(c.stream(messages, { maxTokens: 64 }))).text).toBe('Answer');
+    await collect(c.stream(messages, { maxTokens: 64 }));
+    expect(chatBodies().map((b) => (b.options as { num_predict: number }).num_predict)).toEqual([64, 64 + 8192]);
   });
 
   it('hides <think> reasoning', async () => {
