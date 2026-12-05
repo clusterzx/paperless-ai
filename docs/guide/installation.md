@@ -42,6 +42,29 @@ Open `http://<your-server>:3000`. The setup wizard asks for your account, the ar
 - **`TZ`** sets the time zone of schedules, dates and logs (default: UTC).
 - The `docker-compose.yml` of the repository builds the image from source, with the same folders (the host folder of `/scans` is `PAPERLESS_AI_SCANS_DIR`).
 
+## Without the setup wizard
+
+For an installation that has to come up without a browser (a reinstall, a test instance, a new host), the first administrator can come from environment variables:
+
+```yaml
+    environment:
+      - PAPERLESS_AI_ADMIN_USERNAME=admin
+      - PAPERLESS_AI_ADMIN_PASSWORD_FILE=/run/secrets/paperless_ai_admin_password # or PAPERLESS_AI_ADMIN_PASSWORD
+    secrets:
+      - paperless_ai_admin_password
+```
+
+The account is created at the start, only while there is no account yet; an existing account is never changed, and the variables are ignored from then on. The password follows the rules of the setup (at least 8 characters). A trailing line break in the file is not part of the password. With `PASSWORD_LOGIN=false` the first account comes from single sign-on, and the variables are not used.
+
+**The setup is completed as well** when the archive (`PAPERLESS_AI_ARCHIVE`), the AI provider (`AI_PROVIDER` with its URL, key and model) and, with Paperless-ngx, its URL and token (`PAPERLESS_API_URL`, `PAPERLESS_API_TOKEN`) are environment variables too. Otherwise only the account is created: sign in with it and finish the wizard.
+
+> [!WARNING]
+> The wizard is where you test the connections and decide what the AI may analyse. Without it the defaults apply: **automatic processing of all documents**. With Paperless-ngx that means the AI starts on the whole archive at the first start. To limit it, set `DISABLE_AUTOMATIC_PROCESSING=yes`, or `PROCESS_PREDEFINED_DOCUMENTS=yes` with `TAGS` ([configuration](configuration.md)). The questions on how the AI should write are skipped too: the default prompt applies until you refine it in *Settings → Prompt*.
+
+Paperless-AI checks the connections to Paperless-ngx and to the AI once after such a start and writes a warning to the log when one fails (`docker logs paperless-ai`). With the [built-in archive](built-in-archive.md) the administrator owns the first library.
+
+An instance with these variables has an account from its first start, so the setup cannot [restore a backup](backup.md#restoring): restore it with `cli.js restore`.
+
 ## Image variants
 
 | Tag | For |

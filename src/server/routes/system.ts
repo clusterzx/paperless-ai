@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { discardSetupCode, setupCodeRequired } from '../setupCode.js';
+import { claimUnownedLibraries } from '../firstAccount.js';
 import { networkFsWarning } from '../archive/fsinfo.js';
 import { watchFolderProblemFor } from '../archive/folder.js';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
@@ -226,9 +227,7 @@ export const systemRoutes =
       if (user) setSessionCookie(reply, req, await issueSession(ctx, user), ctx.cfg.security.sessionHours);
       if (ctx.archiveMode() === 'builtin' && user) {
         // The setup account owns the first library (it may have been created before the account existed).
-        ctx.archive();
-        for (const lib of ctx.repos.libraries.list())
-          if (!ctx.repos.libraries.owners(lib.id).length) ctx.repos.libraries.setMember(lib.id, 'user', user.id, 'owner');
+        claimUnownedLibraries(ctx, user.id);
         if (typeof req.body.config?.libraryName === 'string' && req.body.config.libraryName.trim()) {
           const first = ctx.repos.libraries.list()[0];
           if (first) ctx.repos.libraries.update(first.id, { name: String(req.body.config.libraryName).trim().slice(0, 100) });
