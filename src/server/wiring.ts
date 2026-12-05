@@ -25,7 +25,13 @@ export interface WiredServices {
 /** Subscribe the services to document events. Returns the unsubscribe function. */
 export function wireDocumentEvents(ctx: AppContext, { rag, ocr, engine }: WiredServices): () => void {
   ocr.onTextChanged = (id) => rag.invalidate(id);
-  return ctx.events.on((e) => {
+  // Documents the AI is still to analyse are indexed afterwards, once (#1096): when the queue is idle.
+  const onIdle = () => rag.requestSync();
+  if (engine) {
+    rag.pendingProcessing = () => engine.pendingDocuments();
+    engine.on('idle', onIdle);
+  }
+  const off = ctx.events.on((e) => {
     switch (e.type) {
       case 'document.deleted':
       case 'document.purged':
@@ -71,4 +77,8 @@ export function wireDocumentEvents(ctx: AppContext, { rag, ocr, engine }: WiredS
     }
     log.debug({ event: e.type, id: e.id }, 'Document event');
   });
+  return () => {
+    off();
+    engine?.off('idle', onIdle);
+  };
 }

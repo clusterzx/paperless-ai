@@ -362,6 +362,14 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     return this.queue.length;
   }
 
+  /**
+   * Documents waiting in the queue or being processed now; while processing is paused, only those
+   * being processed. The search index takes them once the AI is done, not twice (#1096).
+   */
+  pendingDocuments(): Set<number> {
+    return new Set([...(this.paused ? [] : this.queued), ...this.active.keys()]);
+  }
+
   private pump(): void {
     if (this.paused || this.stopped) return;
     const wait = this.cooldownUntil - Date.now();

@@ -179,7 +179,7 @@ class AppContext {
 ## 5. Document event bus
 
 Workflows, the change log, the RAG index and the calendar need to react to document changes. Today
-the RAG sync polls every 15 minutes. A typed in-process event bus:
+the RAG sync polls every 15 minutes (off the full and half hour, when scans start). A typed in-process event bus:
 
 ```ts
 type DocumentEvent =

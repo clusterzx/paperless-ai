@@ -36,8 +36,7 @@ async function boot(dataDir: string, root: string, here: string): Promise<Runnin
   const ocr = new OcrService(ctx);
   const engine = new ProcessingEngine(ctx, ocr);
   const rag = new RagService(ctx);
-  // Keep the search index fresh after documents were changed by the AI or got a new text from OCR.
-  engine.on('idle', () => rag.requestSync());
+  // Also keeps the search index fresh once the AI has changed documents (the queue is idle).
   wireDocumentEvents(ctx, { rag, ocr, engine });
   const workflows = new WorkflowEngine(ctx, engine);
   engine.workflows = workflows;
