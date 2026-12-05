@@ -121,6 +121,17 @@ export class RagStore {
     return ids;
   }
 
+  /** How these documents are filed (experiment: similar documents as candidates for the analysis). */
+  filings(ids: number[]): Map<number, { correspondent: string | null; documentType: string | null; tags: string[] }> {
+    const out = new Map<number, { correspondent: string | null; documentType: string | null; tags: string[] }>();
+    if (!ids.length) return out;
+    const rows = this.db
+      .prepare(`SELECT id, correspondent, document_type, tags FROM rag_documents WHERE id IN (${ids.map(() => '?').join(',')})`)
+      .all(...ids) as { id: number; correspondent: string | null; document_type: string | null; tags: string }[];
+    for (const r of rows) out.set(r.id, { correspondent: r.correspondent, documentType: r.document_type, tags: splitTags(r.tags) });
+    return out;
+  }
+
   /** The document changed, but neither its text nor what the index shows of it: the passages and their embeddings stay. */
   touchDocument(documentId: number, modified: string | null, libraryId: number | null): void {
     this.cache.clear();

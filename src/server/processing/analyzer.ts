@@ -24,6 +24,8 @@ export interface AnalyzeOptions {
   model?: string | null;
   /** Library of the document (built-in archive): its tags, correspondents and types are offered to the AI. */
   libraryId?: number | null;
+  /** Experiment: how the most similar documents of the archive are filed. */
+  similar?: string;
 }
 
 export async function buildPromptContext(
@@ -58,7 +60,7 @@ export async function analyzeContent(ctx: AppContext, rawContent: string, opts: 
   const cfg = opts.processing ? { ...ctx.cfg, processing: opts.processing } : ctx.cfg;
   const llm = ctx.llm(opts.model);
   const promptCtx = await buildPromptContext(ctx, cfg.processing, opts.libraryId ?? null);
-  const promptOpts = { customPrompt: opts.customPrompt, filename: opts.filename };
+  const promptOpts = { customPrompt: opts.customPrompt, filename: opts.filename, similar: opts.similar };
   let built = buildAnalysisPrompt(cfg, content, promptCtx, promptOpts);
   let maxTokens = cfg.ai.responseTokens;
   const request = (messages: ChatMessage[]) =>

@@ -728,6 +728,34 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     return [...best].slice(0, opts.limit).map(([id, score]) => ({ documentId: id, score }));
   }
 
+  /**
+   * Experiment: the indexed documents closest in meaning to a text that is not indexed yet (a new
+   * document before its analysis), each with how it is filed. null without vectors.
+   */
+  async similarToText(
+    text: string,
+    limit: number,
+  ): Promise<{ documentId: number; score: number; correspondent: string | null; documentType: string | null; tags: string[] }[] | null> {
+    if (!this.enabled) return null;
+    await this.ensureVectors();
+    if (!this.vectors.count) return null;
+    const embedder = await this.getEmbedder();
+    if (!embedder) return null;
+    const { document } = this.embeddingSetup().prompts;
+    const first = chunkText(normalizeContent(text))[0] ?? text;
+    const [vector] = await embedder.embed([applyDocumentPrompt(document, truncateToTokens(first, 480).text, '')], 'passage');
+    const best = new Map<number, number>();
+    for (let k = limit * 4; ; k *= 4) {
+      const hits = await this.vectors.search(vector, k, null);
+      best.clear();
+      for (const h of hits) if (!best.has(h.documentId)) best.set(h.documentId, h.score);
+      if (best.size >= limit || hits.length < k || k >= this.vectors.count) break;
+    }
+    const ids = [...best.keys()].slice(0, limit);
+    const filed = this.store.filings(ids);
+    return ids.filter((id) => filed.has(id)).map((id) => ({ documentId: id, score: best.get(id)!, ...filed.get(id)! }));
+  }
+
   /** Convert search results into numbered sources with snippets. */
   toSources(result: SearchResult): RagSource[] {
     return result.documents.map((d, i) => {

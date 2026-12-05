@@ -30,6 +30,8 @@ export interface PromptOptions {
   customPrompt?: string;
   /** Date the document is analysed (YYYY-MM-DD) – document dates cannot lie after it. Default: today. */
   today?: string;
+  /** Experiment: how the most similar documents of the archive are filed (a block for the user message). */
+  similar?: string;
 }
 
 /** Today in the server's time zone as YYYY-MM-DD. */
@@ -285,7 +287,7 @@ export function buildAnalysisPrompt(
 ): BuiltPrompt {
   const system = buildSystemPrompt(cfg.processing, ctx, opts);
   // Today's date goes into the user message, so the system prompt stays the same (and cacheable).
-  const header = `Today's date: ${opts.today ?? localDate()}\n${opts.filename ? `Original file name: ${opts.filename}\n` : ''}\n`;
+  const header = `Today's date: ${opts.today ?? localDate()}\n${opts.filename ? `Original file name: ${opts.filename}\n` : ''}${opts.similar ? `\n${opts.similar.trim()}\n` : ''}\n`;
   const wrapperTokens = estimateTokens(`${header}Document content:\n"""\n\n"""`) + 16;
   const contextWindow = contextBudget(cfg.ai);
   const budget = contextWindow - cfg.ai.responseTokens - estimateTokens(system) - wrapperTokens;
