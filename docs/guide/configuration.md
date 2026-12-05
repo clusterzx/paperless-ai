@@ -12,6 +12,7 @@ Environment variables **override** stored settings (the UI shows them as locked)
 | `TZ` | time zone, e.g. `Europe/Berlin` – the times of `SCAN_INTERVAL`, dates without a time zone and the log (default UTC) |
 | `PAPERLESS_AI_DATA_DIR` | data directory (default `./data`, `/app/data` in Docker) |
 | `PAPERLESS_AI_RESET_2FA` | username – switches off two-factor authentication of that account at the next start (phone lost and no recovery codes left); remove it afterwards |
+| `PAPERLESS_AI_ADMIN_USERNAME`, `PAPERLESS_AI_ADMIN_PASSWORD` (or `PAPERLESS_AI_ADMIN_PASSWORD_FILE`) | the first administrator, created at the start while there is no account – [without the setup wizard](installation.md#without-the-setup-wizard); ignored once an account exists |
 | `PAPERLESS_API_URL` (or `PAPERLESS_URL`), `PAPERLESS_API_TOKEN` | Paperless-ngx URL (with or without `/api`) and token – `PAPERLESS_API_URL` wins when both are set |
 | `PAPERLESS_PUBLIC_URL` | URL for links opened in the browser (optional) |
 | `AI_PROVIDER` | `openai`, `anthropic`, `ollama`, `custom`, `azure` |

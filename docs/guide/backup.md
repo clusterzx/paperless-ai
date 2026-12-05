@@ -102,7 +102,7 @@ A backup is checked completely before anything changes: format, version, the che
 3. Choose a backup of the backup folder, or upload one (up to 1 GB; larger ones go into the backup folder: into `data/backups/archive` of the volume, or mount your backup folder and set `BACKUP_DIR`).
 4. Enter the password of an encrypted backup and choose **Restore**.
 
-Paperless-AI checks the backup, restarts by itself and is back with its users, settings and documents: sign in as before. Only an installation without users takes a backup this way.
+Paperless-AI checks the backup, restarts by itself and is back with its users, settings and documents: sign in as before. Only an installation without users takes a backup this way. An instance with `PAPERLESS_AI_ADMIN_USERNAME` has its account from the first start: restore it [on the command line](#on-the-command-line).
 
 ### On the command line
 
