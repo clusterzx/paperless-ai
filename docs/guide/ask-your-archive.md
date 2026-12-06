@@ -17,6 +17,8 @@
 
 Changing the embedding model re-embeds the passages automatically; the keyword search keeps working meanwhile.
 
+**When documents are indexed:** every 15 minutes (at :07, :22, :37 and :52) and when the processing queue is empty. A document the AI is still to analyse is indexed afterwards, so it is embedded once, with the title and tags the AI gave it. Each passage is embedded together with the title, correspondent, document type, tags and date of its document, so a change of these embeds the document again; a change of anything else (a note, a custom field, the processed tag) does not.
+
 ## Embedding prompts
 
 Many embedding models expect a prompt in front of questions and passages. *Settings → Ask your archive* has a field for each: `{query}` stands for the question, `{text}` for the passage and `{title}` for the document title; without a placeholder the text is appended. A bare `{query}` or `{text}` means no prompt.

@@ -362,6 +362,75 @@ describe('RAG with embeddings (hybrid search)', () => {
   });
 });
 
+describe('RAG: each document embedded once (#1096)', () => {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await createHarness({ embedding: 'custom' });
+    seed(h);
+    await h.rag.sync();
+  });
+  afterAll(() => h.close());
+
+  const embeddedTexts = () => h.llm.embeddingRequests().flatMap((r) => r.body!.input as string[]);
+
+  it('keeps the embeddings when a document changed outside its text and what the index shows', async () => {
+    h.llm.clearRequests();
+    // The processed tag (not part of the index) and an ASN: Paperless-ngx changes `modified`.
+    h.paperless.editDocument(2, { tags: [2], archive_serial_number: 42 });
+    await h.rag.sync();
+    expect(embeddedTexts()).toEqual([]);
+    expect(h.rag.status().embedded).toBe(h.rag.status().chunks);
+    // The new date is stored: the next run does not read the document again.
+    h.paperless.clearRequests();
+    await h.rag.sync();
+    expect(h.paperless.calls('GET', '/api/documents/').filter((r) => r.query.id__in)).toHaveLength(0);
+  });
+
+  it('indexes a document the AI has still to analyse once, with the title the AI gives it', async () => {
+    const restore = h.rag.pendingProcessing;
+    let waiting = new Set([9]);
+    h.rag.pendingProcessing = () => waiting;
+    try {
+      h.llm.clearRequests();
+      h.paperless.addDocument({ id: 9, title: 'scan_0001', content: 'The city utilities ask for 45 EUR for the water used in May 2024.', created: '2024-05-31' });
+      await h.rag.sync();
+      expect(embeddedTexts()).toEqual([]);
+      expect(h.rag.status().documents).toBe(4);
+
+      // The AI gives it a title; once the queue is empty it is indexed, once.
+      h.paperless.editDocument(9, { title: 'Water bill May 2024' });
+      waiting = new Set();
+      await h.rag.sync();
+      const texts = embeddedTexts();
+      expect(texts.length).toBeGreaterThan(0);
+      expect(texts.every((t) => t.includes('Water bill May 2024'))).toBe(true);
+      expect(h.rag.status().documents).toBe(5);
+    } finally {
+      h.rag.pendingProcessing = restore;
+    }
+  });
+
+  it('a rebuild takes the documents of the queue too', async () => {
+    const restore = h.rag.pendingProcessing;
+    h.rag.pendingProcessing = () => new Set([1, 2, 3, 4, 9]);
+    try {
+      await h.rag.sync({ full: true });
+      expect(h.rag.status().documents).toBe(5);
+    } finally {
+      h.rag.pendingProcessing = restore;
+    }
+  });
+
+  it('counts the queue as pending, but not while processing is paused', () => {
+    h.engine.pause();
+    h.engine.enqueue(1, { source: 'manual', analyze: false });
+    expect(h.engine.pendingDocuments().has(1)).toBe(false);
+    h.engine.resume();
+    // Taken from the queue at once: being processed counts as well.
+    expect(h.engine.pendingDocuments().has(1)).toBe(true);
+  });
+});
+
 describe('RAG embedding prompts', () => {
   const inputs = (h: Harness) => h.llm.embeddingRequests().flatMap((r) => r.body!.input as string[]);
   let h: Harness | null = null;

@@ -38,6 +38,11 @@ const de: Record<string, string> = {
   Manual: 'Manuell',
   'The AI provider is rate-limiting requests. Processing continues automatically at {time} – no attempts are lost.':
     'Der KI-Anbieter begrenzt die Anfragen. Die Verarbeitung geht um {time} automatisch weiter – es gehen keine Versuche verloren.',
+  'The AI provider cannot be reached. Processing continues automatically at {time}; no attempts are lost.':
+    'Der KI-Anbieter ist nicht erreichbar. Die Verarbeitung geht um {time} automatisch weiter, es gehen keine Versuche verloren.',
+  'Paperless-ngx cannot be reached. Processing continues automatically at {time}; no attempts are lost.':
+    'Paperless-ngx ist nicht erreichbar. Die Verarbeitung geht um {time} automatisch weiter, es gehen keine Versuche verloren.',
+  'Waiting for Paperless-ngx': 'Warte auf Paperless-ngx',
   'Recent changes': 'Letzte Änderungen',
   'What the AI changed in your documents': 'Was die KI an deinen Dokumenten geändert hat',
   'View all': 'Alle anzeigen',

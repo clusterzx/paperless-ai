@@ -354,7 +354,7 @@ function wrapOllamaError(err: unknown, model: string): Error {
       );
     }
     if (err.status === 0) {
-      return new AiError(`${err.message}. Is Ollama running and reachable from Paperless-AI?`, true);
+      return new AiError(`${err.message}. Is Ollama running and reachable from Paperless-AI?`, true, { status: 0, unavailable: true });
     }
   }
   return wrapError(err);

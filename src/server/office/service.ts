@@ -1,5 +1,5 @@
 /**
- * The optional Office converter of the built-in archive (Settings → Archive → Office documents):
+ * The optional Office converter of the built-in archive (Settings → Archive & connection → Office documents):
  * Word, Excel, PowerPoint, OpenDocument and RTF files – and HTML pages and e-mails – become PDFs with
  * LibreOffice, compiled to WebAssembly (@matbee/libreoffice-converter, MPL-2.0). No external service
  * and nothing in the image: the package (~80 MB download, ~250 MB on disk) is fetched on first use
@@ -429,7 +429,7 @@ export class OfficeService {
   toPdf(data: Uint8Array, ext: string): Promise<Uint8Array> {
     if (!this.enabled)
       return Promise.reject(
-        new ArchiveError('Office documents need the Office converter – switch it on in Settings → Archive', 415, 'office_off'),
+        new ArchiveError('Office documents need the Office converter: switch it on in Settings → Archive & connection', 415, 'office_off'),
       );
     if (!this.installed()) {
       void this.install().catch(() => undefined);

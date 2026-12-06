@@ -66,6 +66,8 @@ export interface AiErrorInfo {
   rateLimited?: boolean;
   /** Wait time requested by the provider (Retry-After). */
   retryAfterMs?: number;
+  /** The provider could not be reached (network, DNS, 502/503/504): waiting helps (#1091). */
+  unavailable?: boolean;
 }
 
 export class AiError extends Error {
@@ -80,5 +82,9 @@ export class AiError extends Error {
 
   get rateLimited(): boolean {
     return this.info.rateLimited === true;
+  }
+
+  get unavailable(): boolean {
+    return this.info.unavailable === true;
   }
 }

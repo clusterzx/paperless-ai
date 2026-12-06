@@ -13,13 +13,11 @@ const DashboardPage = lazy(() => import('./pages/Dashboard'));
 const AskPage = lazy(() => import('./pages/Ask'));
 const ReviewPage = lazy(() => import('./pages/Review'));
 const PlaygroundPage = lazy(() => import('./pages/Playground'));
-const PromptsPage = lazy(() => import('./pages/Prompts'));
 const HistoryPage = lazy(() => import('./pages/History'));
 const OcrPage = lazy(() => import('./pages/Ocr'));
 const CalendarPage = lazy(() => import('./pages/Calendar'));
 const PromptWizardPage = lazy(() => import('./pages/PromptWizard'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
-const LogsPage = lazy(() => import('./pages/Logs'));
 const DocumentsPage = lazy(() => import('./pages/Documents'));
 const DocumentPage = lazy(() => import('./pages/Document'));
 const InboxPage = lazy(() => import('./pages/Inbox'));
@@ -135,13 +133,18 @@ function Routes() {
             <Route path="/chat" component={ChatRedirect} />
             <Route path="/review" component={ReviewPage} />
             <Route path="/playground" component={PlaygroundPage} />
-            <Route path="/prompts" component={PromptsPage} />
+            {/* The prompt library and the logs are tabs of the settings now (#1094). */}
+            <Route path="/prompts">
+              <Redirect to="/settings?tab=prompt" replace />
+            </Route>
             <Route path="/history" component={HistoryPage} />
             <Route path="/ocr" component={OcrPage} />
             <Route path="/calendar" component={CalendarPage} />
             <Route path="/prompt-wizard" component={PromptWizardPage} />
             <Route path="/settings" component={SettingsPage} />
-            <Route path="/logs" component={LogsPage} />
+            <Route path="/logs">
+              <Redirect to="/settings?tab=logs" replace />
+            </Route>
             {/* Old URLs of Paperless-AI ≤ 3.x */}
             <Route path="/dashboard">
               <Redirect to="/" />
@@ -153,7 +156,7 @@ function Routes() {
               <Redirect to="/review" />
             </Route>
             <Route path="/debug">
-              <Redirect to="/logs" />
+              <Redirect to="/settings?tab=logs" />
             </Route>
             <Route path="/login">
               <Redirect to="/" />

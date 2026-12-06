@@ -124,6 +124,11 @@ describe('detectType', () => {
     expect(reason(detectType(makeOle(['EncryptedInfo', 'EncryptedPackage']), 'secret.docx'))).toMatch(/password-protected/);
     expect(reason(detectType(makeOle(['__substg1.0_0037001F', '__properties_version1.0']), 'mail.msg'))).toMatch(/\.msg.*\.eml/);
     expect(reason(detectType(Buffer.from('{"a": 1}'), 'data.json'))).toMatch(/\.json files are not supported/);
+    // An old plain-text ".doc": not "doc files are not supported" (they are), but what to do (#1092).
+    expect(reason(detectType(Buffer.from('Installation notes\n\nRun setup.exe first.'), 'README.doc'))).toMatch(
+      /plain text, not what a \.doc file holds; rename it to \.txt/,
+    );
+    expect(reason(detectType(Buffer.from('Just some words'), 'scan.pdf'))).toMatch(/plain text, not what a \.pdf file holds/);
     expect(detectType(Buffer.from([0, 1, 2, 3, 0, 0, 9, 200]), 'blob')).toBeNull();
     expect(detectType(Buffer.alloc(0), 'empty.txt')).toBeNull();
   });

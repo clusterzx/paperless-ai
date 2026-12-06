@@ -85,6 +85,8 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
   private cron: Cron | null = null;
   private stopped = false;
   private pendingResync = false;
+  /** Documents the processing engine has still to analyse (wiring.ts): indexed once it is done (#1096). */
+  pendingProcessing: () => Set<number> = () => new Set();
 
   constructor(private readonly ctx: AppContext) {
     super();
@@ -127,8 +129,10 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     this.cron?.stop();
     this.cron = null;
     if (this.stopped || !this.enabled || !this.cfg.rag.autoSync) return;
-    // Cheap when nothing changed (one listing request), so every 15 minutes is fine.
-    this.cron = new Cron('*/15 * * * *', { protect: true }, () => {
+    // Cheap when nothing changed (one listing request), so every 15 minutes is fine. Off the full and
+    // half hour, when scans start (every 30 minutes by default): documents a scan has just found are
+    // not indexed before the AI has given them their title and tags (#1096).
+    this.cron = new Cron('7,22,37,52 * * * *', { protect: true }, () => {
       if (this.ctx.isConfigured()) void this.sync().catch(() => undefined);
     });
   }
@@ -410,8 +414,15 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     const indexed = this.store.indexedDocuments();
     const present = new Set<number>();
     const toUpdate: Omit<RagDocumentMeta, 'contentHash'>[] = [];
+    // The AI is still to analyse these: indexed (and embedded) once, with the title and tags it gives them.
+    const waiting = full ? new Set<number>() : this.pendingProcessing();
+    let deferred = 0;
     for (const d of docs) {
       present.add(d.id);
+      if (waiting.has(d.id)) {
+        deferred++;
+        continue;
+      }
       const m = describe(d);
       const prev = indexed.get(d.id);
       if (full || !prev || prev.modified !== m.modified || prev.meta !== metaLine(m)) toUpdate.push(m);
@@ -427,6 +438,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     }
 
     // Fetch content of new/changed documents in batches and (re)chunk them.
+    let unchanged = 0;
     for (let i = 0; i < toUpdate.length; i += FETCH_BATCH) {
       if (signal.aborted) throw signal.reason;
       this.setProgress('reading documents', i, toUpdate.length);
@@ -436,13 +448,24 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
       for (const m of batch) {
         // OCR text that was not written back to Paperless replaces the Paperless text.
         const content = normalizeContent(this.ctx.repos.ocr.localText(m.id, m.modified) ?? byId.get(m.id) ?? '');
+        const contentHash = createHash('sha1').update(content).digest('hex');
+        const prev = indexed.get(m.id);
+        // Changed, but neither the text nor what the index shows (a note, a custom field, the
+        // processed tag): the passages and their embeddings stay.
+        if (!full && prev && prev.contentHash === contentHash && prev.meta === metaLine(m)) {
+          this.store.touchDocument(m.id, m.modified, m.libraryId ?? null);
+          unchanged++;
+          continue;
+        }
         const chunks = content ? chunkText(content) : [m.title];
         this.vectors.removeDocument(m.id);
-        this.store.upsertDocument({ ...m, contentHash: createHash('sha1').update(content).digest('hex') }, chunks);
+        this.store.upsertDocument({ ...m, contentHash }, chunks);
       }
     }
 
-    if (toUpdate.length || removed) log.info(`Index updated: ${toUpdate.length} documents (re)indexed, ${removed} removed`);
+    const reindexed = toUpdate.length - unchanged;
+    if (reindexed || removed) log.info(`Index updated: ${reindexed} documents (re)indexed, ${removed} removed`);
+    if (deferred) log.debug(`${deferred} document(s) are indexed after the AI has processed them`);
     await this.embedPending(signal);
     this.lastSyncAt = Date.now();
     this.ctx.repos.kv.set('rag_last_sync', this.lastSyncAt);

@@ -19,17 +19,29 @@
 ## 2. Navigation
 
 ```
-Dashboard
-Documents            list / grid, filters, search, bulk edit            (new, M2)
-Inbox                upload, recent intake, duplicates, failures        (new, M2 forward / M3 native)
-Ask                  (exists)
-Calendar             (exists)
-Workflows            (new, M6)
-Activity             AI history (exists as History) + change log + runs
-OCR · Prompts        (exist)
-Trash                (new, built-in)
-Settings             + Archive, Libraries, Intake, Users & groups, Notifications, Audit log
+Workspace
+  Dashboard
+  Documents            list / grid, filters, search, bulk edit            (new, M2)
+  Inbox                upload, recent intake, duplicates, failures        (new, M2 forward / M3 native)
+  Ask                  (exists)
+  Calendar             (exists)
+  Trash                (new, built-in)
+Views                  saved views
+AI & automation
+  Manual review        (exists)
+  Workflows            (new, M6)
+  History              (exists)
+Administration
+  Tags & metadata, Libraries, Share links, OCR, Settings
 ```
+
+Settings groups its tabs (#1094): *Archive & data* (archive & connection with the migration
+assistant, backup), *AI & processing* (AI provider, processing & fields, prompts & rules with the
+prompt library, OCR, ask your archive), *Access & integrations* (users & groups, sign-in, API &
+webhooks, notifications), *System & diagnostics* (live log, diagnostics, audit log) and *Personal*
+(account, API keys; all that members see). The prompt playground, the prompt wizard and the
+migration assistant stay pages of their own, linked from Settings and reachable with Ctrl+K, which
+also jumps to every settings tab. `/prompts`, `/logs` and `/debug` redirect to their tabs.
 
 ## 3. New pages
 
@@ -108,7 +120,7 @@ purge (owners).
 
 See [workflows.md](workflows.md#10-ui).
 
-### Migration assistant (Settings → Archive)
+### Migration assistant (Settings → Archive & connection)
 
 See [migration.md](migration.md).
 

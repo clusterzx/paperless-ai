@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { analysisJson, createHarness, type Harness, type HarnessOptions } from '../helpers/appHarness.js';
 import type { ChatRequestInfo } from '../helpers/mockLlm.js';
+import { HttpError } from '../../src/server/util/http.js';
+import { wrapError } from '../../src/server/ai/openai.js';
+import { PaperlessError } from '../../src/server/paperless/client.js';
+import { unreachableService } from '../../src/server/processing/engine.js';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -342,6 +346,54 @@ describe('automatic processing', () => {
     expect(hh.paperless.docs.get(9)!.title).toBe('After the pause');
     expect(hh.ctx.repos.documents.get(9)!.status).toBe('processed');
     expect(hh.engine.status().rateLimitedUntil).toBeNull();
+  });
+
+  it('waits for an AI provider that cannot be reached, without counting an attempt (#1091)', async () => {
+    const hh = await harness({ config: { processing: { maxAttempts: 1 } } });
+    hh.paperless.addDocument({ id: 9, content: 'Document while the provider is down' });
+    let calls = 0;
+    hh.llm.reply(() =>
+      ++calls <= 3
+        ? { status: 503, error: { error: { message: 'Service Unavailable' } }, headers: { 'Retry-After': '0' } }
+        : analysisJson({ title: 'After the outage' }),
+    );
+    expect((await hh.inject({ method: 'POST', url: '/api/processing/scan', headers: hh.apiKeyHeaders() })).json().queued).toBe(1);
+    await vi.waitFor(() => expect(hh.engine.status().pauseReason).toBe('ai_unavailable'));
+    // Still queued, and no failed attempt (with maxAttempts 1 it would be failed for good).
+    expect(hh.engine.status()).toMatchObject({ queued: 1, current: [] });
+    expect(hh.ctx.repos.documents.get(9)).toBeUndefined();
+
+    await hh.engine.drain(10_000);
+    expect(hh.paperless.docs.get(9)!.title).toBe('After the outage');
+    expect(hh.ctx.repos.documents.get(9)!.status).toBe('processed');
+    expect(hh.engine.status()).toMatchObject({ rateLimitedUntil: null, pauseReason: null });
+  });
+
+  it('waits for Paperless-ngx when it cannot be reached (#1091)', async () => {
+    const hh = await harness({ config: { processing: { maxAttempts: 1 } } });
+    hh.paperless.addDocument({ id: 10, content: 'Document while Paperless-ngx is down' });
+    hh.engine.pause();
+    expect((await hh.inject({ method: 'POST', url: '/api/processing/scan', headers: hh.apiKeyHeaders() })).json().queued).toBe(1);
+    await hh.paperless.close();
+    hh.engine.resume();
+    await vi.waitFor(() => expect(hh.engine.status().pauseReason).toBe('archive_unavailable'), { timeout: 10_000 });
+    expect(hh.engine.status()).toMatchObject({ queued: 1, current: [] });
+    expect(hh.ctx.repos.documents.get(10)).toBeUndefined();
+    expect(hh.llm.chatRequests()).toHaveLength(0);
+  });
+
+  it('tells a service that cannot be reached from a document that fails (#1091)', () => {
+    const http = (status: number, timedOut = false) => new HttpError(`HTTP ${status}`, status, null, 'http://x', undefined, timedOut);
+    expect(unreachableService(wrapError(http(0)))).toMatchObject({ reason: 'ai_unavailable' });
+    expect(unreachableService(wrapError(http(503)))).toMatchObject({ reason: 'ai_unavailable' });
+    // Our own time limit: a long document times out every time, so it counts as an attempt.
+    expect(unreachableService(wrapError(http(0, true)))).toBeNull();
+    expect(unreachableService(wrapError(http(500)))).toBeNull();
+    expect(unreachableService(wrapError(http(400)))).toBeNull();
+    expect(unreachableService(new PaperlessError('down', 0, http(0)))).toMatchObject({ reason: 'archive_unavailable' });
+    expect(unreachableService(new PaperlessError('gateway', 502, http(502)))).toMatchObject({ reason: 'archive_unavailable' });
+    expect(unreachableService(new PaperlessError('not found', 404, http(404)))).toBeNull();
+    expect(unreachableService(new Error('something else'))).toBeNull();
   });
 
   it('retries a failed document manually', async () => {

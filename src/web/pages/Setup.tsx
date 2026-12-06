@@ -497,7 +497,7 @@ function Wizard({
         {step === 'prompt' && (
           <div className="space-y-6">
             <p className="text-sm text-muted">
-              {t('These answers make the prompt the AI works with. Tags, document types and own rules can be refined later with the prompt wizard (Settings → Prompt).')}
+              {t('These answers make the prompt the AI works with. Tags, document types and own rules can be refined later with the prompt wizard (Settings → Prompts & rules).')}
             </p>
             <PromptBasics
               answers={answers}

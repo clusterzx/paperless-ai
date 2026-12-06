@@ -1,5 +1,5 @@
 /**
- * Settings → Archive (built-in archive): storage, intake limits, trash, and the health of the store.
+ * Settings → Archive & connection (built-in archive): storage, intake limits, trash, and the health of the store.
  */
 import { useEffect, useState } from 'react';
 import { Archive, Download, FileSpreadsheet, HardDrive, Mail, RotateCcw, ScanBarcode, ShieldCheck, Wrench } from 'lucide-react';

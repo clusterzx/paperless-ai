@@ -13,6 +13,7 @@ import { RagService } from './rag/service.js';
 import { OcrService } from './ocr/service.js';
 import { logger } from './logger.js';
 import { resetTwoFactorFromEnv } from './twoFactor.js';
+import { createAdminFromEnv, warnOnFailedConnections } from './firstAccount.js';
 import { wireDocumentEvents } from './wiring.js';
 import { WorkflowEngine } from './workflows/engine.js';
 import { applyPendingRestore } from './backup/restore.js';
@@ -32,12 +33,12 @@ async function boot(dataDir: string, root: string, here: string): Promise<Runnin
   const ctx = new AppContext({ dataDir });
   log.info(`Paperless-AI ${ctx.version} starting (data directory: ${dataDir})`);
   resetTwoFactorFromEnv(ctx);
+  const fromEnv = await createAdminFromEnv(ctx);
 
   const ocr = new OcrService(ctx);
   const engine = new ProcessingEngine(ctx, ocr);
   const rag = new RagService(ctx);
-  // Keep the search index fresh after documents were changed by the AI or got a new text from OCR.
-  engine.on('idle', () => rag.requestSync());
+  // Also keeps the search index fresh once the AI has changed documents (the queue is idle).
   wireDocumentEvents(ctx, { rag, ocr, engine });
   const workflows = new WorkflowEngine(ctx, engine);
   engine.workflows = workflows;
@@ -53,6 +54,8 @@ async function boot(dataDir: string, root: string, here: string): Promise<Runnin
   log.info(`Web interface available on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
   if (ctx.needsSetup()) log.info('Setup required - open the web interface to configure Paperless-AI');
   announceSetupCode(ctx);
+  // The wizard would have tested the connections; report a failure in the log instead (in the background).
+  if (fromEnv.setupCompleted) void warnOnFailedConnections(ctx).catch((err) => log.warn({ err }, 'Connection check failed'));
 
   workflows.start();
   engine.start();

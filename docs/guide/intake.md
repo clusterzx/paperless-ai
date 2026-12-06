@@ -54,7 +54,7 @@ The answer is the task id as in Paperless-ngx (a UUID string). The library is th
 
 ## WebDAV
 
-Address `https://paperless-ai.example.com/dav/inbox/`, any user name, an API key with the upload permission as the password. *Settings → Archive → WebDAV inbox* switches it off.
+Address `https://paperless-ai.example.com/dav/inbox/`, any user name, an API key with the upload permission as the password. *Settings → Archive & connection → WebDAV inbox* switches it off.
 
 - `/dav/inbox/<library>/<tag>/<tag>/file.pdf` stores into that library with those tags; an unknown first folder is a tag as well. A library you can only read is refused (403).
 - The inbox looks empty: files stay visible for ten minutes after the upload, documents are never listed or downloaded.
@@ -66,7 +66,7 @@ Address `https://paperless-ai.example.com/dav/inbox/`, any user name, an API key
 
 Files put into a watch folder – by a scanner, an SMB/FTP share or by hand – are stored once they stopped changing (two looks, every 10 seconds by default), then deleted or moved to `.done/<date>/`. Refused files go to `.failed/` with a `.error.txt` next to them. Hidden files, `*.tmp`, `*.part` and `~$…` are ignored.
 
-- **Main folder:** *Settings → Archive → Watch folder* (or `PAPERLESS_AI_CONSUME_DIR`), with its *Library* and what *Subfolders* mean: tags (`Taxes/scan.pdf` → tag “Taxes”), the library (`Family/Taxes/scan.pdf` → library “Family”, tag “Taxes”) or nothing.
+- **Main folder:** *Settings → Archive & connection → Watch folder* (or `PAPERLESS_AI_CONSUME_DIR`), with its *Library* and what *Subfolders* mean: tags (`Taxes/scan.pdf` → tag “Taxes”), the library (`Family/Taxes/scan.pdf` → library “Family”, tag “Taxes”) or nothing.
 - **Folders of a library:** *Libraries → library → Watch folders* (administrators add them – they are paths on the server). They store into their library only; a folder inside another watch folder belongs to the inner one.
 - **Guard:** the data directory, the file storage, the program and system directories – and folders containing them – are refused: a watch folder imports and removes every file in it.
 - **Problems** (folder missing, files that cannot be read, a folder that is not writable) are shown in red with the folder.
@@ -101,11 +101,11 @@ cd /data/coolify/applications/<app id> && rmdir scans && ln -s /srv/scans scans
 - **Label or keyword:** added to each processed message, besides what *Afterwards* does: a label in Gmail, an IMAP keyword on other servers, as Paperless-ngx's "tag" action. With *Leave untouched* the message stays unread and only gets the label; the folder is then opened writable (IMAP `SELECT`), which clears the *Recent* mark of its new messages, so some mail apps no longer announce them. A keyword takes letters, digits and a few signs, no spaces or umlauts, and some servers take none of their own: the account then says so and does the rest. A system flag such as `\Seen` or `\Deleted` is refused.
 - **Only e-mails that arrive from now on:** the first check skips the messages already in the folders. Without it, all of them are imported – read or not – and then marked, moved or deleted. Use *Mark as read* while trying it out.
 - **Rules** (the first match applies; empty sender and subject match every message): sender / subject contains → tags, *store only* (no analysis), *ignore*, **into another library** – one mailbox for several libraries – which attachments by file name (`*.pdf`; none: all) and whether the e-mail itself is stored. One account per mailbox.
-- Checked every 5 minutes (*Settings → Archive*, `PAPERLESS_AI_MAIL_POLL`) or with *Check now*.
+- Checked every 5 minutes (*Settings → Archive & connection*, `PAPERLESS_AI_MAIL_POLL`) or with *Check now*.
 
 ### E-mail sign-in with Microsoft or Google
 
-Once per instance, an administrator registers Paperless-AI as an app at the provider and enters it under *Settings → Archive → E-mail sign-in* (or the environment variables below). The card shows the **redirect URI** to register – `https://<your address>/api/intake/mail/oauth/callback`. Behind a reverse proxy set the public address (*Settings → Sign-in → Public address of Paperless-AI*, `PAPERLESS_AI_URL`), so it is the address your browser uses. Google accepts only `https://` addresses (or `http://localhost`); Microsoft also `http://localhost`.
+Once per instance, an administrator registers Paperless-AI as an app at the provider and enters it under *Settings → Archive & connection → E-mail sign-in* (or the environment variables below). The card shows the **redirect URI** to register: `https://<your address>/api/intake/mail/oauth/callback`. Behind a reverse proxy set the public address (*Settings → Sign-in → Public address of Paperless-AI*, `PAPERLESS_AI_URL`), so it is the address your browser uses. Google accepts only `https://` addresses (or `http://localhost`); Microsoft also `http://localhost`.
 
 **Microsoft** (Outlook.com, Microsoft 365):
 
@@ -129,7 +129,7 @@ In Microsoft 365, IMAP has to be allowed for the mailbox (*Exchange admin center
 
 ## Barcodes
 
-*Settings → Archive → Barcodes* (off by default) reads barcodes on scanned PDFs and photos, whatever way they come in (upload, watch folders, e-mail, WebDAV, the apps). Code 128, 39, 93, EAN, ITF, Codabar, QR codes, Data Matrix, PDF417 and Aztec are read. It works like Paperless-ngx – the same sheets and labels keep working after moving over:
+*Settings → Archive & connection → Barcodes* (off by default) reads barcodes on scanned PDFs and photos, whatever way they come in (upload, watch folders, e-mail, WebDAV, the apps). Code 128, 39, 93, EAN, ITF, Codabar, QR codes, Data Matrix, PDF417 and Aztec are read. It works like Paperless-ngx: the same sheets and labels keep working after moving over:
 
 - **Separator pages:** scan a whole stack at once and put a sheet with the barcode `PATCHT` (another text can be set) between two documents – each sheet starts the next document. The sheets are removed, or kept as the first page of the next document. Print sheets with a generator for Code 128 or QR codes, or use the patch code sheets of Paperless-ngx.
 - **Archive serial numbers:** a label `ASN00042` (prefix adjustable) sets the archive serial number 42. With splitting on, a page with an ASN label also starts a new document – stick a label on the first page of each document and scan the stack without separator sheets. An ASN that another document of the library has already is not used; a note on the document says so.

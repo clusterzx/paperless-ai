@@ -870,7 +870,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                         'Outlook.com and Microsoft 365 need the sign-in with Microsoft; Gmail takes an app password or the sign-in with Google.',
                       )
                     : oauth.data && !oauth.data[editing.auth]
-                      ? t('Not set up yet: register an app under Settings → Archive → E-mail sign-in.')
+                      ? t('Not set up yet: register an app under Settings → Archive & connection → E-mail sign-in.')
                       : t('You sign in at {provider} – Paperless-AI keeps no password.', {
                           provider: OAUTH_SERVERS[editing.auth].label,
                         })

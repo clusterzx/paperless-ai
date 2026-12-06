@@ -11,7 +11,8 @@ import type { AppConfig } from '../config/schema.js';
 import type { PaperlessDocument } from '../paperless/types.js';
 import type { ArchiveDocument } from '../backend/types.js';
 import { AiError } from '../ai/types.js';
-import { describeError } from '../util/http.js';
+import { describeError, HttpError } from '../util/http.js';
+import { PaperlessError } from '../paperless/client.js';
 import { logger } from '../logger.js';
 import type { OcrService } from '../ocr/service.js';
 import { analyzeContent } from './analyzer.js';
@@ -96,6 +97,8 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
   private readonly modelsUsed = new Set<string | null>();
   /** Rate limited by the AI provider: no new analyses before this time. */
   private cooldownUntil = 0;
+  /** Why processing pauses until cooldownUntil. */
+  private cooldownReason: NonNullable<ProcessingStatus['pauseReason']> = 'rate_limit';
   private cooldownTimer: NodeJS.Timeout | null = null;
   private rateLimitStreak = 0;
   private lastPruneAt = 0;
@@ -193,6 +196,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       nextScanAt: this.cron?.nextRun()?.getTime() ?? null,
       lastError: this.lastError,
       rateLimitedUntil: this.cooldownUntil > Date.now() ? this.cooldownUntil : null,
+      pauseReason: this.cooldownUntil > Date.now() ? this.cooldownReason : null,
       lastProcessed: last ? { documentId: last.id, title: last.title, processedAt: last.processed_at ?? last.updated_at } : null,
       processedToday: this.ctx.repos.documents.processedSince(startOfDay.getTime(), libs),
       counts: this.ctx.repos.documents.counts(libs),
@@ -315,7 +319,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     }
   }
 
-  /** The first exclude tag (Settings → Processing) the document carries, if any. */
+  /** The first exclude tag (Settings → Processing & fields) the document carries, if any. */
   private async excludeTag(doc: Pick<ArchiveDocument, 'tags' | 'library_id'>): Promise<string | null> {
     const names = this.ctx.cfg.processing.excludeTags;
     if (!names.length || !doc.tags?.length) return null;
@@ -360,6 +364,14 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
 
   get queueLength(): number {
     return this.queue.length;
+  }
+
+  /**
+   * Documents waiting in the queue or being processed now; while processing is paused, only those
+   * being processed. The search index takes them once the AI is done, not twice (#1096).
+   */
+  pendingDocuments(): Set<number> {
+    return new Set([...(this.paused ? [] : this.queued), ...this.active.keys()]);
   }
 
   private pump(): void {
@@ -437,6 +449,8 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       if (!job.force) {
         const state = repo.get(documentId);
         if (state?.status === 'processed') return 'unchanged';
+        // Marked while the job waited (a migration cutover without analysis): as the scan would decide now.
+        if (state?.status === 'skipped' && state.reason === IMPORTED_REASON) return 'unchanged';
       }
       doc = await this.ctx.backend().getDocument(documentId);
       if (info) info.title = doc.title;
@@ -544,8 +558,19 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       return 'processed';
     } catch (err) {
       if (err instanceof AiError && err.rateLimited) {
-        const pause = this.startCooldown(err);
+        const pause = this.startCooldown(err.info.retryAfterMs, 'rate_limit');
         log.warn(`The AI provider rate-limited the request for document ${documentId} – pausing processing for ${Math.round(pause / 1000)}s`);
+        return 'deferred';
+      }
+      // Not the document's fault: the AI provider or Paperless-ngx cannot be reached. Every document
+      // would fail the same way and lose an attempt, so the queue waits instead (#1091).
+      const unreachable = unreachableService(err);
+      if (unreachable) {
+        const pause = this.startCooldown(unreachable.retryAfterMs, unreachable.reason);
+        log.warn(
+          `${unreachable.reason === 'ai_unavailable' ? 'The AI provider' : 'Paperless-ngx'} cannot be reached (${describeError(err)}): ` +
+            `pausing processing for ${Math.round(pause / 1000)}s, document ${documentId} stays queued`,
+        );
         return 'deferred';
       }
       const reason = describeError(err);
@@ -556,13 +581,13 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     }
   }
 
-  private startCooldown(err: AiError): number {
+  private startCooldown(retryAfter: number | undefined, reason: NonNullable<ProcessingStatus['pauseReason']>): number {
     this.rateLimitStreak++;
     const backoff = RATE_LIMIT_PAUSE_MS * 2 ** (this.rateLimitStreak - 1);
     // A Retry-After of the provider wins (the HTTP layer already waited for short ones a few times).
-    const retryAfter = err.info.retryAfterMs;
     const pause = Math.min(retryAfter !== undefined ? Math.max(retryAfter, 1000 * 2 ** (this.rateLimitStreak - 1)) : backoff, MAX_RATE_LIMIT_PAUSE_MS);
     this.cooldownUntil = Math.max(this.cooldownUntil, Date.now() + pause);
+    this.cooldownReason = reason;
     return pause;
   }
 
@@ -573,4 +598,16 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       await new Promise((r) => setTimeout(r, 50));
     }
   }
+}
+
+/**
+ * The AI provider or Paperless-ngx could not be reached (network, DNS, 502/503/504), not our own
+ * time limit: waiting helps, and the document is not at fault (#1091).
+ */
+export function unreachableService(err: unknown): { reason: 'ai_unavailable' | 'archive_unavailable'; retryAfterMs?: number } | null {
+  if (err instanceof AiError) return err.unavailable ? { reason: 'ai_unavailable', retryAfterMs: err.info.retryAfterMs } : null;
+  if (err instanceof PaperlessError && err.cause instanceof HttpError && err.cause.unreachable) {
+    return { reason: 'archive_unavailable', retryAfterMs: err.cause.retryAfterMs };
+  }
+  return null;
 }

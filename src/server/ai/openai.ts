@@ -479,6 +479,7 @@ export function wrapError(err: unknown): Error {
       status: err.status,
       rateLimited: err.status === 429 && !quota,
       retryAfterMs: err.retryAfterMs,
+      unavailable: err.unreachable,
     });
   }
   if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) return err;

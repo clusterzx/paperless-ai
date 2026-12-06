@@ -785,7 +785,7 @@ export const archiveRoutes =
         const row = mailRow(req.params.id);
         if (row.auth === 'password') throw badRequest('This account signs in with a password');
         if (!oauthConfigured(ctx.cfg, row.auth))
-          throw badRequest(`Sign-in with ${OAUTH_INFO[row.auth].label} is not set up yet (Settings → Archive → E-mail sign-in)`);
+          throw badRequest(`Sign-in with ${OAUTH_INFO[row.auth].label} is not set up yet (Settings → Archive & connection → E-mail sign-in)`);
         const { verifier, challenge } = pkce();
         const flow: MailFlow = {
           accountId: row.id,
@@ -1015,6 +1015,21 @@ export const archiveRoutes =
         });
       },
     );
+
+    // All documents in the trash the caller can see, without the 100 of the list: "Restore all" and
+    // "Delete all for good" take them all (#1098).
+    app.get('/api/trash/ids', async (req): Promise<{ ids: number[] }> => {
+      local('The trash');
+      const scope = req.access!;
+      const libs = scope.libraries ? [...scope.libraries.keys()] : null;
+      const rows = ctx.db
+        .prepare(
+          `SELECT d.id FROM lib_documents d
+           WHERE d.deleted_at IS NOT NULL AND (? IS NULL OR d.library_id IN (SELECT value FROM json_each(?))) ORDER BY d.deleted_at DESC`,
+        )
+        .all(libs ? 1 : null, JSON.stringify(libs ?? [])) as { id: number }[];
+      return { ids: rows.map((r) => r.id) };
+    });
 
     app.post(
       '/api/trash/purge',

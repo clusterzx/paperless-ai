@@ -23,6 +23,15 @@ export class HttpError extends Error {
     this.name = 'HttpError';
   }
 
+  /**
+   * The server could not be reached or its gateway says it is down (502, 503, 504): waiting helps,
+   * the request itself is not at fault. Our own time limit is not counted (a long request times out
+   * every time).
+   */
+  get unreachable(): boolean {
+    return (this.status === 0 && !this.timedOut) || this.status === 502 || this.status === 503 || this.status === 504;
+  }
+
   /** Whether repeating the very same request may succeed. */
   get retryable(): boolean {
     if (this.status === 429)

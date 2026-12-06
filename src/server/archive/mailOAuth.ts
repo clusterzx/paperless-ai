@@ -2,7 +2,7 @@
  * OAuth for mailboxes (IMAP with XOAUTH2): Microsoft 365 / Outlook.com and Google. Outlook.com and
  * Exchange Online no longer take passwords over IMAP; Gmail takes them only as app passwords.
  *
- * The instance has an app registration per provider (Settings → Archive → E-mail sign-in). An
+ * The instance has an app registration per provider (Settings → Archive & connection → E-mail sign-in). An
  * account is connected in the browser (authorization code flow with PKCE); the refresh token is kept
  * encrypted and gives a fresh access token whenever the old one is about to expire.
  */
@@ -128,7 +128,7 @@ async function tokenRequest(
 ): Promise<OAuthTokens> {
   const a = app(cfg, provider);
   if (!a.clientId)
-    throw new OAuthError(`Sign-in with ${PROVIDERS[provider].label} is not set up (Settings → Archive → E-mail sign-in)`);
+    throw new OAuthError(`Sign-in with ${PROVIDERS[provider].label} is not set up (Settings → Archive & connection → E-mail sign-in)`);
   const form = new URLSearchParams({
     client_id: a.clientId,
     ...(a.clientSecret ? { client_secret: a.clientSecret } : {}),

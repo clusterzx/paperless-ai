@@ -121,6 +121,12 @@ export class RagStore {
     return ids;
   }
 
+  /** The document changed, but neither its text nor what the index shows of it: the passages and their embeddings stay. */
+  touchDocument(documentId: number, modified: string | null, libraryId: number | null): void {
+    this.cache.clear();
+    this.db.prepare('UPDATE rag_documents SET modified = ?, library_id = ? WHERE id = ?').run(modified, libraryId, documentId);
+  }
+
   /** A document moved to another library: only the column changes, the passages stay. */
   setLibrary(documentId: number, libraryId: number | null): void {
     this.cache.clear();

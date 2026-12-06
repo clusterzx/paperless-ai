@@ -102,8 +102,8 @@ const de: Record<string, string> = {
   'Create your account': 'Erstelle dein Konto',
   'How should the AI write?': 'Wie soll die KI schreiben?',
   'Owners, language and titles': 'Eigentümer, Sprache und Titel',
-  'These answers make the prompt the AI works with. Tags, document types and own rules can be refined later with the prompt wizard (Settings → Prompt).':
-    'Aus diesen Antworten entsteht der Prompt, mit dem die KI arbeitet. Tags, Dokumenttypen und eigene Regeln kannst du später mit dem Prompt-Assistenten verfeinern (Einstellungen → Prompt).',
+  'These answers make the prompt the AI works with. Tags, document types and own rules can be refined later with the prompt wizard (Settings → Prompts & rules).':
+    'Aus diesen Antworten entsteht der Prompt, mit dem die KI arbeitet. Tags, Dokumenttypen und eigene Regeln kannst du später mit dem Prompt-Assistenten verfeinern (Einstellungen → Prompts & Regeln).',
   'Always in {language}': 'Immer auf {language}',
   'In the language of the document': 'In der Sprache des Dokuments',
   'Where do your documents live?': 'Wo liegen deine Dokumente?',
@@ -206,8 +206,8 @@ const de: Record<string, string> = {
   'Search documents': 'Dokumente durchsuchen',
   Subscribe: 'Abonnieren',
   'Open settings': 'Einstellungen öffnen',
-  'Date recognition is switched off. Turn on “Appointments & deadlines” in Settings → Processing – new documents are then searched for dates during the AI analysis.':
-    'Die Terminerkennung ist ausgeschaltet. Schalte „Termine & Fristen“ unter Einstellungen → Verarbeitung ein – neue Dokumente werden dann bei der KI-Analyse nach Terminen durchsucht.',
+  'Date recognition is switched off. Turn on “Appointments & deadlines” in Settings → Processing & fields. New documents are then searched for dates during the AI analysis.':
+    'Die Terminerkennung ist ausgeschaltet. Schalte „Termine & Fristen“ unter Einstellungen → Verarbeitung & Felder ein. Neue Dokumente werden dann bei der KI-Analyse nach Terminen durchsucht.',
   'Searching documents for dates…': 'Dokumente werden nach Terminen durchsucht …',
   '{done} / {total} · {found} found': '{done} / {total} · {found} gefunden',
   'The search stopped: {error}': 'Die Suche wurde abgebrochen: {error}',

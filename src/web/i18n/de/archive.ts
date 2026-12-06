@@ -1,8 +1,6 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
   // pages/Settings.tsx: groups of the navigation
-  'AI and processing': 'KI und Verarbeitung',
-  'Access and connections': 'Zugang und Verbindungen',
   Personal: 'Persönlich',
   // pages/Settings.tsx: profile
   Profile: 'Profil',
@@ -383,6 +381,9 @@ const de: Record<string, string> = {
   'Switch back': 'Zurückwechseln',
   'Back on Paperless-ngx – {n} change(s) since the switch stay in the built-in archive':
     'Zurück auf Paperless-ngx – {n} Änderung(en) seit der Umstellung bleiben im integrierten Archiv',
+  'Analyse documents never analysed': 'Nie analysierte Dokumente analysieren',
+  'Only documents Paperless-AI has not processed yet (e.g. automatic processing was off), also those later syncs bring in. Off: they keep the metadata from Paperless-ngx (no AI costs), even when a trigger tag is added later. On: they are analysed after the switch.':
+    'Nur Dokumente, die Paperless-AI noch nicht verarbeitet hat (z. B. weil die automatische Verarbeitung aus war), auch die aus späteren Abgleichen. Aus: Sie behalten die Metadaten aus Paperless-ngx (keine KI-Kosten), auch wenn später ein Auslöser-Tag hinzukommt. An: Sie werden nach der Umstellung analysiert.',
   'Switch to the built-in archive?': 'Auf das integrierte Archiv umstellen?',
   'From now on documents are stored and changed in Paperless-AI. Paperless-ngx stays as it is.':
     'Ab jetzt werden Dokumente in Paperless-AI gespeichert und geändert. Paperless-ngx bleibt, wie es ist.',
@@ -402,6 +403,8 @@ const de: Record<string, string> = {
     'Gelöschte Dokumente bleiben eine Weile hier – wie lange, entscheidet die Bibliothek – und lassen sich wiederherstellen.',
   'Restore {n}': '{n} wiederherstellen',
   'Restore all': 'Alle wiederherstellen',
+  'Showing the {shown} most recently deleted of {total} documents; "all" means all of them.':
+    'Angezeigt werden die {shown} zuletzt gelöschten von {total} Dokumenten; „Alle“ meint alle davon.',
   'Delete {n} for good': '{n} endgültig löschen',
   'Delete all for good': 'Alle endgültig löschen',
   'The trash is empty': 'Der Papierkorb ist leer',

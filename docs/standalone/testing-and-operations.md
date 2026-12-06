@@ -87,7 +87,7 @@ rmdir scans && ln -s /srv/scans scans
 ```
 
 Whether a folder is visible in the container is shown with the watch folder (Libraries → Watch
-folders, Settings → Archive).
+folders, Settings → Archive & connection).
 
 ## 5. Configuration reference (new)
 

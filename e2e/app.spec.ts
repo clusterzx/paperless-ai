@@ -236,7 +236,13 @@ test('settings validate and save without restart', async ({ page }) => {
 
 test('logs page streams log entries and sign out works', async ({ page }) => {
   await login(page);
-  await page.getByRole('link', { name: 'Logs & diagnostics', exact: true }).click();
+  // The live log is a tab of the settings (#1094); the old address leads there.
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Live log' }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=logs$/);
+  await expect(page.getByText('Streaming')).toBeVisible();
+  await page.goto('/logs');
+  await expect(page).toHaveURL(/\/settings\?tab=logs$/);
   await expect(page.getByText('Streaming')).toBeVisible();
   await expect(page.getByText(/Processed document \d+/).first()).toBeVisible();
   await page.getByRole('button', { name: /Account & appearance/ }).click();
@@ -354,10 +360,13 @@ test('settings form controls are labelled and keep typed numbers', async ({ page
   ).toBeVisible();
 
   // Tabs: arrow keys move to the next tab.
-  await page.getByRole('tab', { name: 'Prompt' }).click();
-  await page.getByRole('tab', { name: 'Prompt' }).press('ArrowRight');
-  await expect(page).toHaveURL(/tab=fields/);
-  await expect(page.getByRole('tabpanel', { name: 'Custom fields' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Processing & fields' }).click();
+  await page.getByRole('tab', { name: 'Processing & fields' }).press('ArrowRight');
+  await expect(page).toHaveURL(/tab=prompt$/);
+  await expect(page.getByRole('tabpanel', { name: 'Prompts & rules' })).toBeVisible();
+  // Custom fields are part of "Processing & fields" (#1094); the old address leads there.
+  await page.goto('/settings?tab=fields');
+  await expect(page.getByRole('tabpanel', { name: 'Processing & fields' })).toBeVisible();
   await page.getByRole('button', { name: 'Add custom field' }).click();
   await expect(page.getByRole('combobox', { name: 'Type' })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Currency' })).toBeVisible();
@@ -427,8 +436,10 @@ test('prompt library keeps tested prompts with ratings per model and activates t
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Prompt saved in the library')).toBeVisible();
 
-  await page.getByRole('link', { name: 'Prompt library' }).first().click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Prompt library' })).toBeVisible();
+  // The prompt library is part of Settings → Prompts & rules (#1094); the old address leads there.
+  await page.goto('/prompts');
+  await expect(page).toHaveURL(/\/settings\?tab=prompt$/);
+  await expect(page.getByRole('heading', { level: 2, name: 'Prompt library' })).toBeVisible();
   const tested = page.getByRole('region', { name: 'Invoices, tested' });
   await expect(tested.getByRole('button', { name: 'In use' })).toBeDisabled();
   await expect(tested.getByText('Invoices & receipts')).toBeVisible();
@@ -455,6 +466,9 @@ test('prompt library keeps tested prompts with ratings per model and activates t
   await page.getByRole('button', { name: 'Use prompt' }).click();
   await expect(short.getByRole('button', { name: 'In use' })).toBeDisabled();
   await expect(tested.getByRole('button', { name: 'Use for processing' })).toBeEnabled();
+  // The system prompt above the library shows the prompt in use at once, without unsaved changes.
+  await expect(page.getByRole('textbox', { name: 'System prompt' })).toHaveValue('Write very short titles.');
+  await expect(page.getByText('You have unsaved changes')).toBeHidden();
 
   await page.goto('/settings?tab=prompt');
   await expect(page.getByRole('textbox', { name: 'System prompt' })).toHaveValue('Write very short titles.');
@@ -491,7 +505,8 @@ test('prompt wizard builds, tests and saves a prompt', async ({ page }) => {
     await page.getByRole('button', { name: 'Replace prompt' }).click();
     await page.waitForURL(/tab=prompt/);
   });
-  await expect(page.getByText('in use')).toBeVisible();
+  // The badge at the system prompt (the library below it has its own "In use").
+  await expect(page.getByText('in use', { exact: true })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'System prompt' })).toHaveValue(/Erika Musterfrau/);
 
   await page.goto('/prompts');
