@@ -383,8 +383,10 @@ export interface ProcessingStatus {
   lastScanAt: number | null;
   nextScanAt: number | null;
   lastError: string | null;
-  /** The AI provider rate-limited processing; it continues automatically at this time. */
+  /** Processing pauses until this time (rate limit, or a service that cannot be reached) and then continues by itself. */
   rateLimitedUntil: number | null;
+  /** Why processing pauses: the AI provider rate-limited it, or the AI provider or Paperless-ngx cannot be reached (#1091). */
+  pauseReason: 'rate_limit' | 'ai_unavailable' | 'archive_unavailable' | null;
   lastProcessed: { documentId: number; title: string | null; processedAt: number } | null;
   processedToday: number;
   counts: { processed: number; failed: number; skipped: number };

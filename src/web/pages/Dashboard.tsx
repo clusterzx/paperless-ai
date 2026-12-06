@@ -184,7 +184,9 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
     : status.current.length
       ? t('Analysing documents')
       : rateLimited
-        ? t('Waiting for the AI provider')
+        ? status.pauseReason === 'archive_unavailable'
+          ? t('Waiting for Paperless-ngx')
+          : t('Waiting for the AI provider')
         : status.scanning
           ? t('Scanning the archive')
           : t('All caught up');
@@ -291,13 +293,14 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
       </dl>
       {status.rateLimitedUntil !== null && (
         <Alert tone="warn" className="mt-4">
-          {t('The AI provider is rate-limiting requests. Processing continues automatically at {time} – no attempts are lost.', {
-            time: new Date(status.rateLimitedUntil).toLocaleTimeString(locale, {
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit',
-            }),
-          })}
+          {(() => {
+            const time = new Date(status.rateLimitedUntil).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+            if (status.pauseReason === 'ai_unavailable')
+              return t('The AI provider cannot be reached. Processing continues automatically at {time}; no attempts are lost.', { time });
+            if (status.pauseReason === 'archive_unavailable')
+              return t('Paperless-ngx cannot be reached. Processing continues automatically at {time}; no attempts are lost.', { time });
+            return t('The AI provider is rate-limiting requests. Processing continues automatically at {time} – no attempts are lost.', { time });
+          })()}
         </Alert>
       )}
       {status.lastError && (

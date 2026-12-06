@@ -253,7 +253,10 @@ export function wrapAnthropicError(err: unknown): Error {
   if (err instanceof Anthropic.APIUserAbortError) return err;
   if (err instanceof Anthropic.APIConnectionTimeoutError) return new AiError(`Anthropic API: ${err.message}`, true);
   if (err instanceof Anthropic.APIConnectionError) {
-    return new AiError(`Anthropic API not reachable: ${err.message}${err.cause instanceof Error ? ` (${err.cause.message})` : ''}`, true);
+    return new AiError(`Anthropic API not reachable: ${err.message}${err.cause instanceof Error ? ` (${err.cause.message})` : ''}`, true, {
+      status: 0,
+      unavailable: true,
+    });
   }
   if (err instanceof Anthropic.APIError) {
     const status = err.status ?? 0;
@@ -275,6 +278,7 @@ export function wrapAnthropicError(err: unknown): Error {
       status,
       rateLimited,
       retryAfterMs: retryAfterMs(err.headers),
+      unavailable: status === 502 || status === 503 || status === 504,
     });
   }
   if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) return err;
