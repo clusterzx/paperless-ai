@@ -303,8 +303,15 @@ function textType(bytes: Uint8Array, name: string): string | UnsupportedFormat |
   // Text without a (known) extension is plain text; other text formats (JSON, XML, SVG, source
   // code) are no documents.
   if (!e || /^\d+$/.test(e)) return 'text/plain';
+  // Named like a format the archive takes (an old plain-text ".doc"), but it is text (#1092).
+  if (TAKEN_EXTENSIONS.has(e)) {
+    return new UnsupportedFormat(`it contains plain text, not what a .${e} file holds; rename it to .txt to store it as text`);
+  }
   return new UnsupportedFormat(`.${e} files are not supported`);
 }
+
+/** Extensions of the formats the archive takes as files of their own (not as text). */
+const TAKEN_EXTENSIONS = new Set([...Object.values(EXTENSIONS), 'jpeg', 'tiff'].filter((x) => !Object.hasOwn(TEXT_EXTENSIONS, x) && x !== 'txt'));
 
 // ---------------------------------------------------------------- detection
 
