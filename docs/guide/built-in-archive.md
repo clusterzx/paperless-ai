@@ -8,7 +8,7 @@ What it brings: upload, watch folders, e-mail (IMAP), a WebDAV inbox and sharing
 
 ## Storage
 
-Files are stored content-addressed in `data/library` – or on another disk with `PAPERLESS_AI_STORAGE_DIR`; the database stays in `data/` (keep it on a local disk). *Settings → Archive* shows the storage, runs the maintenance (integrity check, cleanup) and sets the defaults (largest file, days in the trash).
+Files are stored content-addressed in `data/library`, or on another disk with `PAPERLESS_AI_STORAGE_DIR`; the database stays in `data/` (keep it on a local disk). *Settings → Archive & connection* shows the storage, runs the maintenance (integrity check, cleanup) and sets the defaults (largest file, days in the trash).
 
 ## Notes
 
@@ -18,7 +18,7 @@ Files are stored content-addressed in `data/library` – or on another disk with
 
 *Share* on the document page (editors of the library) gives a document to someone without an account: a secret address `https://<your address>/share/<random>` that opens the file: the PDF as shown, or the original file. The link ends after 1, 7, 30 days or a year, or stays valid until it is revoked. The dialog lists the links of the document with how often each was opened; *Revoke* stops one at once. *Share links* in the menu (under *Inbox*, for those who can change a library) lists the links of all documents in the libraries you can change (active, ended or all), to copy or revoke them without opening each document.
 
-- A link works only while the document exists (not in the trash) and *Settings → Archive → Share links* is on – switching it off stops every link (`PAPERLESS_AI_SHARE_LINKS=false`).
+- A link works only while the document exists (not in the trash) and *Settings → Archive & connection → Share links* is on; switching it off stops every link (`PAPERLESS_AI_SHARE_LINKS=false`).
 - Whoever has the address can open the document: send it only to the person it is meant for. The address cannot be guessed (32 random bytes); requests are limited to 60 per minute and address. Creating and revoking are recorded in the audit log.
 - Behind a reverse proxy, set the public address (*Settings → Sign-in*, `PAPERLESS_AI_URL`) so the links carry it; and `/share/` must be reachable from where the people you share with are.
 - API: `GET/POST /api/documents/:id/share-links`, `DELETE /api/share-links/:id`; `GET /api/share-links` lists the links of all documents you may change (newest first, `?expired=true|false`, `?libraryId=`, paging with `limit` and `cursor`, available where `archive.shareLinkList` in `GET /api/session` is true); the apps for Paperless-ngx use `/ngx/api/share_links/` (their links point to `/ngx/share/<slug>`, which works too).
@@ -35,7 +35,7 @@ PDFs are edited as they are (text layer, fonts and images untouched); Office doc
 
 ## Folder view
 
-The archive keeps each file once, named by its checksum – safe and free of duplicates, but not readable without Paperless-AI. The **folder view** (*Settings → Archive → Folder view*) adds readable folders next to it, like the storage paths of Paperless-ngx:
+The archive keeps each file once, named by its checksum: safe and free of duplicates, but not readable without Paperless-AI. The **folder view** (*Settings → Archive & connection → Folder view*) adds readable folders next to it, like the storage paths of Paperless-ngx:
 
 ```
 data/folders/Family/Stadtwerke/2024/Electricity bill March.pdf
@@ -92,12 +92,12 @@ Other files are refused with the reason (also password-protected Office document
 
 ### Office documents
 
-*Settings → Archive → Office documents* (or `PAPERLESS_AI_OFFICE=true`) turns `.docx`, `.doc`, `.xlsx`, `.xls`, `.pptx`, `.ppt`, `.odt`, `.ods`, `.odp` and `.rtf` into PDFs – with LibreOffice compiled to WebAssembly, running inside Paperless-AI. No Gotenberg, no Tika, nothing to add to the compose file.
+*Settings → Archive & connection → Office documents* (or `PAPERLESS_AI_OFFICE=true`) turns `.docx`, `.doc`, `.xlsx`, `.xls`, `.pptx`, `.ppt`, `.odt`, `.ods`, `.odp` and `.rtf` into PDFs, with LibreOffice compiled to WebAssembly, running inside Paperless-AI. No Gotenberg, no Tika, nothing to add to the compose file.
 
 - **Download on first use:** switching it on downloads the converter once (~80 MB from the npm registry, ~250 MB in `data/office`), checked against a fixed SHA-512. Without internet access, put `libreoffice-converter-2.7.2.tgz` (from `https://registry.npmjs.org/@matbee/libreoffice-converter/-/libreoffice-converter-2.7.2.tgz`) into `data/office/` – it is installed from there.
 - **What you get:** the PDF is what you see, search and download; the original stays and is offered under *Download → original*. The text of the PDF is the document text (OCR is not needed). Apps using the [Paperless-ngx API](mobile-apps.md) get the PDF as the archived version.
 - **HTML pages and e-mails** are kept as PDF too while the converter is on (layout, tables and embedded pictures as sent; pictures from the internet are never loaded). Their text is read from the file itself either way.
-- **Memory:** LibreOffice runs in a process of its own and needs about **1–1.3 GB of memory while it is loaded** (*Settings → Archive* shows how much). After 5 idle minutes (`PAPERLESS_AI_OFFICE_IDLE_MINUTES`) it is unloaded and the memory is free again; the next Office document waits for it to start. Leave it off on machines with less than 2 GB of free memory.
+- **Memory:** LibreOffice runs in a process of its own and needs about **1 to 1.3 GB of memory while it is loaded** (*Settings → Archive & connection* shows how much). After 5 idle minutes (`PAPERLESS_AI_OFFICE_IDLE_MINUTES`) it is unloaded and the memory is free again; the next Office document waits for it to start. Leave it off on machines with less than 2 GB of free memory.
 - **Keep LibreOffice loaded** (or `PAPERLESS_AI_OFFICE_IDLE_MINUTES=0`): it is loaded when Paperless-AI starts and stays loaded – no Office document ever waits for it; in exchange its memory stays in use (and a few percent of one CPU core).
 - **Start time:** a few seconds. The WebAssembly build of LibreOffice could hang for up to ~80 s while starting (its main thread did not hand out new threads while it waited for one); Paperless-AI adjusts the converter once after the download – and existing installations before their next start – so this no longer happens. A start slower than 15 s is logged with its steps, the CPU time it used and the machine (`[office] LibreOffice started slowly …`) – please add those lines to a bug report.
 - **Hangs:** a conversion that takes longer than 120 s (`PAPERLESS_AI_OFFICE_TIMEOUT`) is tried once more in a fresh process; if that fails as well, the intake is marked *failed* and can be retried in the inbox. A file LibreOffice cannot read is refused with its error. Other files are stored meanwhile – an Office document never holds up the PDFs behind it.
@@ -121,7 +121,7 @@ Other files are refused with the reason (also password-protected Office document
 
 ## Moving from Paperless-ngx
 
-Administrators of an installation that uses Paperless-ngx see *Move to built-in archive* in the menu:
+Administrators of an installation that uses Paperless-ngx find *Move to built-in archive* in *Settings → Archive & connection* (or with Ctrl+K):
 
 1. **Analyse** – what is in Paperless-ngx, how much space it needs, what cannot be taken over.
 2. **Plan** – how permissions become libraries and people; a preview shows who will see what.
@@ -135,7 +135,7 @@ An installation that already uses the built-in archive gets *Import from Paperle
 
 ## Export
 
-*Settings → Archive → Export* writes everything in the format of the Paperless-ngx exporter (to import into Paperless-ngx) or as plain folders, below `data/exports` or `PAPERLESS_AI_EXPORT_DIR`. On the command line:
+*Settings → Archive & connection → Export* writes everything in the format of the Paperless-ngx exporter (to import into Paperless-ngx) or as plain folders, below `data/exports` or `PAPERLESS_AI_EXPORT_DIR`. On the command line:
 
 ```bash
 docker compose exec paperless-ai node dist/server/cli.js export --format plain --out /app/data/exports/all

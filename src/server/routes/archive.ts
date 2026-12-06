@@ -785,7 +785,7 @@ export const archiveRoutes =
         const row = mailRow(req.params.id);
         if (row.auth === 'password') throw badRequest('This account signs in with a password');
         if (!oauthConfigured(ctx.cfg, row.auth))
-          throw badRequest(`Sign-in with ${OAUTH_INFO[row.auth].label} is not set up yet (Settings → Archive → E-mail sign-in)`);
+          throw badRequest(`Sign-in with ${OAUTH_INFO[row.auth].label} is not set up yet (Settings → Archive & connection → E-mail sign-in)`);
         const { verifier, challenge } = pkce();
         const flow: MailFlow = {
           accountId: row.id,

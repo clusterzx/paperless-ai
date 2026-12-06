@@ -5,7 +5,7 @@
  * - PDF and images: stored as they are; text from the PDF text layer or OCR.
  * - Text, Markdown, CSV, HTML and e-mails (.eml): always accepted; their text is read directly.
  * - Office documents (Word, Excel, PowerPoint, OpenDocument, RTF): only with the optional Office
- *   converter (Settings → Archive), which adds a PDF of them (the original is kept).
+ *   converter (Settings → Archive & connection), which adds a PDF of them (the original is kept).
  */
 export { kindOf, type FileKind } from '../../shared/fileTypes.js';
 

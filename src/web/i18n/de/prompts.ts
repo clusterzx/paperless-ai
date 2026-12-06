@@ -44,8 +44,8 @@ const de: Record<string, string> = {
   'Replace your current prompt?': 'Deinen aktuellen Prompt ersetzen?',
   'The prompt was edited by hand after the wizard created it. Saving replaces it with the prompt of the wizard.':
     'Der Prompt wurde von Hand bearbeitet, nachdem der Assistent ihn erstellt hat. Beim Speichern wird er durch den Prompt des Assistenten ersetzt.',
-  'Saving replaces your current system prompt with the prompt of the wizard. You can copy the old one from Settings → Prompt first.':
-    'Beim Speichern wird dein aktueller System-Prompt durch den Prompt des Assistenten ersetzt. Du kannst den alten vorher unter Einstellungen → Prompt kopieren.',
+  'Saving replaces your current system prompt with the prompt of the wizard. You can copy the old one from Settings → Prompts & rules first.':
+    'Beim Speichern wird dein aktueller System-Prompt durch den Prompt des Assistenten ersetzt. Du kannst den alten vorher unter Einstellungen → Prompts & Regeln kopieren.',
   'Replace prompt': 'Prompt ersetzen',
   'Prompt saved – new documents are analyzed with it': 'Prompt gespeichert – neue Dokumente werden damit analysiert',
   'What is in your archive?': 'Was ist in deinem Archiv?',
@@ -109,13 +109,13 @@ const de: Record<string, string> = {
   'The AI only fills in what is switched on – everything else stays untouched.':
     'Die KI füllt nur aus, was eingeschaltet ist – alles andere bleibt unverändert.',
   'Document date': 'Dokumentdatum',
-  'Custom fields (configured in Settings → Custom fields)':
-    'Benutzerdefinierte Felder (eingerichtet unter Einstellungen → Benutzerdefinierte Felder)',
+  'Custom fields (configured in Settings → Processing & fields)':
+    'Benutzerdefinierte Felder (eingerichtet unter Einstellungen → Verarbeitung & Felder)',
   'Additional rules': 'Zusätzliche Regeln',
   'One rule per line, in your own words. They are added to the prompt as they are.':
     'Eine Regel pro Zeile, in deinen eigenen Worten. Sie werden unverändert in den Prompt übernommen.',
   'e.g. Payslips get the document type “Payslip”.': 'z. B. Gehaltsabrechnungen bekommen den Dokumenttyp „Gehaltsabrechnung“.',
-  'Settings → Prompt': 'Einstellungen → Prompt',
+  'Settings → Prompts & rules': 'Einstellungen → Prompts & Regeln',
   'Prompt wizard': 'Prompt-Assistent',
   'Answer a few questions – the wizard writes the prompt that tells the AI how to name, tag and file your documents.':
     'Beantworte ein paar Fragen – der Assistent schreibt den Prompt, der der KI sagt, wie sie deine Dokumente benennen, taggen und ablegen soll.',

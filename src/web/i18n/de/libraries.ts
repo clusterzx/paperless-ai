@@ -107,8 +107,8 @@ const de: Record<string, string> = {
   'Sign-in': 'Anmeldung',
   'Outlook.com and Microsoft 365 need the sign-in with Microsoft; Gmail takes an app password or the sign-in with Google.':
     'Outlook.com und Microsoft 365 brauchen die Anmeldung mit Microsoft; Gmail nimmt ein App-Passwort oder die Anmeldung mit Google.',
-  'Not set up yet: register an app under Settings → Archive → E-mail sign-in.':
-    'Noch nicht eingerichtet: Registriere eine App unter Einstellungen → Archiv → E-Mail-Anmeldung.',
+  'Not set up yet: register an app under Settings → Archive & connection → E-mail sign-in.':
+    'Noch nicht eingerichtet: Registriere eine App unter Einstellungen → Archiv & Verbindung → E-Mail-Anmeldung.',
   'You sign in at {provider} – Paperless-AI keeps no password.':
     'Du meldest dich bei {provider} an – Paperless-AI speichert kein Passwort.',
   Password: 'Passwort',

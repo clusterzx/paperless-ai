@@ -1,5 +1,5 @@
 /**
- * Settings → Archive → E-mail sign-in: the app registrations at Microsoft and Google that let
+ * Settings → Archive & connection → E-mail sign-in: the app registrations at Microsoft and Google that let
  * e-mail accounts sign in with OAuth (Outlook.com and Microsoft 365 take no passwords over IMAP).
  */
 import { KeyRound } from 'lucide-react';

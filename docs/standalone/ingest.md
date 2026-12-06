@@ -89,7 +89,7 @@ channel ─▶ lib_intake (pending) ─▶ stream to tmp + SHA-256 + size limit
 | REST `POST /api/documents/upload` | `libraryId=<id>` or `library=<name>` |
 | WebDAV | the first folder: `/dav/inbox/<library>/<tag>/file.pdf`. A library the user can only read is refused (403) instead of becoming a tag in another library |
 | Watch folder of a library | always that library – with the rights of the folder, not of the administrator who set it up |
-| Main watch folder | Settings → Archive → Watch folder → Library; with "Subfolders: first one is the library", `/consume/Family/Taxes/x.pdf` goes to "Family" with the tag "Taxes" |
+| Main watch folder | Settings → Archive & connection → Watch folder → Library; with "Subfolders: first one is the library", `/consume/Family/Taxes/x.pdf` goes to "Family" with the tag "Taxes" |
 | E-mail | the account's library, or the library of the matching rule |
 | Everything else (sharing from the phone, `post_document`, the WebDAV root, REST without a library) | the **default library** |
 
@@ -237,7 +237,7 @@ Behaviour:
 
 **Implemented (M6)** – `archive/mail.ts`, Libraries → E-mail:
 
-* Polling every `archive.builtin.mailPollMinutes` (default 5, Settings → Archive, `PAPERLESS_AI_MAIL_POLL`; a change applies at once) or "Check now"; IDLE is not used yet.
+* Polling every `archive.builtin.mailPollMinutes` (default 5, Settings → Archive & connection, `PAPERLESS_AI_MAIL_POLL`; a change applies at once) or "Check now"; IDLE is not used yet.
   Per folder the state keeps UIDVALIDITY and the last UID, so only new messages are read. The
   idempotency reference of an attachment is `account:folder:uidvalidity:uid:part` (more robust than
   the Message-ID, which is missing or reused by some senders); a rebuilt folder is read again
@@ -273,7 +273,7 @@ Behaviour:
   library see them, start a check and remove them. Passwords: AES-256-GCM (`util/secretBox.ts`),
   key derived from `security.jwtSecret` – a new instance secret means entering them again.
 * **OAuth (XOAUTH2)** for Outlook.com / Microsoft 365 and Gmail (`archive/mailOAuth.ts`): one app
-  registration per provider for the instance (`archive.builtin.mailOAuth`, Settings → Archive →
+  registration per provider for the instance (`archive.builtin.mailOAuth`, Settings → Archive & connection →
   E-mail sign-in). Connecting an account: `POST /api/intake/mail/:id/oauth/start` (session of an
   administrator) returns the authorize URL and sets a signed flow cookie (HS256, 10 minutes, path
   `/api/intake/mail`) with account, provider, PKCE verifier, state, user and redirect URI. The
@@ -324,7 +324,7 @@ library with the tags `a` and `b`; an unknown first folder is a tag as well. Emp
 (Windows), AppleDouble / `.DS_Store` / Office lock files, `LOCK`/`UNLOCK` (Finder, Windows) and
 renames after the upload are accepted. A file put there in the last ten minutes answers `PROPFIND`,
 everything else looks empty. Basic authentication takes an API key as the password; `401` carries
-`WWW-Authenticate`. Settings → Archive → "WebDAV inbox" switches it off.
+`WWW-Authenticate`. Settings → Archive & connection → "WebDAV inbox" switches it off.
 
 ## 8. Mobile
 

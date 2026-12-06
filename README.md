@@ -46,7 +46,7 @@ services:
       # - TRUST_PROXY=1  # behind a reverse proxy (Traefik, Caddy, nginx, Coolify …)
     volumes:
       - paperless-ai_data:/app/data
-      # Built-in archive: a folder for your scanner – set /scans as the watch folder in Settings → Archive
+      # Built-in archive: a folder for your scanner; set /scans as the watch folder in Settings → Archive & connection
       - ./scans:/scans
     extra_hosts:
       - "host.docker.internal:host-gateway" # to reach Ollama on the Docker host

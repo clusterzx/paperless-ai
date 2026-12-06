@@ -124,7 +124,7 @@ export default function CalendarPage() {
           }
         >
           {t(
-            'Date recognition is switched off. Turn on “Appointments & deadlines” in Settings → Processing – new documents are then searched for dates during the AI analysis.',
+            'Date recognition is switched off. Turn on “Appointments & deadlines” in Settings → Processing & fields. New documents are then searched for dates during the AI analysis.',
           )}
         </Alert>
       )}

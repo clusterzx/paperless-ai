@@ -1,5 +1,5 @@
 /**
- * Settings → Archive → Folder view: the documents also as files in readable folders (hardlinks to
+ * Settings → Archive & connection → Folder view: the documents also as files in readable folders (hardlinks to
  * the stored files), named by a template – and the storage paths that give documents a template
  * of their own.
  */

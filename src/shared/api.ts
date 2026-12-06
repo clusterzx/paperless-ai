@@ -488,7 +488,7 @@ export interface ArchiveInfo {
   trashUrl?: string | null;
   /** Office documents can be added (built-in archive: the Office converter is on; Paperless-ngx decides itself). */
   officeDocuments?: boolean;
-  /** Editors can share documents with a public link (built-in archive, Settings → Archive). */
+  /** Editors can share documents with a public link (built-in archive, Settings → Archive & connection). */
   shareLinks?: boolean;
   /** GET /api/share-links lists the links across documents (built-in archive). */
   shareLinkList?: boolean;
@@ -533,7 +533,7 @@ export interface CalendarScanStatus {
 }
 
 export interface CalendarResponse {
-  /** Date recognition is switched on (Settings → Processing → Functions). */
+  /** Date recognition is switched on (Settings → Processing & fields → Functions). */
   enabled: boolean;
   events: CalendarEvent[];
   /** Documents searched for dates so far. */
@@ -922,7 +922,7 @@ export interface ShareLinkListResponse {
 
 export type MailAuth = 'password' | 'microsoft' | 'google';
 
-/** Which OAuth sign-ins for e-mail accounts are set up (Settings → Archive → E-mail sign-in). */
+/** Which OAuth sign-ins for e-mail accounts are set up (Settings → Archive & connection → E-mail sign-in). */
 export interface MailOAuthInfo {
   /** The address to register at the provider as redirect URI. */
   redirectUri: string;
@@ -958,7 +958,7 @@ export interface MailAccountInfo {
 
 export type OfficeState = 'off' | 'not_installed' | 'downloading' | 'installing' | 'ready' | 'failed';
 
-/** The Office converter of the built-in archive (Settings → Archive). */
+/** The Office converter of the built-in archive (Settings → Archive & connection). */
 export interface OfficeStatus {
   enabled: boolean;
   state: OfficeState;

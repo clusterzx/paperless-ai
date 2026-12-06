@@ -188,7 +188,7 @@ before the import:
 
 ## 5. Built-in archive → Paperless-ngx
 
-Two exports, both from Settings → Archive (admins; owners for their libraries):
+Two exports, both from Settings → Archive & connection (admins; owners for their libraries):
 
 1. **Paperless-ngx exporter format:** `manifest.json` with the model objects (documents, tags,
    correspondents, types, custom fields and their instances, storage paths, users, groups) plus the
@@ -216,7 +216,7 @@ Two exports, both from Settings → Archive (admins; owners for their libraries)
 Code: `src/server/migration/service.ts` (analysis, plan, import, sync, cutover, rollback, discard),
 `src/server/migration/export.ts` (both exports), `src/server/routes/migration.ts`,
 `src/server/cli.ts`, `src/web/pages/Migration.tsx` (*Move to built-in archive*, admins in companion
-mode), *Settings → Archive → Export*. Tests: `test/integration/migration.test.ts`,
+mode), *Settings → Archive & connection → Export*. Tests: `test/integration/migration.test.ts`,
 `test/integration/cli.test.ts`; nightly round trip `.github/workflows/roundtrip.yml`.
 
 * The import runs while companion mode is active, with its own passive instance of the built-in
