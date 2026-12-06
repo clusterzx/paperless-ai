@@ -70,7 +70,7 @@ An instance with these variables has an account from its first start, so the set
 | Tag | For |
 | --- | --- |
 | `latest` (= `latest-cpu`), `4.x.y` | default – amd64 and arm64, OCR and local embeddings on the CPU |
-| `latest-cuda`, `4.x.y-cuda` | NVIDIA GPU for OCR (amd64, CUDA 13 + cuDNN 9). Needs the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) and a driver ≥ 580; falls back to the CPU when no GPU is found |
+| `latest-cuda`, `4.x.y-cuda` | NVIDIA GPU for OCR (amd64, CUDA 13 + cuDNN 9). Needs the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), a driver ≥ 580 and a GPU with compute capability 7.5 or newer (see below); falls back to the CPU when no GPU is found |
 
 ```yaml
     image: clusterzx/paperless-ai:latest-cuda
@@ -82,6 +82,9 @@ An instance with these variables has an account from its first start, so the set
               count: 1
               capabilities: [gpu]
 ```
+
+> [!NOTE]
+> The CUDA image runs OCR on GPUs with [compute capability](https://developer.nvidia.com/cuda-gpus) **7.5 or newer**: GeForce GTX 16xx, RTX 20xx and newer, Tesla T4, A- and H-series. Older GPUs (Pascal and Volta, e.g. GTX 10xx, Tesla P4, P40, P100 or V100) are not supported by CUDA 13 and the ONNX Runtime in the image: OCR then falls back to the CPU and the log shows `CUBLAS failure 8: the function requires an architectural feature absent from the device`. On such a machine use the `latest` image (PaddleOCR on the CPU) or a [vision model](ocr.md#vision-models-ollama-openai-compatible) served by Ollama, which still supports these GPUs.
 
 ## Paperless-ngx API user
 
