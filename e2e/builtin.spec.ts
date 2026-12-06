@@ -651,7 +651,9 @@ test('lists the shared documents in the menu under the inbox and revokes a link 
   await page.goto('/');
   const menu = page.getByRole('navigation', { name: 'Main' });
   const entries = await menu.getByRole('link').allInnerTexts();
-  expect(entries.indexOf('Share links')).toBe(entries.indexOf('Inbox') + 1);
+  // In the administration group (#1094): after the tags and libraries, before the settings.
+  expect(entries.indexOf('Share links')).toBeGreaterThan(entries.indexOf('Tags & metadata'));
+  expect(entries.indexOf('Share links')).toBeLessThan(entries.indexOf('Settings'));
   await menu.getByRole('link', { name: 'Share links' }).click();
   await expect(page).toHaveURL(/\/share-links$/);
   const list = page.getByRole('list', { name: 'Share links' });

@@ -103,7 +103,7 @@ export const calendarRoutes =
         },
       },
       async (req, reply) => {
-        if (!enabled()) throw new HttpProblem(409, 'The calendar is switched off – enable it in Settings → Processing');
+        if (!enabled()) throw new HttpProblem(409, 'The calendar is switched off: enable it in Settings → Processing & fields');
         if (!ctx.isConfigured()) throw new HttpProblem(409, 'Paperless-AI is not configured yet');
         const months = req.body?.months ?? 12;
         if (!scanner.start(months)) throw new HttpProblem(409, 'A scan is already running');

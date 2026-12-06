@@ -2,7 +2,7 @@
  * Share links (built-in archive): a secret, public address for one document, so people without an
  * account can open it – optionally ending on a date, revocable at any time. Editors of the library
  * create and revoke them; the address works only while the document and its library exist (not in
- * the trash) and share links are allowed (Settings → Archive).
+ * the trash) and share links are allowed (Settings → Archive & connection).
  */
 import { randomBytes } from 'node:crypto';
 import type { LocalBackend } from './backend.js';
@@ -147,7 +147,7 @@ export class ShareLinks {
     documentId: number,
     opts: { expiresAt?: number | null; fileVersion?: 'archive' | 'original' },
   ): ShareLinkRow {
-    if (!this.enabled) throw new ArchiveError('Share links are switched off (Settings → Archive)', 403, 'share_links_off');
+    if (!this.enabled) throw new ArchiveError('Share links are switched off (Settings → Archive & connection)', 403, 'share_links_off');
     const doc = this.backend.editableRow(scope, documentId);
     const expiresAt = opts.expiresAt ?? null;
     if (expiresAt !== null && (expiresAt <= Date.now() || expiresAt > Date.now() + MAX_LIFETIME_MS))

@@ -91,7 +91,7 @@ Skewed scans: a line turned by up to 10° from the page is written word by word 
 
 ## Models: PP-OCRv5 or PP-OCRv6
 
-*Settings → OCR → Model* chooses the generation of PaddleOCR. The *OCR* page and *Logs & diagnostics* show the model in use.
+*Settings → OCR → Model* chooses the generation of PaddleOCR. The *OCR* page and *Settings → Diagnostics* show the model in use.
 
 | Model | Languages | Download | Notes |
 | --- | --- | --- | --- |

@@ -319,7 +319,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     }
   }
 
-  /** The first exclude tag (Settings → Processing) the document carries, if any. */
+  /** The first exclude tag (Settings → Processing & fields) the document carries, if any. */
   private async excludeTag(doc: Pick<ArchiveDocument, 'tags' | 'library_id'>): Promise<string | null> {
     const names = this.ctx.cfg.processing.excludeTags;
     if (!names.length || !doc.tags?.length) return null;

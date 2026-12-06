@@ -315,7 +315,7 @@ export default function PromptWizardPage() {
         message: p.promptWizard.used
           ? t('The prompt was edited by hand after the wizard created it. Saving replaces it with the prompt of the wizard.')
           : t(
-              'Saving replaces your current system prompt with the prompt of the wizard. You can copy the old one from Settings → Prompt first.',
+              'Saving replaces your current system prompt with the prompt of the wizard. You can copy the old one from Settings → Prompts & rules first.',
             ),
         confirmLabel: t('Replace prompt'),
         danger: true,
@@ -536,7 +536,7 @@ export default function PromptWizardPage() {
             ['correspondent', t('Correspondent')],
             ['documentType', t('Document type')],
             ['documentDate', t('Document date')],
-            ['customFields', t('Custom fields (configured in Settings → Custom fields)')],
+            ['customFields', t('Custom fields (configured in Settings → Processing & fields)')],
           ] as const
         ).map(([key, label]) => (
           <Switch
@@ -582,7 +582,7 @@ export default function PromptWizardPage() {
   return (
     <Page wide>
       <PageHeader
-        eyebrow={t('Settings → Prompt')}
+        eyebrow={t('Settings → Prompts & rules')}
         title={t('Prompt wizard')}
         description={t(
           'Answer a few questions – the wizard writes the prompt that tells the AI how to name, tag and file your documents.',

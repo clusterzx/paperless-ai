@@ -15,7 +15,6 @@ import {
   Link2,
   Tags,
   FlaskConical,
-  BookMarked,
   Heart,
   CalendarDays,
   History,
@@ -25,13 +24,15 @@ import {
   Monitor,
   Moon,
   ScanText,
-  ScrollText,
   Search,
   Settings,
   Sparkles,
   Star,
   Sun,
   X,
+  Wand2,
+  UserCog,
+  KeyRound,
 } from 'lucide-react';
 import type { ProcessingStatus, SavedView } from '@shared/api';
 import { searchFromState } from './documents';
@@ -41,6 +42,7 @@ import { lang, LANGUAGES, setLanguage, t } from '../lib/i18n';
 import { hasUnsavedChanges, useInterval } from '../lib/hooks';
 import { ACCENTS, clearUserData, useAccent, useSession, useTheme, type ThemePref } from '../lib/session';
 import { Wordmark } from './Brand';
+import { settingsTabs } from '../lib/settingsTabs';
 import { SupportModal, useSupportReminder } from './SupportReminder';
 import { CommandPalette, type Command } from './CommandPalette';
 import { Avatar, rovingKeyDown, useConfirm, useDialog, useToast } from './ui';
@@ -169,7 +171,7 @@ function LanguagePicker() {
 }
 
 /** Account button with a menu for appearance, links and sign-out. */
-function UserMenu({ onLogout, onSupport }: { onLogout: () => void; onSupport: () => void }) {
+function UserMenu({ onLogout, onSupport, onNavigate }: { onLogout: () => void; onSupport: () => void; onNavigate: (href: string) => void }) {
   const { session } = useSession();
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
@@ -210,6 +212,22 @@ function UserMenu({ onLogout, onSupport }: { onLogout: () => void; onSupport: ()
               </div>
             </div>
             <div className="mt-1.5 space-y-0.5">
+              {/* Personal settings, where people look for them (#1094). */}
+              {[
+                { href: '/settings?tab=account', label: t('Account'), icon: <UserCog className="size-4" /> },
+                { href: '/settings?tab=keys', label: t('API keys'), icon: <KeyRound className="size-4" /> },
+              ].map((l) => (
+                <button
+                  key={l.href}
+                  onClick={() => {
+                    close();
+                    onNavigate(l.href);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted transition hover:bg-surface-2 hover:text-fg"
+                >
+                  {l.icon} {l.label}
+                </button>
+              ))}
               <button
                 onClick={() => {
                   close();
@@ -365,49 +383,8 @@ export function Layout({ children }: { children: ReactNode }) {
   }, [session?.user, session?.archive]);
   /** Members do not see the administration (settings, prompts, logs). */
   const admin = session?.user?.role === 'admin';
-  const nav: NavItem[] = [
-    { href: '/', label: t('Dashboard'), icon: <LayoutDashboard />, keywords: 'home overview status' },
-    {
-      href: '/documents',
-      label: t('Documents'),
-      icon: <Files />,
-      hidden: !session?.archive,
-      keywords: 'archive list search browse files',
-    },
-    { href: '/inbox', label: t('Inbox'), icon: <Inbox />, hidden: !session?.archive, keywords: 'upload scan import add' },
-    {
-      href: '/share-links',
-      label: t('Share links'),
-      icon: <Link2 />,
-      hidden: !session?.archive?.shareLinkList,
-      keywords: 'shared public links revoke expired',
-    },
-    { href: '/ask', label: t('Ask your archive'), icon: <Sparkles />, hidden: !rag, keywords: 'rag question search' },
-    { href: '/review', label: t('Manual review'), icon: <FileSearch />, keywords: 'analyse suggest' },
-    { href: '/playground', label: t('Prompt playground'), icon: <FlaskConical />, hidden: !admin, keywords: 'test prompt' },
-    {
-      href: '/prompts',
-      label: t('Prompt library'),
-      icon: <BookMarked />,
-      hidden: !admin,
-      keywords: 'saved prompts rating model use case manager',
-    },
-    { href: '/history', label: t('History'), icon: <History />, keywords: 'undo changes' },
-    { href: '/ocr', label: 'OCR', icon: <ScanText />, hidden: !admin, keywords: 'text recognition scan paddleocr quality' },
-    {
-      href: '/calendar',
-      label: t('Calendar'),
-      icon: <CalendarDays />,
-      hidden: !session?.features.calendar,
-      keywords: 'dates deadlines appointments due ical',
-    },
-    {
-      href: '/metadata',
-      label: t('Tags & metadata'),
-      icon: <Tags />,
-      hidden: !session?.archive,
-      keywords: 'tags correspondents document types custom fields merge rename',
-    },
+  // Three groups (#1094): everyday work, automation, administration.
+  const trashItem: NavItem =
     // The built-in archive has its own trash; Paperless-ngx keeps deleted documents in its trash.
     session?.archive?.capabilities.trash === 'external'
       ? {
@@ -424,13 +401,45 @@ export function Layout({ children }: { children: ReactNode }) {
           icon: <Trash2 />,
           hidden: session?.archive?.capabilities.trash !== 'native',
           keywords: 'deleted restore recycle bin',
-        },
+        };
+  const nav: NavItem[] = [
+    { href: '/', label: t('Dashboard'), icon: <LayoutDashboard />, keywords: 'home overview status' },
+    {
+      href: '/documents',
+      label: t('Documents'),
+      icon: <Files />,
+      hidden: !session?.archive,
+      keywords: 'archive list search browse files',
+    },
+    { href: '/inbox', label: t('Inbox'), icon: <Inbox />, hidden: !session?.archive, keywords: 'upload scan import add' },
+    { href: '/ask', label: t('Ask your archive'), icon: <Sparkles />, hidden: !rag, keywords: 'rag question search' },
+    {
+      href: '/calendar',
+      label: t('Calendar'),
+      icon: <CalendarDays />,
+      hidden: !session?.features.calendar,
+      keywords: 'dates deadlines appointments due ical',
+    },
+    trashItem,
+  ];
+  const automation: NavItem[] = [
+    { href: '/review', label: t('Manual review'), icon: <FileSearch />, keywords: 'analyse suggest' },
     {
       href: '/workflows',
       label: t('Workflows'),
       icon: <WorkflowIcon />,
       hidden: !session?.archive,
       keywords: 'automation rules triggers actions prompt rules',
+    },
+    { href: '/history', label: t('History'), icon: <History />, keywords: 'undo changes' },
+  ];
+  const administration: NavItem[] = [
+    {
+      href: '/metadata',
+      label: t('Tags & metadata'),
+      icon: <Tags />,
+      hidden: !session?.archive,
+      keywords: 'tags correspondents document types custom fields merge rename',
     },
     {
       href: '/libraries',
@@ -439,10 +448,20 @@ export function Layout({ children }: { children: ReactNode }) {
       hidden: !session?.archive?.capabilities.libraries,
       keywords: 'members roles share family collections watch folder',
     },
-  ];
-  const secondary: NavItem[] = [
+    {
+      href: '/share-links',
+      label: t('Share links'),
+      icon: <Link2 />,
+      hidden: !session?.archive?.shareLinkList,
+      keywords: 'shared public links revoke expired',
+    },
+    { href: '/ocr', label: 'OCR', icon: <ScanText />, hidden: !admin, keywords: 'text recognition scan paddleocr quality' },
     { href: '/settings', label: t('Settings'), icon: <Settings />, keywords: 'configuration preferences' },
-    { href: '/logs', label: t('Logs & diagnostics'), icon: <ScrollText />, hidden: !admin, keywords: 'debug' },
+  ];
+  // Out of the sidebar, still at hand with ⌘K: the workbench pages and the one-time migration.
+  const elsewhere: NavItem[] = [
+    { href: '/playground', label: t('Prompt playground'), icon: <FlaskConical />, hidden: !admin, keywords: 'test prompt' },
+    { href: '/prompt-wizard', label: t('Prompt wizard'), icon: <Wand2 />, hidden: !admin, keywords: 'create prompt language titles' },
     {
       href: '/migration',
       // Companion mode: move to the built-in archive; built-in archive: import from Paperless-ngx (new ids).
@@ -452,6 +471,18 @@ export function Layout({ children }: { children: ReactNode }) {
       keywords: 'migration import paperless-ngx standalone switch',
     },
   ];
+  // Every settings tab as a target of ⌘K ("Settings: AI provider").
+  const settingsTargets: NavItem[] = admin
+    ? settingsTabs().map((x) => ({
+        href: `/settings?tab=${x.id}`,
+        label: `${t('Settings')}: ${x.label}`,
+        icon: <Settings />,
+        keywords: `settings ${x.group}`,
+      }))
+    : [
+        { href: '/settings?tab=account', label: `${t('Settings')}: ${t('Account')}`, icon: <Settings />, keywords: 'settings profile password' },
+        { href: '/settings?tab=keys', label: `${t('Settings')}: ${t('API keys')}`, icon: <Settings />, keywords: 'settings token' },
+      ];
 
   const isActive = (href: string) => (href === '/' ? location === '/' : location === href || location.startsWith(`${href}/`));
 
@@ -482,7 +513,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const pageCommands: Command[] = useMemo(
     () =>
-      [...nav, ...secondary]
+      [...nav, ...automation, ...administration, ...elsewhere, ...settingsTargets]
         .filter((n) => !n.hidden)
         .map((n) => ({
           id: `page-${n.href}`,
@@ -561,13 +592,17 @@ export function Layout({ children }: { children: ReactNode }) {
             {views.map((v) => renderItem({ href: `/documents${searchFromState(v.filter)}`, label: v.name, icon: <Bookmark /> }))}
           </>
         )}
-        <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('System')}</div>
-        {secondary.map(renderItem)}
+        {automation.some((n) => !n.hidden) && (
+          <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('AI & automation')}</div>
+        )}
+        {automation.map(renderItem)}
+        <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Administration')}</div>
+        {administration.map(renderItem)}
       </nav>
       <div className="space-y-2 p-3">
         <UploadPulse />
         <ProcessingPulse />
-        <UserMenu onLogout={() => void logout()} onSupport={support.show} />
+        <UserMenu onLogout={() => void logout()} onSupport={support.show} onNavigate={(href) => void go(href)} />
       </div>
     </div>
   );

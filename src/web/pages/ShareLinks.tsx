@@ -63,7 +63,7 @@ export default function ShareLinksPage() {
       />
       {session?.archive?.shareLinks === false && (
         <Alert tone="warn" className="mb-4">
-          {t('Share links are switched off (Settings → Archive): none of these links opens until they are switched on again.')}
+          {t('Share links are switched off (Settings → Archive & connection): none of these links opens until they are switched on again.')}
         </Alert>
       )}
       {links.error && <Alert tone="danger">{links.error}</Alert>}

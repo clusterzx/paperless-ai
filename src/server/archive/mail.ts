@@ -171,7 +171,7 @@ export class MailWatcher {
 
   start(): void {
     if (this.timer || process.env.PAPERLESS_AI_NO_WATCHERS === '1') return;
-    // A tick every minute checks once the interval (Settings → Archive) has passed, so a changed
+    // A tick every minute checks once the interval (Settings → Archive & connection) has passed, so a changed
     // interval applies right away instead of after the old one.
     this.timer = setInterval(() => {
       if (this.due()) this.checkInBackground();

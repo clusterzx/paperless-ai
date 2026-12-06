@@ -91,8 +91,8 @@ const de: Record<string, string> = {
   // pages/ShareLinks.tsx
   'Documents anyone with the link can open, without an account, in the libraries you can change. Revoke links that are no longer needed.':
     'Dokumente, die jeder mit dem Link öffnen kann, auch ohne Konto, in den Bibliotheken, die du ändern darfst. Widerrufe Links, die nicht mehr gebraucht werden.',
-  'Share links are switched off (Settings → Archive): none of these links opens until they are switched on again.':
-    'Freigabelinks sind ausgeschaltet (Einstellungen → Archiv): Keiner dieser Links lässt sich öffnen, bis sie wieder eingeschaltet sind.',
+  'Share links are switched off (Settings → Archive & connection): none of these links opens until they are switched on again.':
+    'Freigabelinks sind ausgeschaltet (Einstellungen → Archiv & Verbindung): Keiner dieser Links lässt sich öffnen, bis sie wieder eingeschaltet sind.',
   Active: 'Aktiv',
   Ended: 'Abgelaufen',
   'No share links': 'Keine Freigabelinks',

@@ -305,7 +305,7 @@ export class IngestService {
       );
     if (kindOf(detected) === 'office' && !office) {
       throw new ArchiveError(
-        `Office documents (${what}) need the Office converter – an administrator can switch it on in Settings → Archive`,
+        `Office documents (${what}) need the Office converter: an administrator can switch it on in Settings → Archive & connection`,
         415,
         'office_off',
       );

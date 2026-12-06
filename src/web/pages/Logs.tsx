@@ -27,7 +27,8 @@ function formatEntry(e: LogEntryDto): string {
   return `${new Date(e.time).toISOString()} ${e.level.toUpperCase().padEnd(5)} ${e.module ? `[${e.module}] ` : ''}${e.msg}${err ? ` — ${err}` : ''}`;
 }
 
-function LiveLogs() {
+/** The live log (also a tab of the settings, #1094). */
+export function LiveLogs() {
   const { refresh } = useSession();
   const [entries, setEntries] = useState<LogEntryDto[]>([]);
   const [level, setLevel] = useState('info');
@@ -196,7 +197,8 @@ function LiveLogs() {
 
 const RESOURCES = ['documents', 'tags', 'correspondents', 'document_types', 'custom_fields', 'ui_settings', 'statistics'];
 
-function Diagnostics() {
+/** Connection checks and the raw Paperless API (also a tab of the settings, #1094). */
+export function Diagnostics() {
   const [resource, setResource] = useState('documents');
   const [json, setJson] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

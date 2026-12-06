@@ -2,7 +2,7 @@
 
 ← [Documentation](README.md)
 
-One prompt rarely fits every document: household papers need a correspondent, a document type and the tax year – teaching material needs a subject, a grade and no correspondent at all. *Prompt library → Prompt rules* analyses matching documents with another prompt from the library and, if wanted, with other settings. The first matching rule wins; all other documents get the system prompt.
+One prompt rarely fits every document: household papers need a correspondent, a document type and the tax year; teaching material needs a subject, a grade and no correspondent at all. *Settings → Prompts & rules → Prompt rules* analyses matching documents with another prompt from the library and, if wanted, with other settings. The first matching rule wins; all other documents get the system prompt.
 
 - **Conditions** (all that are filled in must match): one of / all of these tags, document type, correspondent, storage path, owner, a custom field (with a value). A rule without conditions applies to every document – useful as the last rule. Paperless can set a routing tag on consumption, e.g. with a workflow or `CONSUMER_SUBDIRS_AS_TAGS`.
 - **Settings per rule**: which fields the AI fills (e.g. no correspondent), which of the configured custom fields, only existing tags / correspondents / document types, a fixed list of allowed tags or document types, and another model of the AI provider (e.g. a larger one for difficult documents).

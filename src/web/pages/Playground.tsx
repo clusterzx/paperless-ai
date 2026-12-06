@@ -247,7 +247,7 @@ export default function PlaygroundPage() {
             title={t('Prompt library')}
             icon={<BookMarked className="size-4" />}
             actions={
-              <Button size="sm" variant="ghost" onClick={() => navigate('/prompts')}>
+              <Button size="sm" variant="ghost" onClick={() => navigate('/settings?tab=prompt')}>
                 {t('Open library')}
               </Button>
             }

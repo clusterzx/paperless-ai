@@ -497,6 +497,18 @@ const de: Record<string, string> = {
   'Support on {name}': 'Auf {name} unterstützen',
   '“Maybe later” hides this for {n} days. You can find it again in the account menu.':
     '„Vielleicht später“ blendet das für {n} Tage aus. Du findest es jederzeit im Kontomenü wieder.',
+  'Archive & data': 'Archiv & Daten',
+  'AI & processing': 'KI & Verarbeitung',
+  'Access & integrations': 'Zugang & Integrationen',
+  'System & diagnostics': 'System & Diagnose',
+  'Archive & connection': 'Archiv & Verbindung',
+  'Processing & fields': 'Verarbeitung & Felder',
+  'Prompts & rules': 'Prompts & Regeln',
+  'Settings section': 'Bereich der Einstellungen',
+  'Takes documents of a Paperless-ngx into this archive, with new ids.': 'Übernimmt Dokumente aus einem Paperless-ngx in dieses Archiv, mit neuen IDs.',
+  'Moves the documents of Paperless-ngx into the built-in archive, with their ids.': 'Zieht die Dokumente aus Paperless-ngx ins integrierte Archiv um, mit ihren IDs.',
+  'Open the assistant': 'Assistent öffnen',
+  'Test in playground': 'Im Playground testen',
 };
 
 export default de;
