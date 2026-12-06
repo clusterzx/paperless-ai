@@ -1,8 +1,6 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
   // pages/Settings.tsx: groups of the navigation
-  'AI and processing': 'KI und Verarbeitung',
-  'Access and connections': 'Zugang und Verbindungen',
   Personal: 'Persönlich',
   // pages/Settings.tsx: profile
   Profile: 'Profil',

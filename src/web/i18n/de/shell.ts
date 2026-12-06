@@ -247,6 +247,7 @@ const de: Record<string, string> = {
   'The connection was interrupted – the answer may be incomplete':
     'Die Verbindung wurde unterbrochen – die Antwort ist eventuell unvollständig',
   Cancelled: 'Abgebrochen',
+  'AI & automation': 'KI & Automatisierung',
 };
 
 export default de;

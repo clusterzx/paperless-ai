@@ -1,32 +1,22 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useSearch } from 'wouter';
 import {
-  Bot,
-  Braces,
+  ArrowRightLeft,
   Copy,
-  DatabaseBackup,
   Eye,
   EyeOff,
-  FileCog,
+  FlaskConical,
   KeyRound,
-  Link2,
-  ListChecks,
-  LogIn,
-  Mail,
-  MessageSquareQuote,
-  ScanText,
   RefreshCw,
   Save,
-  Sparkles,
   UserCog,
-  Users,
-  Archive as ArchiveIcon,
   Inbox as InboxIcon,
   Image as ImageIcon,
-  ScrollText,
-  Webhook,
   Workflow,
 } from 'lucide-react';
+import PromptsPage from './Prompts';
+import { MERGED_TABS, settingsTabs, TAB_IDS, type TabId } from '../lib/settingsTabs';
+import { Diagnostics, LiveLogs } from './Logs';
 import { ApiKeysCard, AuditLogCard, UsersTab } from '../components/accessAdmin';
 import { ArchiveSection, NotificationsSection } from '../components/archiveSettings';
 import { BackupSection } from '../components/backupSettings';
@@ -64,7 +54,7 @@ import {
 } from '../components/ui';
 import type { AccountInfo, LibraryInfo } from '@shared/api';
 import { ApiError, errorMessage, get, patch, post, put } from '../lib/api';
-import { changedPaths, useDraft } from '../lib/draft';
+import { changedPaths, getIn, setIn, useDraft } from '../lib/draft';
 import { useAsync, useUnsavedChanges } from '../lib/hooks';
 import { t, tr } from '../lib/i18n';
 import { useMetadata } from '../lib/metadata';
@@ -78,28 +68,8 @@ interface SettingsResponse {
   ocr: { available: boolean; cudaAvailable: boolean };
 }
 
-const TAB_IDS = [
-  'archive',
-  'connection',
-  'backup',
-  'ai',
-  'processing',
-  'prompt',
-  'fields',
-  'ocr',
-  'external',
-  'rag',
-  'signin',
-  'notifications',
-  'integrations',
-  'users',
-  'audit',
-  'keys',
-  'account',
-] as const;
 /** Tabs members see (everything else is administration). */
 const MEMBER_TABS = ['account', 'keys'] as const;
-type TabId = (typeof TAB_IDS)[number];
 
 function CopyField({ value, secret }: { value: string; secret?: boolean }) {
   const toast = useToast();
@@ -490,14 +460,11 @@ export default function SettingsPage() {
 
 /** The settings each tab shows (by their path): the note on environment variables only where they apply. */
 const TAB_PATHS: Partial<Record<TabId, string[]>> = {
-  archive: ['archive.'],
-  connection: ['paperless.'],
+  archive: ['archive.', 'paperless.'],
   ai: ['ai.'],
   processing: ['processing.'],
-  prompt: ['processing.systemPrompt', 'processing.promptTags', 'processing.usePromptTags', 'processing.promptWizard'],
-  fields: ['processing.customFields'],
+  prompt: ['processing.systemPrompt', 'processing.promptTags', 'processing.usePromptTags', 'processing.promptWizard', 'externalApi.'],
   ocr: ['ocr.'],
-  external: ['externalApi.'],
   rag: ['rag.'],
   signin: ['auth.'],
   notifications: ['notifications.'],
@@ -516,12 +483,12 @@ function AdminSettings() {
   const meta = useMetadata();
   const search = useSearch();
   const [, navigate] = useLocation();
-  const requested = new URLSearchParams(search).get('tab');
+  const asked = new URLSearchParams(search).get('tab') ?? '';
+  const requested = MERGED_TABS[asked] ?? asked;
   // Unknown tabs (old links, typos) show the first tab instead of an empty page.
   const { session } = useSession();
   const builtin = session?.archive?.mode === 'builtin';
-  const tab: TabId =
-    TAB_IDS.find((id) => id === requested && (id !== 'archive' || builtin)) ?? (builtin ? 'archive' : 'connection');
+  const tab: TabId = TAB_IDS.find((id) => id === requested) ?? 'archive';
   const [loaded, setLoaded] = useState<SettingsResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, set, setDraft] = useDraft<Config | null>(null);
@@ -542,6 +509,24 @@ function AdminSettings() {
   }, [setDraft]);
 
   const dirty = loaded && draft ? changedPaths(loaded.config, draft).length > 0 : false;
+
+  /**
+   * The prompt library and the prompt rules on the prompt tab save at once (#1094): load the settings
+   * again and keep the changes not saved yet on top, so that saving them does not bring back the
+   * old system prompt or rules.
+   */
+  const rebase = async () => {
+    if (!loaded || !draft) return;
+    try {
+      const fresh = await get<SettingsResponse>('/api/settings');
+      let next = fresh.config;
+      for (const p of changedPaths(loaded.config, draft)) next = setIn(next, p, getIn(draft, p));
+      setLoaded(fresh);
+      setDraft(next);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
   useUnsavedChanges(dirty);
 
   const save = async (force = false) => {
@@ -596,52 +581,48 @@ function AdminSettings() {
 
   const locked = loaded.locked;
   const tagNames = meta.tags.map((tag) => tag.name);
-  // Grouped in the navigation; names, ids and addresses of the tabs stay as they are.
-  const archiveGroup = t('Archive');
-  const aiGroup = t('AI and processing');
-  const accessGroup = t('Access and connections');
-  const personalGroup = t('Personal');
-  const tabs: { id: TabId; label: string; icon: React.ReactNode; group: string }[] = [
-    ...(builtin
-      ? [{ id: 'archive' as const, label: t('Archive'), icon: <ArchiveIcon className="size-4" />, group: archiveGroup }]
-      : []),
-    {
-      id: 'connection',
-      label: builtin ? t('Paperless-ngx (import)') : 'Paperless',
-      icon: <Link2 className="size-4" />,
-      group: archiveGroup,
-    },
-    { id: 'backup', label: t('Backup'), icon: <DatabaseBackup className="size-4" />, group: archiveGroup },
-    { id: 'ai', label: t('AI provider'), icon: <Bot className="size-4" />, group: aiGroup },
-    { id: 'processing', label: t('Processing'), icon: <ListChecks className="size-4" />, group: aiGroup },
-    { id: 'prompt', label: t('Prompt'), icon: <MessageSquareQuote className="size-4" />, group: aiGroup },
-    { id: 'fields', label: t('Custom fields'), icon: <FileCog className="size-4" />, group: aiGroup },
-    { id: 'ocr', label: 'OCR', icon: <ScanText className="size-4" />, group: aiGroup },
-    { id: 'external', label: t('External data'), icon: <Braces className="size-4" />, group: aiGroup },
-    { id: 'rag', label: t('Ask your archive'), icon: <Sparkles className="size-4" />, group: aiGroup },
-    { id: 'signin', label: t('Sign-in'), icon: <LogIn className="size-4" />, group: accessGroup },
-    { id: 'users', label: t('Users & groups'), icon: <Users className="size-4" />, group: accessGroup },
-    { id: 'integrations', label: t('API & webhooks'), icon: <Webhook className="size-4" />, group: accessGroup },
-    { id: 'notifications', label: t('Notifications'), icon: <Mail className="size-4" />, group: accessGroup },
-    { id: 'audit', label: t('Audit log'), icon: <ScrollText className="size-4" />, group: accessGroup },
-    { id: 'account', label: t('Account'), icon: <UserCog className="size-4" />, group: personalGroup },
-    { id: 'keys', label: t('API keys'), icon: <KeyRound className="size-4" />, group: personalGroup },
-  ];
+  const tabs = settingsTabs();
+  const groups = [...new Set(tabs.map((x) => x.group))];
   const props = { draft, set, locked };
-  const formTab = !['integrations', 'users', 'audit', 'keys', 'account'].includes(tab);
+  const formTab = !['integrations', 'users', 'audit', 'keys', 'account', 'logs', 'diagnostics'].includes(tab);
+  const wide = tab === 'logs' || tab === 'diagnostics';
+  // The playground and the wizard are pages of their own: leave the settings only after confirming.
+  const leave = async (href: string) => {
+    if (dirty && !(await confirm({ title: t('Discard unsaved changes?'), message: t('Your changes on this page have not been saved yet.'), confirmLabel: t('Discard'), danger: true })))
+      return;
+    navigate(href);
+  };
 
   return (
-    <Page>
+    <Page wide={wide}>
       <PageHeader title={t('Settings')} />
       <div className="lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10">
         <div className="lg:sticky lg:top-6 lg:self-start">
-          <Tabs
-            id="settings"
-            vertical
-            value={tab}
-            onChange={(id) => navigate(`/settings?tab=${id}`, { replace: true })}
-            tabs={tabs}
-          />
+          {/* Small screens: one grouped list instead of a long row of tabs. */}
+          <div className="lg:hidden">
+            <Select aria-label={t('Settings section')} value={tab} onChange={(e) => navigate(`/settings?tab=${e.target.value}`, { replace: true })}>
+              {groups.map((g) => (
+                <optgroup key={g} label={g}>
+                  {tabs
+                    .filter((x) => x.group === g)
+                    .map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.label}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </Select>
+          </div>
+          <div className="hidden lg:block">
+            <Tabs
+              id="settings"
+              vertical
+              value={tab}
+              onChange={(id) => navigate(`/settings?tab=${id}`, { replace: true })}
+              tabs={tabs}
+            />
+          </div>
         </div>
         <div className="mt-6 min-w-0 pb-24 lg:mt-0" {...tabPanelProps('settings', tab)}>
           {formTab && lockedOnTab(tab, locked) && (
@@ -649,14 +630,30 @@ function AdminSettings() {
               {t('Some settings are defined by environment variables (marked with a lock) and cannot be changed here.')}
             </Alert>
           )}
-          {tab === 'archive' && <ArchiveSection draft={draft} set={set} locked={locked} dirty={dirty} />}
+          {tab === 'archive' && (
+            <div className="space-y-6">
+              {builtin && <ArchiveSection draft={draft} set={set} locked={locked} dirty={dirty} />}
+              <Card title={builtin ? t('Paperless-ngx (import)') : t('Paperless-ngx connection')}>
+                <ConnectionSection {...props} apiBase="settings" />
+              </Card>
+              <Card
+                title={builtin ? t('Import from Paperless-ngx') : t('Move to built-in archive')}
+                icon={<ArrowRightLeft className="size-4" />}
+                description={
+                  builtin
+                    ? t('Takes documents of a Paperless-ngx into this archive, with new ids.')
+                    : t('Moves the documents of Paperless-ngx into the built-in archive, with their ids.')
+                }
+                actions={
+                  <Button size="sm" onClick={() => void leave('/migration')}>
+                    {t('Open the assistant')}
+                  </Button>
+                }
+              />
+            </div>
+          )}
           {tab === 'notifications' && <NotificationsSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'backup' && <BackupSection draft={draft} set={set} locked={locked} dirty={dirty} />}
-          {tab === 'connection' && (
-            <Card title={t('Paperless-ngx connection')}>
-              <ConnectionSection {...props} apiBase="settings" />
-            </Card>
-          )}
           {tab === 'ai' && (
             <Card title={t('AI provider')}>
               <AiSection {...props} apiBase="settings" />
@@ -670,26 +667,34 @@ function AdminSettings() {
               <Card title={t('What the AI may change')}>
                 <FunctionsSection {...props} />
               </Card>
+              <Card title={t('Custom fields')}>
+                <CustomFieldsSection {...props} />
+              </Card>
             </div>
           )}
           {tab === 'prompt' && (
-            <Card title={t('Prompt')}>
-              <PromptSection {...props} defaultPrompt={loaded.defaults.systemPrompt} tagSuggestions={tagNames} />
-            </Card>
-          )}
-          {tab === 'fields' && (
-            <Card title={t('Custom fields')}>
-              <CustomFieldsSection {...props} />
-            </Card>
+            <div className="space-y-6">
+              <Card
+                title={t('Prompt')}
+                actions={
+                  <Button size="sm" icon={<FlaskConical className="size-4" />} onClick={() => void leave('/playground')}>
+                    {t('Test in playground')}
+                  </Button>
+                }
+              >
+                <PromptSection {...props} defaultPrompt={loaded.defaults.systemPrompt} tagSuggestions={tagNames} />
+              </Card>
+              <Card title={t('External data')}>
+                <ExternalApiSection {...props} />
+              </Card>
+              <div id="prompt-library">
+                <PromptsPage embedded onConfigChanged={() => void rebase()} />
+              </div>
+            </div>
           )}
           {tab === 'ocr' && (
             <Card title="OCR">
               <OcrSection {...props} available={loaded.ocr.available} cudaAvailable={loaded.ocr.cudaAvailable} />
-            </Card>
-          )}
-          {tab === 'external' && (
-            <Card title={t('External data')}>
-              <ExternalApiSection {...props} />
             </Card>
           )}
           {tab === 'rag' && (
@@ -704,6 +709,8 @@ function AdminSettings() {
           )}
           {tab === 'integrations' && <IntegrationsTab locked={locked} />}
           {tab === 'users' && <UsersTab />}
+          {tab === 'logs' && <LiveLogs />}
+          {tab === 'diagnostics' && <Diagnostics />}
           {tab === 'audit' && <AuditLogCard />}
           {tab === 'keys' && <ApiKeysCard />}
           {tab === 'account' && <AccountTab />}

@@ -858,9 +858,9 @@ export function PromptSection({
                 '{n} prompt rules analyse matching documents with other prompts and settings – the system prompt applies to all other documents.',
                 { n: ruleCount },
               )}{' '}
-          <Link href="/prompts" className="font-medium underline">
+          <a href="#prompt-library" className="font-medium underline">
             {t('Prompt library')}
-          </Link>
+          </a>
         </Alert>
       )}
       <Field

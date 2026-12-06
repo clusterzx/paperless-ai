@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import {
   BookMarked,
@@ -43,7 +43,8 @@ import { t } from '../lib/i18n';
 
 type Sort = 'score' | 'updated' | 'name';
 
-export default function PromptsPage() {
+/** The prompt library and the prompt rules; `embedded`: as a part of Settings → Prompts & rules (#1094). */
+export default function PromptsPage({ embedded = false, onConfigChanged }: { embedded?: boolean; onConfigChanged?: () => void }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [, navigate] = useLocation();
@@ -107,6 +108,8 @@ export default function PromptsPage() {
       await post(`/api/prompts/${p.id}/activate`);
       toast.success(t('“{name}” is now used for new documents', { name: p.name }));
       await lib.reload();
+      // The system prompt changed: the settings around it show the new one.
+      onConfigChanged?.();
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -152,8 +155,9 @@ export default function PromptsPage() {
   };
 
   return (
-    <Page wide>
-      <PageHeader
+    <PromptsShell embedded={embedded}>
+      <PromptsHeader
+        embedded={embedded}
         title={t('Prompt library')}
         description={t('Prompts you have tested, with ratings per model. Use one for automatic processing with a single click.')}
         actions={
@@ -180,7 +184,15 @@ export default function PromptsPage() {
           )}
         </Alert>
       )}
-      {lib.data && <PromptRulesCard prompts={prompts} onChanged={() => void lib.reload()} />}
+      {lib.data && (
+        <PromptRulesCard
+          prompts={prompts}
+          onChanged={() => {
+            void lib.reload();
+            onConfigChanged?.();
+          }}
+        />
+      )}
 
       {lib.loading && !lib.data ? (
         <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
@@ -417,7 +429,7 @@ export default function PromptsPage() {
         onSaved={() => void lib.reload()}
       />
       <RatePromptModal prompt={rating} library={lib.data} onClose={() => setRating(null)} onRated={replace} />
-    </Page>
+    </PromptsShell>
   );
 }
 
@@ -559,5 +571,22 @@ function EditPromptModal({
         )}
       </div>
     </Modal>
+  );
+}
+
+function PromptsShell({ embedded, children }: { embedded: boolean; children: ReactNode }) {
+  return embedded ? <section aria-label={t('Prompt library')}>{children}</section> : <Page wide>{children}</Page>;
+}
+
+function PromptsHeader({ embedded, title, description, actions }: { embedded: boolean; title: string; description: string; actions: ReactNode }) {
+  if (!embedded) return <PageHeader title={title} description={description} actions={actions} />;
+  return (
+    <div className="mt-8 mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h2 className="text-base font-semibold text-fg">{title}</h2>
+        <p className="mt-1 text-sm text-muted">{description}</p>
+      </div>
+      <div className="flex flex-wrap gap-2">{actions}</div>
+    </div>
   );
 }
