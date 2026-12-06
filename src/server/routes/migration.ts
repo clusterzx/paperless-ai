@@ -81,10 +81,10 @@ export const migrationRoutes =
     });
     app.post('/api/migration/resume', async () => migration.resume());
     app.post('/api/migration/sync', async () => guard(() => migration.sync()));
-    app.post('/api/migration/cutover', async (req) =>
+    app.post('/api/migration/cutover', { schema: { body: z.object({ analyze: z.boolean().default(true) }).prefault({}) } }, async (req) =>
       guard(async () => {
-        const st = await migration.cutover({ pause: () => engine.pause(), resume: () => engine.resume() });
-        audit(ctx, req.access, 'migration.cutover');
+        const st = await migration.cutover({ pause: () => engine.pause(), resume: () => engine.resume() }, req.body);
+        audit(ctx, req.access, 'migration.cutover', null, req.body);
         return st;
       }),
     );

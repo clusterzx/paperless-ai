@@ -125,6 +125,14 @@ re-embedding.
 1. Pause processing and intake.
 2. Final incremental sync.
 3. Switch `archive.mode` to `builtin` (config change, the backend is rebuilt without a restart).
+   With "Analyse documents never analysed" off (`POST /api/migration/cutover { "analyze": false }`,
+   `migrate cutover --no-analyze`), the imported documents without a processing state – e.g.
+   automatic processing was off in companion mode – are then marked like an import with new ids
+   (§2.3) instead of being analysed after the switch. Documents with a processing state keep it.
+   Only once the built-in archive is in use (not when `PAPERLESS_AI_ARCHIVE` pins the mode). Jobs
+   of marked documents still queued from before are skipped (unless forced, e.g. "Analyse"); the
+   choice is kept, so documents a later sync brings in are marked too. Like the other marks, a
+   trigger tag added later does not analyse them.
 4. Resume. The RAG index stays valid. Chunks keep their copied text until they are re-indexed,
    then they switch to offsets.
 5. The report recommends keeping Paperless-ngx (read-only) for a while before shutting it down.
@@ -134,7 +142,8 @@ re-embedding.
 * **Before the cutover:** "Discard migration" deletes the built-in data (`lib_*`, blobs) after
   confirmation.
 * **After the cutover:** switching back to companion mode is possible while Paperless-ngx still
-  exists. The assistant lists the changes since the cutover from the change log. As a best effort,
+  exists. The assistant lists the changes since the cutover from the change log. Documents the
+  cutover left "not analysed" are without a processing state again. As a best effort,
   it can write metadata changes back through the ngx API and upload documents added since then
   through `post_document`.
 
@@ -221,10 +230,11 @@ mode), *Settings → Archive → Export*. Tests: `test/integration/migration.tes
 * Custom field values that do not fit their type are stored as text and listed by the analysis.
 * The cutover pauses the processing queue, runs a final sync, closes the passive instance and
   switches `archive.mode` – without a restart. Documents that never had an analysis (e.g. added in
-  Paperless-ngx after the last scan) are analysed afterwards as usual; nothing else is queued again.
+  Paperless-ngx after the last scan) are analysed afterwards as usual, unless the cutover runs with
+  `analyze: false` (§2.5); nothing else is queued again.
 * "Switch back" (rollback) changes the mode and reports how many changes were made in the
   built-in archive since the switch; writing them back to Paperless-ngx is not automated yet.
-* CLI: `paperless-ai migrate analyse | plan | start | sync | status | cutover | discard` and
+* CLI: `paperless-ai migrate analyse | plan | start | sync | status | cutover [--no-analyze] | discard` and
   `paperless-ai export --format ngx|plain --out <dir>` (`npm run cli -- …` from a checkout; the
   data directory is `PAPERLESS_AI_DATA_DIR` or `--data`). Stop the server before a cutover from
   the command line – the web assistant does it without a restart.

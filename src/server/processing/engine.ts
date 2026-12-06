@@ -445,6 +445,8 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       if (!job.force) {
         const state = repo.get(documentId);
         if (state?.status === 'processed') return 'unchanged';
+        // Marked while the job waited (a migration cutover without analysis): as the scan would decide now.
+        if (state?.status === 'skipped' && state.reason === IMPORTED_REASON) return 'unchanged';
       }
       doc = await this.ctx.backend().getDocument(documentId);
       if (info) info.title = doc.title;
