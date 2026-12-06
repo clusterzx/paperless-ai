@@ -12,23 +12,34 @@ import { useMetadata } from '../lib/metadata';
 
 type TrashRow = DocumentRow & { deletedAt: number; deletedBy: string | null; purgeAt: number | null };
 
+/** Large trashes go to the server in parts. */
+function chunks(ids: number[], size = 1000): number[][] {
+  const out: number[][] = [];
+  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
+  return out;
+}
+
 export default function TrashPage() {
   const toast = useToast();
   const confirm = useConfirm();
   const meta = useMetadata();
   const trash = useAsync((signal) => get<TrashRow[]>('/api/trash', signal), []);
+  // The list shows the most recently deleted; "all" means every document in the trash (#1098).
+  const everything = useAsync((signal) => get<{ ids: number[] }>('/api/trash/ids', signal), []);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const rows = trash.data ?? [];
-  const ids = selected.size ? [...selected] : rows.map((r) => r.id);
+  const total = everything.data?.ids.length ?? rows.length;
+  const ids = selected.size ? [...selected] : (everything.data?.ids ?? rows.map((r) => r.id));
+  const reload = () => Promise.all([trash.reload(), everything.reload()]);
 
   const restore = async (list: number[]) => {
     setBusy(true);
     try {
-      await post('/api/documents/bulk', { ids: list, action: 'restore' });
+      for (const part of chunks(list)) await post('/api/documents/bulk', { ids: part, action: 'restore' });
       toast.success(t('{n} document(s) restored', { n: list.length }));
       setSelected(new Set());
-      await trash.reload();
+      await reload();
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -47,11 +58,17 @@ export default function TrashPage() {
       return;
     setBusy(true);
     try {
-      const res = await post<{ purged: number; failed: { error: string }[] }>('/api/trash/purge', { ids: list });
-      if (res.failed.length) toast.error(res.failed[0].error);
-      if (res.purged) toast.success(t('{n} document(s) deleted for good', { n: res.purged }));
+      let purged = 0;
+      const failed: { error: string }[] = [];
+      for (const part of chunks(list)) {
+        const res = await post<{ purged: number; failed: { error: string }[] }>('/api/trash/purge', { ids: part });
+        purged += res.purged;
+        failed.push(...res.failed);
+      }
+      if (failed.length) toast.error(failed[0].error);
+      if (purged) toast.success(t('{n} document(s) deleted for good', { n: purged }));
       setSelected(new Set());
-      await trash.reload();
+      await reload();
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -78,6 +95,11 @@ export default function TrashPage() {
         }
       />
       {trash.error && <Alert tone="danger">{trash.error}</Alert>}
+      {total > rows.length && (
+        <p className="mb-3 text-sm text-muted">
+          {t('Showing the {shown} most recently deleted of {total} documents; "all" means all of them.', { shown: rows.length, total })}
+        </p>
+      )}
       {!trash.data ? (
         <Skeleton className="h-48 rounded-2xl" />
       ) : rows.length === 0 ? (

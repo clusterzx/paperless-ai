@@ -265,6 +265,21 @@ describe('versions, change log and trash', () => {
     expect(local().blobs.has(sha)).toBe(false);
   });
 
+  it('lists the most recent 100 of the trash, but "all" takes every document in it (#1098)', async () => {
+    const ids: number[] = [];
+    for (let i = 0; i < 105; i++) {
+      const doc = await local().ingest(SYSTEM_SCOPE, { data: makePdf([[`Trash document number ${i}`]]), filename: `t${i}.pdf` }, 'api', { skipAnalysis: true });
+      ids.push(doc.documentId!);
+    }
+    await h.inject({ method: 'POST', url: '/api/documents/bulk', headers: { cookie }, payload: { ids, action: 'delete' } });
+    expect(((await h.inject({ method: 'GET', url: '/api/trash', headers: { cookie } })).json() as unknown[]).length).toBe(100);
+    const all = (await h.inject({ method: 'GET', url: '/api/trash/ids', headers: { cookie } })).json() as { ids: number[] };
+    expect([...all.ids].sort((a, b) => a - b)).toEqual([...ids].sort((a, b) => a - b));
+    const purge = await h.inject({ method: 'POST', url: '/api/trash/purge', headers: { cookie }, payload: { ids: all.ids } });
+    expect(purge.json()).toMatchObject({ purged: 105, failed: [] });
+    expect((await h.inject({ method: 'GET', url: '/api/trash/ids', headers: { cookie } })).json()).toEqual({ ids: [] });
+  });
+
   it('leaves documents in the trash out of the statistics and keeps their state for a restore', async () => {
     h.llm.reply(analysisJson({ title: 'Stromrechnung März 2024', tags: ['Rechnung'] }));
     const [r] = await upload([{ name: 'scan.pdf', data: invoice }]);

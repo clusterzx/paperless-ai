@@ -405,6 +405,8 @@ const de: Record<string, string> = {
     'Gelöschte Dokumente bleiben eine Weile hier – wie lange, entscheidet die Bibliothek – und lassen sich wiederherstellen.',
   'Restore {n}': '{n} wiederherstellen',
   'Restore all': 'Alle wiederherstellen',
+  'Showing the {shown} most recently deleted of {total} documents; "all" means all of them.':
+    'Angezeigt werden die {shown} zuletzt gelöschten von {total} Dokumenten; „Alle“ meint alle davon.',
   'Delete {n} for good': '{n} endgültig löschen',
   'Delete all for good': 'Alle endgültig löschen',
   'The trash is empty': 'Der Papierkorb ist leer',
