@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { PassThrough, Transform, type Readable } from 'node:stream';
+import { PassThrough, Transform, pipeline as pipeStreams, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import Database from 'better-sqlite3';
 import type { AppContext } from '../context.js';
@@ -90,7 +90,8 @@ function hashing(onDone: (sha256: string) => void): Transform {
 /** Add a file to the backup and note its checksum. */
 async function addFile(tar: TarWriter, name: string, file: string, checksums: Record<string, string>): Promise<void> {
   const st = await fsp.stat(file);
-  const source: Readable = fs.createReadStream(file).pipe(hashing((sha) => (checksums[name] = sha)));
+  // pipeline, not pipe: a read error (EMFILE, EIO) must reach the tar writer, not escape as an uncaught 'error'.
+  const source: Readable = pipeStreams(fs.createReadStream(file), hashing((sha) => (checksums[name] = sha)), () => undefined);
   await tar.addStream(name, st.size, source, st.mtimeMs);
 }
 
