@@ -110,6 +110,49 @@ describe('library isolation', () => {
     expect(prompts.filter(leaks)).toEqual([]);
   });
 
+  it('the chat suggestions of the member are written only from the readable library – the batch is shared by library set', async () => {
+    // Dates within the next 90 days (the analysed ones are in 2030).
+    const soon = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+    h.ctx.repos.calendar.addEvent(foreign, 'Quokka Kontoauszug März', { title: 'Quokka Kündigungsfrist', date: soon, time: null, kind: 'deadline' });
+    h.ctx.repos.calendar.addEvent(own, 'Wasserrechnung März', { title: 'Wasser bezahlen', date: soon, time: null, kind: 'due' });
+    h.ctx.config.update({ rag: { suggestions: true } });
+    try {
+      h.llm.requests.length = 0;
+      h.llm.reply(JSON.stringify({ suggestions: [{ text: 'Wie hoch war die Wasserrechnung im März?', category: 'document' }] }));
+      for (const headers of [{ cookie: admin }, { cookie: member }]) {
+        await h.inject({ method: 'GET', url: '/api/rag/suggestions?lang=de', headers });
+      }
+      await h.rag.suggestions.idle();
+      const prompts = h.llm.chatRequests().map((r) => JSON.stringify(r.body));
+      // Switching on writes the default batch (all libraries, English); then the admin's (all, German)
+      // and the member's (their library, German).
+      expect(prompts).toHaveLength(3);
+      expect(prompts.filter(leaks)).toHaveLength(2);
+      const forAdmin = prompts.find(leaks)!;
+      expect(forAdmin).toContain('Quokka Kündigungsfrist'); // the upcoming dates of the calendar are part of it
+      const forMember = prompts.find((p) => !leaks(p))!;
+      expect(forMember).toContain('Wasser bezahlen');
+
+      // The batch of the admin (which names the other library) can never reach the member.
+      h.llm.reply((req) =>
+        JSON.stringify({
+          suggestions: [{ text: leaks(req.user) ? 'Wie hoch ist der Saldo bei der Quokka Bank?' : 'Wann ist das Wasser zu zahlen?', category: 'general' }],
+        }),
+      );
+      expect(h.rag.suggestions.regenerate()).toBe(3);
+      await h.rag.suggestions.idle();
+      for (const headers of [{ cookie: member }, memberKey]) {
+        const res = await h.inject({ method: 'GET', url: '/api/rag/suggestions?lang=de', headers });
+        expect(res.statusCode).toBe(200);
+        expect(leaks(res.body)).toBe(false);
+      }
+      const forAdminNow = await h.inject({ method: 'GET', url: '/api/rag/suggestions?lang=de', headers: { cookie: admin } });
+      expect(leaks(forAdminNow.body)).toBe(true);
+    } finally {
+      h.ctx.config.update({ rag: { suggestions: false } });
+    }
+  });
+
   it('the calendar feed of the member contains only dates of readable documents', async () => {
     const feed = (await h.inject({ method: 'GET', url: '/api/calendar/feed', headers: { cookie: member } })).json() as { path: string };
     const ics = await h.inject({ method: 'GET', url: feed.path });

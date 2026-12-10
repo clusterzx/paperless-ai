@@ -31,6 +31,14 @@ Memory: the vector index keeps one byte per dimension and passage in RAM (a docu
 
 **Smart search terms** (on by default, `RAG_QUERY_EXPANSION=false` to disable): before searching, the AI adds a few search terms to the question – synonyms, names and translations into the language of your archive. This costs one short extra AI call per question and noticeably improves the hit rate, especially when you ask in a different language than your documents are written in.
 
+**Suggested questions** (off by default): the chat page shows starter questions that the AI wrote from your archive – about your correspondents, your recent documents and, with the calendar on, upcoming dates – instead of the general examples. They cost tokens, so they are opt-in (*Settings → Ask your archive*):
+
+- One AI request (about 1–2k input tokens) writes ten questions per language and per set of libraries. Users who can read the same libraries share them.
+- The questions are kept and written again only when the overview of the archive changed – at most every 6 hours, at least every 7 days so that upcoming dates stay current. Comparing the overview costs no tokens; tagging old documents changes nothing.
+- Opening the chat never waits for the AI. Until the questions are ready, the general examples are shown.
+- *Regenerate suggestions now* writes them again at once. The tokens are listed under the usage feature `suggestions`.
+- Apps fetch them with [`GET /api/rag/suggestions`](api.md#chat-suggestions).
+
 Retrieval quality, measured with `npx tsx e2e/rag-eval/run.ts` (49 German/English documents, 27 questions in both languages; “hit@k” = the right document is among the first k sources the AI sees):
 
 | Retrieval | hit@1 | hit@3 | hit@5 |

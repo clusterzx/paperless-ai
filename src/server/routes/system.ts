@@ -72,7 +72,7 @@ export const systemRoutes =
               }
             : undefined,
         version: ctx.version,
-        features: { rag: ctx.cfg.rag.enabled, calendar: ctx.cfg.processing.functions.events },
+        features: { rag: ctx.cfg.rag.enabled, ragSuggestions: ctx.cfg.rag.enabled && ctx.cfg.rag.suggestions, calendar: ctx.cfg.processing.functions.events },
         archive: archiveInfo(ctx, req.access ?? undefined),
         login: {
           password: passwordLoginAllowed(ctx.cfg),

@@ -33,6 +33,7 @@ import { joinPassages, morePassages, termStems, type Passage } from './excerpts.
 import { archiveFacts } from './facts.js';
 import { readableLibraries, type AccessScope } from '../access/scope.js';
 import { LocalEmbedder, localEmbeddingsAvailable } from './localEmbedder.js';
+import { RagSuggestions } from './suggestions.js';
 import { metaLine, RagStore, type ChunkWithMeta, type LibraryFilter, type RagDocumentMeta } from './store.js';
 import { asksForRecency, buildFtsQuery, makeSnippet, mentionedMonths, mentionedYears, queryTerms, stem } from './text.js';
 import { createVectorSearch } from './vectorSearch.js';
@@ -72,6 +73,8 @@ export interface SearchResult {
 
 export class RagService extends EventEmitter<{ status: [RagStatus] }> {
   readonly store: RagStore;
+  /** Starter questions for the chat, written by the AI from the index (#1059). */
+  readonly suggestions: RagSuggestions;
   private readonly vectors = createVectorSearch();
   private vectorsLoaded = false;
   private vectorsLoading: Promise<void> | null = null;
@@ -91,6 +94,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
   constructor(private readonly ctx: AppContext) {
     super();
     this.store = new RagStore(ctx.indexDb);
+    this.suggestions = new RagSuggestions(ctx, this.store);
     this.lastSyncAt = ctx.repos.kv.get<number>('rag_last_sync') ?? null;
     ctx.config.on('change', (next, prev) => this.onConfigChange(next, prev));
   }
@@ -107,6 +111,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
 
   start(): void {
     this.stopped = false;
+    this.suggestions.start();
     this.schedule();
     // Load the vector index in the background so that the first question does not wait for it.
     if (this.enabled) setImmediate(() => void this.ensureVectors().catch((err: unknown) => log.warn(`Loading the vector index failed: ${describeError(err)}`)));
@@ -118,6 +123,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
   async stop(): Promise<void> {
     this.stopped = true;
     this.cron?.stop();
+    this.suggestions.stop();
     this.abort?.abort(new Error('shutdown'));
     await this.syncing?.catch(() => undefined);
     await this.embedder?.client.dispose?.();
@@ -158,6 +164,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
       this.embedder = null;
     }
     if (next.rag.enabled !== prev.rag.enabled || next.rag.autoSync !== prev.rag.autoSync) this.schedule();
+    if (next.rag.enabled && next.rag.suggestions && !(prev.rag.enabled && prev.rag.suggestions)) this.suggestions.switchedOn();
     if (next.rag.enabled && (embeddingChanged || !prev.rag.enabled || next.paperless.url !== prev.paperless.url)) {
       setTimeout(() => this.requestSync(), 1000).unref();
     }
@@ -467,6 +474,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     if (reindexed || removed) log.info(`Index updated: ${reindexed} documents (re)indexed, ${removed} removed`);
     if (deferred) log.debug(`${deferred} document(s) are indexed after the AI has processed them`);
     await this.embedPending(signal);
+    if (reindexed || removed) this.suggestions.indexChanged();
     this.lastSyncAt = Date.now();
     this.ctx.repos.kv.set('rag_last_sync', this.lastSyncAt);
     log.debug(`Index synchronisation finished in ${Date.now() - started} ms`);

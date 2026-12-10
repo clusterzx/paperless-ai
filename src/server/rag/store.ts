@@ -337,6 +337,37 @@ export class RagStore {
     );
   }
 
+  /** The newest documents with their metadata (the digest the chat suggestions are written from). */
+  recentDocumentsMeta(
+    limit: number,
+    libs?: LibraryFilter,
+  ): { title: string; correspondent: string | null; documentType: string | null; created: string | null }[] {
+    return this.db
+      .prepare(
+        `SELECT title, correspondent, document_type AS documentType, created FROM rag_documents ${libs ? `WHERE ${IN_LIBS}` : ''} ORDER BY created DESC, id DESC LIMIT ?`,
+      )
+      .all(...(libs ? [JSON.stringify(libs)] : []), limit) as { title: string; correspondent: string | null; documentType: string | null; created: string | null }[];
+  }
+
+  /** The most frequent correspondents / document types, most documents first. */
+  topValues(column: 'correspondent' | 'document_type', limit: number, libs?: LibraryFilter): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT ${column} AS v FROM rag_documents WHERE ${column} IS NOT NULL AND ${column} != ''${libs ? ` AND ${IN_LIBS}` : ''}
+           GROUP BY ${column} ORDER BY COUNT(*) DESC, ${column} LIMIT ?`,
+        )
+        .all(...(libs ? [JSON.stringify(libs)] : []), limit) as { v: string }[]
+    ).map((r) => r.v);
+  }
+
+  /** Number of indexed documents the libraries hold (all documents for `null`). */
+  countDocuments(libs?: LibraryFilter): number {
+    return (
+      this.db.prepare(`SELECT COUNT(*) AS c FROM rag_documents ${libs ? `WHERE ${IN_LIBS}` : ''}`).get(...(libs ? [JSON.stringify(libs)] : [])) as { c: number }
+    ).c;
+  }
+
   stats(): { documents: number; chunks: number; embedded: number } {
     // Counts from the small documents table and the pending-embeddings index – never a scan over all passages.
     const { documents, chunks } = this.cached('counts', () => {

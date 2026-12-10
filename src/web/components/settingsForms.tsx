@@ -1244,6 +1244,35 @@ function EmbeddingPromptFields({ draft, set, locked }: SectionProps) {
   );
 }
 
+/** Write the stored chat suggestions again now (they are otherwise only renewed when the archive changed). */
+function RegenerateSuggestions() {
+  const [state, setState] = useState<{ busy: boolean; done: boolean; error: string | null }>({
+    busy: false,
+    done: false,
+    error: null,
+  });
+  const run = async () => {
+    setState({ busy: true, done: false, error: null });
+    try {
+      await post('/api/rag/suggestions/regenerate');
+      setState({ busy: false, done: true, error: null });
+    } catch (err) {
+      setState({ busy: false, done: false, error: errorMessage(err) });
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      <Button size="sm" icon={<Wand2 className="size-3.5" />} loading={state.busy} onClick={run}>
+        {t('Regenerate suggestions now')}
+      </Button>
+      {state.done && (
+        <span className="text-muted">{t('The questions are being written – the chat shows them in a moment.')}</span>
+      )}
+      {state.error && <span className="text-danger">{state.error}</span>}
+    </div>
+  );
+}
+
 export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps & { localEmbeddings: boolean }) {
   const r = draft.rag;
   const hints: Record<Config['rag']['embeddingProvider'], string> = {
@@ -1350,6 +1379,16 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
             locked={locked['rag.queryExpansion']}
             onChange={(v) => set('rag.queryExpansion', v)}
           />
+          <Switch
+            label={t('Suggested questions')}
+            description={t(
+              'The AI writes starter questions for the chat from your archive (recent documents, correspondents, upcoming dates). Costs extra tokens: one request per language and set of libraries, repeated only when the archive changed – at most every 6 hours.',
+            )}
+            checked={r.suggestions}
+            locked={locked['rag.suggestions']}
+            onChange={(v) => set('rag.suggestions', v)}
+          />
+          {r.suggestions && <RegenerateSuggestions />}
         </>
       )}
     </div>
