@@ -1,12 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { languageName, normalizeSuggestions, suggestionKey } from '../../src/server/rag/suggestions.js';
-import { acceptedLanguage } from '../../src/server/routes/rag.js';
+import {
+  languageName,
+  normalizeSuggestions,
+  parseScopeId,
+  requestLanguage,
+  scopeId,
+  suggestionScope,
+} from '../../src/server/rag/suggestions.js';
 
 describe('chat suggestions helpers', () => {
-  it('keys a batch by the sorted libraries and the language', () => {
-    expect(suggestionKey(null, 'en')).toBe('all:en');
-    expect(suggestionKey([3, 1, 2], 'de')).toBe('1,2,3:de');
-    expect(suggestionKey([], 'de')).toBe('none:de');
+  it('scopes a batch by the sorted libraries and the language, stored as an id', () => {
+    expect(suggestionScope([3, 1, 2], 'DE')).toEqual({ libraries: [1, 2, 3], lang: 'de' });
+    expect(scopeId(suggestionScope(null, 'en'))).toBe('all:en');
+    expect(scopeId(suggestionScope([3, 1, 2], 'de'))).toBe('1,2,3:de');
+    expect(scopeId(suggestionScope([], 'de'))).toBe('none:de');
+    for (const id of ['all:en', '1,2,3:de', 'none:fr']) expect(scopeId(parseScopeId(id)!)).toBe(id);
+    for (const id of ['', 'all', 'x:en', '1,:de', 'all:eng']) expect(parseScopeId(id)).toBeNull();
   });
 
   it('names the language for the prompt', () => {
@@ -15,11 +24,17 @@ describe('chat suggestions helpers', () => {
     expect(languageName('qq')).toContain('"qq"');
   });
 
-  it('takes the first two-letter language of Accept-Language', () => {
-    expect(acceptedLanguage('de-DE,de;q=0.9,en;q=0.8')).toBe('de');
-    expect(acceptedLanguage('*, fr;q=0.5')).toBe('fr');
-    expect(acceptedLanguage('')).toBeNull();
-    expect(acceptedLanguage(undefined)).toBeNull();
+  it('takes ?lang=, else the preferred language of Accept-Language, else English', () => {
+    expect(requestLanguage('FR', 'de-DE')).toBe('fr');
+    expect(requestLanguage(undefined, 'de-DE,de;q=0.9,en;q=0.8')).toBe('de');
+    // by weight, not by position; "*" is no language
+    expect(requestLanguage(undefined, 'en;q=0.5, fr')).toBe('fr');
+    expect(requestLanguage(undefined, '*, fr;q=0.5')).toBe('fr');
+    // the preferred language has no two-letter code: English, not the next one
+    expect(requestLanguage(undefined, 'fil, de;q=0.8')).toBe('en');
+    expect(requestLanguage(undefined, 'de;q=0')).toBe('en');
+    expect(requestLanguage(undefined, '')).toBe('en');
+    expect(requestLanguage(undefined, undefined)).toBe('en');
   });
 
   it('cleans what the AI returned', () => {

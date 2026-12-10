@@ -33,7 +33,7 @@ import { joinPassages, morePassages, termStems, type Passage } from './excerpts.
 import { archiveFacts } from './facts.js';
 import { readableLibraries, type AccessScope } from '../access/scope.js';
 import { LocalEmbedder, localEmbeddingsAvailable } from './localEmbedder.js';
-import { RagSuggestions } from './suggestions.js';
+import { RagSuggestions, suggestionsEnabled } from './suggestions.js';
 import { metaLine, RagStore, type ChunkWithMeta, type LibraryFilter, type RagDocumentMeta } from './store.js';
 import { asksForRecency, buildFtsQuery, makeSnippet, mentionedMonths, mentionedYears, queryTerms, stem } from './text.js';
 import { createVectorSearch } from './vectorSearch.js';
@@ -164,7 +164,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
       this.embedder = null;
     }
     if (next.rag.enabled !== prev.rag.enabled || next.rag.autoSync !== prev.rag.autoSync) this.schedule();
-    if (next.rag.enabled && next.rag.suggestions && !(prev.rag.enabled && prev.rag.suggestions)) this.suggestions.switchedOn();
+    if (suggestionsEnabled(next) && !suggestionsEnabled(prev)) this.suggestions.switchedOn();
     if (next.rag.enabled && (embeddingChanged || !prev.rag.enabled || next.paperless.url !== prev.paperless.url)) {
       setTimeout(() => this.requestSync(), 1000).unref();
     }

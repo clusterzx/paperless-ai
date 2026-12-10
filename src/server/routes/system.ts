@@ -32,6 +32,7 @@ import { avatarUrl } from '../avatars.js';
 import { trimEnd } from '../util/trim.js';
 import { editableLibraries, type AccessScope } from '../access/scope.js';
 import { compareVersions } from '../util/version.js';
+import { suggestionsEnabled } from '../rag/suggestions.js';
 
 const log = logger.child({ module: 'auth' });
 let dummy: Promise<string> | null = null;
@@ -72,7 +73,7 @@ export const systemRoutes =
               }
             : undefined,
         version: ctx.version,
-        features: { rag: ctx.cfg.rag.enabled, ragSuggestions: ctx.cfg.rag.enabled && ctx.cfg.rag.suggestions, calendar: ctx.cfg.processing.functions.events },
+        features: { rag: ctx.cfg.rag.enabled, ragSuggestions: suggestionsEnabled(ctx.cfg), calendar: ctx.cfg.processing.functions.events },
         archive: archiveInfo(ctx, req.access ?? undefined),
         login: {
           password: passwordLoginAllowed(ctx.cfg),

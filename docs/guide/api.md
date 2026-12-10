@@ -34,9 +34,9 @@ The REST API is documented at `/api-docs` (OpenAPI) of your instance.
 
 - **Permission:** `chat`, like `POST /api/rag/chat`. `409` while *Ask your archive* is off.
 - **Capability:** `features.ragSuggestions` in `GET /api/session` says whether the feature is on (*Settings → Ask your archive → Suggested questions*). When it is off, skip the call and show your own examples.
-- `limit`: 1–10, default 5. `lang`: a two-letter ISO 639-1 code (`de`, `fr`, …); without it the first language of `Accept-Language`, else `en`. Another value is a `400`.
+- `limit`: 1–10, default 5. `lang`: a two-letter ISO 639-1 code (`de`, `fr`, …); without it the preferred language of `Accept-Language` (highest `q`) when it has a two-letter code, else `en`. Another value is a `400`.
 - `category`: `correspondent`, `document`, `calendar` or `general` – for an icon.
-- The answer is immediate and never waits for the AI. An empty list means the feature is off, the archive is empty, or the questions for this language and these libraries are still being written: show your own examples then and ask again on the next visit.
+- The answer is immediate and never waits for the AI. An empty list means the feature is off, the archive is empty, or the questions for this language and these libraries are still being written: show your own examples then and ask again a little later (the web interface asks every 5 seconds for a minute).
 - Administrators: `POST /api/rag/suggestions/regenerate` writes all stored questions again (in the background).
 
 ## Sync clients

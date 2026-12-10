@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { ChatStreamEvent, RagSource, RagSuggestion } from '../../shared/api.js';
 import type { Services } from '../http/app.js';
 import { HttpProblem, sendEventStream } from '../http/helpers.js';
+import { requestLanguage, suggestionScope } from '../rag/suggestions.js';
 
 const filters = z
   .object({
@@ -14,15 +15,6 @@ const filters = z
     documentType: z.string().max(200).optional(),
   })
   .optional();
-
-/** The first language of an Accept-Language header with a two-letter code ("de-DE,de;q=0.9" → "de"). */
-export function acceptedLanguage(header: string | undefined): string | null {
-  for (const part of (header ?? '').split(',')) {
-    const code = part.split(';')[0].trim().split('-')[0].toLowerCase();
-    if (/^[a-z]{2}$/.test(code)) return code;
-  }
-  return null;
-}
 
 const chatTurn = z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(50_000) });
 
@@ -85,8 +77,8 @@ export const ragRoutes =
       },
       async (req): Promise<{ suggestions: RagSuggestion[] }> => {
         requireEnabled();
-        const lang = req.query.lang ?? acceptedLanguage(req.headers['accept-language']) ?? 'en';
-        return { suggestions: rag.suggestions.get(readableLibraries(req.access!), lang, req.query.limit) };
+        const lang = requestLanguage(req.query.lang, req.headers['accept-language']);
+        return { suggestions: rag.suggestions.get(suggestionScope(readableLibraries(req.access!), lang), req.query.limit) };
       },
     );
 

@@ -78,13 +78,20 @@ const CATEGORY_ICON: Record<RagSuggestionCategory, ReactNode> = {
   general: <MessageCircle />,
 };
 
+/** How often and how long the page asks again while the server is still writing the questions. */
+const SUGGESTION_POLL_MS = 5000;
+const SUGGESTION_POLLS = 12;
+
 /**
  * Starter questions: the ones the AI wrote from the archive when the feature is on and they are
- * ready (the server answers at once from its store), otherwise the examples.
+ * ready (the server answers at once from its store), otherwise the examples. A first visit starts
+ * the writing on the server – the page asks again for a minute and shows them as soon as they are
+ * there.
  */
 function useSuggestions(): RagSuggestion[] {
   const { session } = useSession();
   const enabled = Boolean(session?.features.ragSuggestions);
+  const [polls, setPolls] = useState(0);
   const res = useAsync(
     (signal) =>
       enabled
@@ -93,6 +100,14 @@ function useSuggestions(): RagSuggestion[] {
           }))
         : Promise.resolve({ suggestions: [] }),
     [enabled],
+  );
+  const waiting = enabled && res.data !== undefined && !res.data.suggestions.length && polls < SUGGESTION_POLLS;
+  useInterval(
+    () => {
+      setPolls((n) => n + 1);
+      void res.reload();
+    },
+    waiting ? SUGGESTION_POLL_MS : null,
   );
   return res.data?.suggestions.length ? res.data.suggestions : EXAMPLES;
 }

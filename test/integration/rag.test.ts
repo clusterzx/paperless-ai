@@ -20,6 +20,7 @@ function createConfigOnlyContext(config: DeepPartial<AppConfig>): { ctx: AppCont
 }
 import { MockLlm, type ChatRequestInfo } from '../helpers/mockLlm.js';
 import { RagService } from '../../src/server/rag/service.js';
+import { suggestionScope } from '../../src/server/rag/suggestions.js';
 import { estimateTokens } from '../../src/server/ai/tokens.js';
 
 const LONG_CONTENT = Array.from(
@@ -639,6 +640,7 @@ describe('RAG without embeddings (keyword only)', () => {
 });
 
 describe('RAG chat suggestions (#1059)', () => {
+  const ALL_EN = suggestionScope(null, 'en');
   let h: Harness;
   const isSuggestionRequest = (r: { body?: unknown }) => systemOf(r as { body: unknown }).startsWith('You write starter questions');
   const suggestionRequests = () => h.llm.chatRequests().filter(isSuggestionRequest);
@@ -678,7 +680,7 @@ describe('RAG chat suggestions (#1059)', () => {
     expect((await getSuggestions()).json()).toEqual({ suggestions: [] });
     await h.rag.suggestions.idle();
     expect(suggestionRequests()).toHaveLength(0);
-    expect(await h.rag.suggestions.refresh('all:en')).toBe('empty');
+    expect(await h.rag.suggestions.refresh(ALL_EN)).toBe('empty');
   });
 
   it('writes the default batch once the index is built, then serves it from the store', async () => {
@@ -720,12 +722,12 @@ describe('RAG chat suggestions (#1059)', () => {
 
   it('asks the AI again only when the description of the archive changed', async () => {
     h.llm.clearRequests();
-    expect(await h.rag.suggestions.refresh('all:en')).toBe('unchanged');
+    expect(await h.rag.suggestions.refresh(ALL_EN)).toBe('unchanged');
     expect(suggestionRequests()).toHaveLength(0);
     // A changed archive within 6 hours of the last batch: still the stored one (checked again later) …
     h.paperless.addDocument({ id: 5, title: 'Gas bill', content: 'Gas supplier invoice for April.', created: '2024-04-30' });
     await h.rag.sync();
-    expect(await h.rag.suggestions.refresh('all:en')).toBe('deferred');
+    expect(await h.rag.suggestions.refresh(ALL_EN)).toBe('deferred');
     expect(suggestionRequests()).toHaveLength(0);
     // … unless an admin asks for new ones.
     const regen = await h.inject({ method: 'POST', url: '/api/rag/suggestions/regenerate', headers: h.apiKeyHeaders() });
@@ -742,7 +744,7 @@ describe('RAG chat suggestions (#1059)', () => {
     // The last batch was written 6 hours minus 100 ms ago.
     const batch = h.ctx.repos.kv.get<{ generatedAt: number }>('rag_suggestions:all:en')!;
     h.ctx.repos.kv.set('rag_suggestions:all:en', { ...batch, generatedAt: Date.now() - 6 * 3_600_000 + 100 });
-    expect(await h.rag.suggestions.refresh('all:en')).toBe('deferred');
+    expect(await h.rag.suggestions.refresh(ALL_EN)).toBe('deferred');
     await waitFor(() => suggestionRequests().length === 1);
     await h.rag.suggestions.idle();
     expect(messagesOf(suggestionRequests()[0]).at(-1)!.content).toContain('Water bill');
