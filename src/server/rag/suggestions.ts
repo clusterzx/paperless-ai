@@ -31,6 +31,8 @@ const DEBOUNCE_MS = 10 * 60_000;
 const MIN_INTERVAL_MS = 6 * 3_600_000;
 /** … and an unchanged one at least this often (upcoming dates move on). */
 const MAX_AGE_MS = 7 * 24 * 3_600_000;
+/** Every batch is checked (SQLite only) at least this often, so the maximum age holds without requests. */
+const DAILY_MS = 24 * 3_600_000;
 /** A request checks its batch (SQLite only) at most this often. */
 const CHECK_INTERVAL_MS = 10 * 60_000;
 /** Keys that were asked for and are kept up to date; the oldest are forgotten beyond this. */
@@ -47,7 +49,8 @@ interface StoredBatch {
   generatedAt: number;
 }
 
-export type RefreshResult = 'generated' | 'unchanged' | 'empty' | 'skipped' | 'failed';
+/** `deferred`: the overview changed within the minimum interval – checked again when it has passed. */
+export type RefreshResult = 'generated' | 'unchanged' | 'deferred' | 'empty' | 'skipped' | 'failed';
 
 /** Cache key of a set of readable libraries (`null`: all) and a language. */
 export function suggestionKey(libs: LibraryFilter, lang: string): string {
@@ -123,16 +126,19 @@ const SCHEMA = {
 };
 
 export class RagSuggestions {
-  private readonly pending = new Map<string, boolean>();
+  /** Keys to write, with whether to write them whatever changed. */
+  private readonly pending = new Map<string, { force: boolean }>();
   private worker: Promise<void> | null = null;
   private debounce: NodeJS.Timeout | null = null;
+  private daily: NodeJS.Timeout | null = null;
+  /** Keys whose changed overview waits for the minimum interval to pass. */
+  private readonly deferred = new Map<string, NodeJS.Timeout>();
   private readonly lastCheck = new Map<string, number>();
   private stopped = false;
 
   constructor(
     private readonly ctx: AppContext,
     private readonly store: RagStore,
-    private readonly opts: { debounceMs?: number } = {},
   ) {}
 
   get enabled(): boolean {
@@ -154,7 +160,8 @@ export class RagSuggestions {
       this.lastCheck.set(key, now);
       this.enqueue(key);
     }
-    return stored?.suggestions.slice(0, limit) ?? [];
+    if (!stored || !this.store.countDocuments(libs)) return [];
+    return stored.suggestions.slice(0, limit);
   }
 
   /** The search index changed: new keys at once, the others once the changes have settled. */
@@ -165,7 +172,7 @@ export class RagSuggestions {
     this.debounce = setTimeout(() => {
       this.debounce = null;
       for (const key of this.keys()) this.enqueue(key);
-    }, this.opts.debounceMs ?? DEBOUNCE_MS);
+    }, DEBOUNCE_MS);
     this.debounce.unref();
   }
 
@@ -189,12 +196,21 @@ export class RagSuggestions {
 
   start(): void {
     this.stopped = false;
+    if (this.daily) clearInterval(this.daily);
+    this.daily = setInterval(() => {
+      if (this.enabled) for (const key of this.keys()) this.enqueue(key);
+    }, DAILY_MS);
+    this.daily.unref();
   }
 
   stop(): void {
     this.stopped = true;
     if (this.debounce) clearTimeout(this.debounce);
     this.debounce = null;
+    if (this.daily) clearInterval(this.daily);
+    this.daily = null;
+    for (const timer of this.deferred.values()) clearTimeout(timer);
+    this.deferred.clear();
     this.pending.clear();
   }
 
@@ -223,14 +239,14 @@ export class RagSuggestions {
 
   private enqueue(key: string, force = false): void {
     if (this.stopped) return;
-    this.pending.set(key, force || (this.pending.get(key) ?? false));
+    this.pending.set(key, { force: force || (this.pending.get(key)?.force ?? false) });
     this.worker ??= this.work().finally(() => (this.worker = null));
   }
 
   /** One batch after the other: never a burst of AI requests. */
   private async work(): Promise<void> {
     while (this.pending.size && !this.stopped) {
-      const [key, force] = this.pending.entries().next().value!;
+      const [key, { force }] = this.pending.entries().next().value!;
       this.pending.delete(key);
       await this.refresh(key, force);
     }
@@ -244,28 +260,47 @@ export class RagSuggestions {
     if (!this.enabled) return 'skipped';
     const { libs, lang } = parseKey(key);
     const digest = this.digest(libs);
-    if (!digest) {
-      this.ctx.repos.kv.delete(BATCH_KV + key);
-      return 'empty';
-    }
+    // Nothing to write about (an empty archive, or an index being built again): a stored batch stays
+    // (requests do not get it while the libraries hold no documents).
+    if (!digest) return 'empty';
     const digestHash = createHash('sha256').update(`${PROMPT_VERSION}\n${digest}`).digest('hex');
     const stored = this.stored(key);
     if (stored && !force) {
       const age = Date.now() - stored.generatedAt;
       if (stored.digestHash === digestHash && age < MAX_AGE_MS) return 'unchanged';
-      if (age < MIN_INTERVAL_MS) return 'unchanged';
+      if (age < MIN_INTERVAL_MS) {
+        this.deferTo(key, stored.generatedAt + MIN_INTERVAL_MS);
+        return 'deferred';
+      }
     }
     try {
       const suggestions = await this.generate(digest, lang);
       if (!suggestions.length) throw new Error('the answer held no suggestions');
       if (!this.enabled) return 'skipped';
       this.ctx.repos.kv.set(BATCH_KV + key, { suggestions, digestHash, generatedAt: Date.now() } satisfies StoredBatch);
+      // A check waiting for the minimum interval of the old batch is not needed any more.
+      clearTimeout(this.deferred.get(key));
+      this.deferred.delete(key);
       log.debug(`Chat suggestions written for ${key}`);
       return 'generated';
     } catch (err) {
       log.warn(`Chat suggestions could not be written: ${describeError(err)}`);
       return 'failed';
     }
+  }
+
+  /** Check the key again at `at` (once – a later change does not move the time). */
+  private deferTo(key: string, at: number): void {
+    if (this.deferred.has(key) || this.stopped) return;
+    const timer = setTimeout(
+      () => {
+        this.deferred.delete(key);
+        this.enqueue(key);
+      },
+      Math.max(0, at - Date.now()),
+    );
+    timer.unref();
+    this.deferred.set(key, timer);
   }
 
   /** What the AI learns about the archive (null when the libraries hold no documents). */

@@ -256,6 +256,15 @@ question ─▶ query analysis with the LLM (standalone query for follow-ups + s
   differ from earlier versions, so updates never re-embed by themselves. An index made without the
   prompts its model now gets automatically keeps them off until the admin switches
   (`POST /api/rag/embedding-prompts`, `kv.rag_prompts_accepted`).
+* Chat suggestions (`rag/suggestions.ts`, `rag.suggestions`, off by default): starter questions the
+  AI writes from an overview of the archive built from `rag_documents` and the calendar (document
+  count, frequent correspondents/types, 15 recent documents, dates of the next 90 days). One batch of
+  10 per set of readable libraries and language, stored as `kv.rag_suggestions:<libs>:<lang>`; the
+  keys asked for are listed in `kv.rag_suggestions_keys` (plus `all:en` always). Requests are answered
+  from the store at once and enqueue missing batches; a single background worker writes them one
+  after the other. A batch is written again only when the hash of its overview changed – at most
+  every 6 hours (a change within that time is checked again when it has passed), at least every
+  7 days (a daily check) – or by `POST /api/rag/suggestions/regenerate`.
 
 ## HTTP API & security
 

@@ -722,10 +722,10 @@ describe('RAG chat suggestions (#1059)', () => {
     h.llm.clearRequests();
     expect(await h.rag.suggestions.refresh('all:en')).toBe('unchanged');
     expect(suggestionRequests()).toHaveLength(0);
-    // A changed archive within 6 hours of the last batch: still the stored one …
+    // A changed archive within 6 hours of the last batch: still the stored one (checked again later) …
     h.paperless.addDocument({ id: 5, title: 'Gas bill', content: 'Gas supplier invoice for April.', created: '2024-04-30' });
     await h.rag.sync();
-    expect(await h.rag.suggestions.refresh('all:en')).toBe('unchanged');
+    expect(await h.rag.suggestions.refresh('all:en')).toBe('deferred');
     expect(suggestionRequests()).toHaveLength(0);
     // … unless an admin asks for new ones.
     const regen = await h.inject({ method: 'POST', url: '/api/rag/suggestions/regenerate', headers: h.apiKeyHeaders() });
@@ -733,6 +733,19 @@ describe('RAG chat suggestions (#1059)', () => {
     await h.rag.suggestions.idle();
     expect(suggestionRequests()).toHaveLength(1);
     expect(messagesOf(suggestionRequests()[0]).at(-1)!.content).toContain('Gas bill');
+  });
+
+  it('writes a change made within the 6 hours once they have passed, without a request', async () => {
+    h.llm.clearRequests();
+    h.paperless.addDocument({ id: 6, title: 'Water bill', content: 'Water supplier invoice for May.', created: '2024-05-31' });
+    await h.rag.sync();
+    // The last batch was written 6 hours minus 100 ms ago.
+    const batch = h.ctx.repos.kv.get<{ generatedAt: number }>('rag_suggestions:all:en')!;
+    h.ctx.repos.kv.set('rag_suggestions:all:en', { ...batch, generatedAt: Date.now() - 6 * 3_600_000 + 100 });
+    expect(await h.rag.suggestions.refresh('all:en')).toBe('deferred');
+    await waitFor(() => suggestionRequests().length === 1);
+    await h.rag.suggestions.idle();
+    expect(messagesOf(suggestionRequests()[0]).at(-1)!.content).toContain('Water bill');
   });
 
   it('answers a new language at once with an empty list and writes its batch in the background (?lang=, then Accept-Language)', async () => {

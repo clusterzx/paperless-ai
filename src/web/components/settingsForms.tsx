@@ -20,6 +20,7 @@ import { autoEmbeddingPrompts, DEFAULT_EMBEDDING_MODELS, promptTemplate } from '
 import type { RagStatus } from '@shared/api';
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
+import { useSession } from '../lib/session';
 import { getIn, SECRET_MASK, type Setter } from '../lib/draft';
 import { cn, formatDate } from '../lib/format';
 import { t, tr } from '../lib/i18n';
@@ -1275,6 +1276,8 @@ function RegenerateSuggestions() {
 
 export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps & { localEmbeddings: boolean }) {
   const r = draft.rag;
+  // The button works on the saved setting (the session is reloaded after saving).
+  const suggestionsSaved = Boolean(useSession().session?.features.ragSuggestions);
   const hints: Record<Config['rag']['embeddingProvider'], string> = {
     local: t('Built-in multilingual model (runs on the CPU, no external service). Default: Xenova/multilingual-e5-small'),
     ollama: t('Uses the Ollama URL from the AI settings. Default: nomic-embed-text (run "ollama pull nomic-embed-text")'),
@@ -1388,7 +1391,7 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
             locked={locked['rag.suggestions']}
             onChange={(v) => set('rag.suggestions', v)}
           />
-          {r.suggestions && <RegenerateSuggestions />}
+          {r.suggestions && suggestionsSaved && <RegenerateSuggestions />}
         </>
       )}
     </div>
