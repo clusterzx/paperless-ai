@@ -347,4 +347,27 @@ describe('OCR page API', () => {
     expect(res.json().model.label).toBe('PP-OCRv5');
     await service.stop();
   });
+
+  it('gives up the memory arena of ONNX Runtime for the large variants, which would hold gigabytes after a few pages', async () => {
+    const hh = await harness({ config: { ocr: { enabled: true, quality: 'balanced' } } });
+    const { OcrService } = await import('../../src/server/ocr/service.js');
+    const options: Record<string, unknown>[] = [];
+    const service = new OcrService(hh.ctx, (o) => {
+      options.push(o as unknown as Record<string, unknown>);
+      return { ...hh.ocrEngine, run: hh.ocrEngine.run.bind(hh.ocrEngine), dispose: async () => undefined, provider: null } as never;
+    });
+    const engine = () => (service as unknown as { getEngine(): unknown }).getEngine();
+    const arena = (ocr: Record<string, unknown>) => {
+      hh.ctx.config.update({ ocr });
+      engine();
+      return options.at(-1)!.memoryArena;
+    };
+    expect(arena({ quality: 'balanced', modelVersion: 'v5' })).toBe(true);
+    expect(arena({ quality: 'accurate' })).toBe(false);
+    expect(arena({ quality: 'balanced', modelVersion: 'v6', modelSize: 'small' })).toBe(true);
+    expect(arena({ modelSize: 'medium' })).toBe(false);
+    // Cyrillic falls back to PP-OCRv5: the small model again.
+    expect(arena({ language: 'cyrillic' })).toBe(true);
+    await service.stop();
+  });
 });

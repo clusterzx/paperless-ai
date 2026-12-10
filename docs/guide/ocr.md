@@ -12,6 +12,7 @@
 The OCR text replaces the text in Paperless only when its text-quality score is higher than that of the existing text – a clean text layer of a digital PDF or well-read print is never replaced by a weaker OCR result (e.g. of handwriting); the AI then analyses the existing text, too. On the *OCR* page you can compare both texts and save the OCR text anyway.
 
 - **Speed:** on a 4-core CPU an A4 page takes about 1–2 s (*Balanced*); *Accurate* reads small print better but is slow without a GPU. PP-OCRv6 *tiny* is about twice as fast (see below).
+- **Memory:** reading a document with several pages takes at most about 1 GB with *Balanced*, about 3 GB with *Accurate* and about 1.3 GB with PP-OCRv6 *medium* (measured on a 4-core CPU with dense A4 pages). For the two large variants the memory goes back after each page, which makes them about a fifth slower. On a machine with little memory (a NAS, a container with a memory limit) use *Balanced* or PP-OCRv6 *small*/*tiny*: when the OCR runs out of memory, the system ends it and the document fails with *OCR worker exited unexpectedly (SIGKILL)*.
 - **GPU memory:** on the GPU the OCR models are unloaded after each document (*Unload the OCR models: Automatic*), so a local model (Ollama, llama.cpp …) on the same GPU gets all of the memory back. Without such a model choose *After 10 idle minutes*.
 - **Models** are stored in `data/models/paddleocr` and downloaded once, pinned to a fixed version; behind a proxy or offline set `HF_ENDPOINT` to a Hugging Face mirror. ONNX Runtime telemetry is switched off.
 

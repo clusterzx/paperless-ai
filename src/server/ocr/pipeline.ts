@@ -46,6 +46,13 @@ export interface PipelineOptions {
   v6?: OcrModelSize;
   /** Thresholds of the text detection; default: those of the model's inference.yml. */
   db?: Partial<DbOptions>;
+  /**
+   * Keep ONNX Runtime's memory arena (default true). The arena keeps the memory of every buffer
+   * size it met for reuse and never gives it back, so with the sizes of page after page it grows
+   * to many times what one page needs (7.4 instead of 2.9 GB at "accurate" for 7 pages). Without
+   * it the memory falls back after each page, at the cost of some speed.
+   */
+  memoryArena?: boolean;
 }
 
 export interface PageResult {
@@ -121,6 +128,10 @@ export class OcrPipeline {
       graphOptimizationLevel: 'all',
       executionMode: 'sequential',
       logSeverityLevel: 3,
+      // The memory pattern plans memory ahead for input sizes seen before; ours change with every
+      // page and text line, so it only holds more memory (a third more), without any speed gain.
+      enableMemPattern: false,
+      enableCpuMemArena: opts.memoryArena ?? true,
     };
 
     // Pick the first provider that can load the detector, then use it for all models.
