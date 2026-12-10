@@ -389,6 +389,8 @@ test('OCR page finds documents with poor text, reads them and the AI renames the
 
   await page.getByRole('button', { name: /OCR all that need it/ }).click();
   await expect(page.getByText(/The documents are read with PaddleOCR/)).toBeVisible();
+  // The AI analysis follows unless it is switched off here.
+  await expect(page.getByRole('switch', { name: 'Then run the AI analysis' })).toBeChecked();
   await page.getByRole('button', { name: 'Start OCR' }).click();
   await expect(page.getByRole('tab', { name: /Needs OCR 0/ })).toBeVisible({ timeout: 20_000 });
   await page.getByRole('tab', { name: /OCR done/ }).click();

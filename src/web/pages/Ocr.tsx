@@ -24,6 +24,7 @@ import {
   Pagination,
   Select,
   Skeleton,
+  Switch,
   Tabs,
   useConfirm,
   useToast,
@@ -300,23 +301,23 @@ export default function OcrPage() {
   const run = (body: { ids?: number[]; filter?: OcrFilter }, count: number) =>
     act(async () => {
       const writeBack = s?.writeBack ?? true;
+      let analyze = true;
       const ok = await confirm({
         title: t('Read {n} document(s) with OCR?', { n: count }),
-        message: writeBack
-          ? t(
-              'The documents are read with {engine} and their text is replaced (can be reverted). Afterwards they run through the AI analysis again (title, tags, correspondent, …).',
-              { engine },
-            )
-          : t(
-              'The documents are read with {engine}. Afterwards they run through the AI analysis again (title, tags, correspondent, …).',
-              {
-                engine,
-              },
-            ),
+        message: (
+          <div className="space-y-4">
+            <p>
+              {writeBack
+                ? t('The documents are read with {engine} and their text is replaced (can be reverted).', { engine })
+                : t('The documents are read with {engine}.', { engine })}
+            </p>
+            <AnalyzeChoice onChange={(v) => (analyze = v)} />
+          </div>
+        ),
         confirmLabel: t('Start OCR'),
       });
       if (!ok) return;
-      const res = await post<{ queued: number }>('/api/ocr/run', body);
+      const res = await post<{ queued: number }>('/api/ocr/run', analyze ? body : { ...body, analyze: false });
       setSelected(new Set());
       toast.success(t('{n} document(s) queued for OCR', { n: res.queued }));
     });
@@ -665,5 +666,21 @@ export default function OcrPage() {
       </Card>
       <TextModal id={detail} onClose={() => setDetail(null)} onRevert={revert} onApply={apply} />
     </Page>
+  );
+}
+
+/** In the confirmation of an OCR run: afterwards the AI analysis, or only the text. */
+function AnalyzeChoice({ onChange }: { onChange: (analyze: boolean) => void }) {
+  const [analyze, setAnalyze] = useState(true);
+  return (
+    <Switch
+      checked={analyze}
+      onChange={(v) => {
+        setAnalyze(v);
+        onChange(v);
+      }}
+      label={t('Then run the AI analysis')}
+      description={t('Title, tags, correspondent, … – off: only the text is read, the metadata stay as they are.')}
+    />
   );
 }
