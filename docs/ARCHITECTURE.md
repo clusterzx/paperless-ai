@@ -205,9 +205,12 @@ engine job ─▶ needs OCR? (mode: always / missing / poor = text-quality score
   analysis.
 * A job has two steps, `prepare` (workflows of a new document, checks, OCR) and `analyse`. Normally
   both run in one go. When the vision model of the OCR and a different analysis model share a
-  server (`ocrInRounds`, #1103), the engine works in rounds: it prepares every waiting document,
-  parks it with its text, and analyses the parked ones once nothing is left to read, so the model
-  server loads each model once per round. Jobs of `manual` and `api` go first, in one go. An OCR or
+  server (`ocrInRounds`, #1103) that cannot keep both loaded, the engine works in rounds: it
+  prepares every waiting document, parks it with its text, and analyses the parked ones once
+  nothing is left to read, so the model server loads each model once per round. On Ollama the
+  engine asks `/api/ps` after an analysis that followed a vision read whether the vision model is
+  still loaded (`checkBothLoaded`) and switches between rounds and one go accordingly; until then
+  it works in one go. A shared OpenAI-compatible server cannot tell, so it always gets rounds. Jobs of `manual` and `api` go first, in one go. An OCR or
   analysis request for a document that waits or is being prepared changes that job (the "analyse"
   action of a workflow is not lost); one that comes during the analysis is dropped.
 * `ocr_documents` holds the text-quality score of every document (refreshed incrementally on the OCR

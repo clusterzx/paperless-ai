@@ -85,6 +85,42 @@ export function ocrInRounds(cfg: Pick<AppConfig, 'ai' | 'ocr'>): boolean {
   return server !== null && server === host(o.vision.url);
 }
 
+/**
+ * The Ollama server that the OCR and the analysis share (see ocrInRounds), to ask which models it
+ * holds. Null without a shared server, or when neither side speaks to it as Ollama (an
+ * OpenAI-compatible server cannot tell).
+ */
+export function sharedOllamaServer(cfg: Pick<AppConfig, 'ai' | 'ocr'>): { url: string; apiKey: string } | null {
+  if (!ocrInRounds(cfg)) return null;
+  const root = (url: string) => base(url).replace(/\/api$/, '');
+  if (cfg.ocr.vision.provider === 'ollama') return { url: root(cfg.ocr.vision.url), apiKey: cfg.ocr.vision.apiKey.trim() };
+  if (cfg.ai.provider === 'ollama') return { url: root(cfg.ai.ollama.url), apiKey: '' };
+  return null;
+}
+
+/** "glm-ocr" and "glm-ocr:latest" are the same model to Ollama. */
+const ollamaName = (name: string) => {
+  const n = name.trim().toLowerCase();
+  return n.includes(':') ? n : `${n}:latest`;
+};
+
+/**
+ * Whether Ollama holds the model in memory right now (GET /api/ps); null when it cannot tell (an
+ * old Ollama, the server cannot be reached).
+ */
+export async function ollamaHolds(server: { url: string; apiKey: string }, model: string): Promise<boolean | null> {
+  try {
+    const res = await request<{ models?: { name?: string; model?: string }[] }>(`${server.url}/api/ps`, {
+      headers: server.apiKey ? { authorization: `Bearer ${server.apiKey}` } : {},
+      timeoutMs: 5000,
+    });
+    const wanted = ollamaName(model);
+    return (res.models ?? []).some((m) => [m.name, m.model].some((n) => typeof n === 'string' && ollamaName(n) === wanted));
+  } catch {
+    return null;
+  }
+}
+
 /** The model ran out of memory on a page or gave no complete answer: a smaller image may work. */
 export class PageTooLargeError extends Error {}
 

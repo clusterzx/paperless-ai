@@ -282,7 +282,7 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
         <div
           className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted"
           title={t(
-            'The OCR and the analysis use different models on the same server: the waiting documents are read first and analysed afterwards, so that the server loads each model once per round.',
+            'The OCR and the analysis use different models on the same server, which cannot keep both loaded: the waiting documents are read first and analysed afterwards, so that the server loads each model once per round.',
           )}
         >
           <span className="font-medium text-fg">{status.rounds.phase === 'ocr' ? t('Round: reading') : t('Round: analysing')}</span>

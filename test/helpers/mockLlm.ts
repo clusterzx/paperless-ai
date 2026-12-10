@@ -119,6 +119,12 @@ export interface MockLlmOptions {
   embeddingErrorStatus?: number;
   /** Models of the Anthropic API. */
   anthropicModels?: string[];
+  /**
+   * GET /api/ps (the models Ollama holds in memory): `last` = only the model of the last chat request
+   * (Ollama unloads one model for the next), `all` = every model used so far (they fit together).
+   * Unset: 404, as an Ollama without that endpoint.
+   */
+  ollamaLoaded?: 'last' | 'all';
 }
 
 export class MockLlm {
@@ -262,6 +268,13 @@ export class MockLlm {
     }
 
     // ---------------------------------------------------------------- Ollama native
+    if (path === '/api/ps' && req.method === 'GET' && this.opts.ollamaLoaded) {
+      const used = this.chatRequests().map((r) => String(r.body?.model ?? ''));
+      const loaded = this.opts.ollamaLoaded === 'last' ? used.slice(-1) : [...new Set(used)];
+      // Ollama names models with their tag.
+      const named = loaded.filter(Boolean).map((m) => (m.includes(':') ? m : `${m}:latest`));
+      return json(200, { models: named.map((name) => ({ name, model: name, size_vram: 1 })) });
+    }
     if (path === '/api/tags' && req.method === 'GET') {
       return json(200, { models: (this.opts.ollamaModels ?? ['llama3.2:latest', 'nomic-embed-text:latest']).map((name) => ({ name, model: name })) });
     }

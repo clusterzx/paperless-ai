@@ -15,7 +15,7 @@ import { describeError, HttpError } from '../util/http.js';
 import { PaperlessError } from '../paperless/client.js';
 import { logger } from '../logger.js';
 import type { OcrService } from '../ocr/service.js';
-import { ocrInRounds } from '../ocr/vision.js';
+import { ocrInRounds, ollamaHolds, sharedOllamaServer } from '../ocr/vision.js';
 import { analyzeContent } from './analyzer.js';
 import { applyPlannedUpdate, planAutomaticUpdate } from './applier.js';
 import { planAnalysis, planFromAction, type AnalysisPlan } from '../workflows/analysis.js';
@@ -109,6 +109,15 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
   private readonly parked: { job: Job; prepared: Prepared }[] = [];
   /** The phase of the rounds: reading the waiting documents, or analysing the documents read. */
   private phase: 'ocr' | 'analysis' = 'ocr';
+  /**
+   * Whether the Ollama server that OCR and analysis share keeps the vision model loaded while it
+   * analyses, i.e. both models fit into its memory: then documents are read and analysed in one go,
+   * else in rounds. Null until an analysis after a page of the vision model told (see checkBothLoaded).
+   */
+  private bothLoaded: boolean | null = null;
+  /** When the vision model last read a document. */
+  private lastVisionReadAt = 0;
+  private checkingLoaded = false;
   private cron: Cron | null = null;
   private scanning: Promise<number> | null = null;
   private paused = false;
@@ -162,6 +171,10 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
   private onConfigChange(next: AppConfig, prev: AppConfig): void {
     const relevant = (c: AppConfig) => JSON.stringify([c.processing.automatic, c.processing.scanInterval, c.setupCompleted]);
     if (relevant(next) !== relevant(prev)) this.reschedule();
+    // Other models or another server: whether both fit is not known any more.
+    const models = (c: AppConfig) =>
+      JSON.stringify([c.ocr.engine, c.ocr.vision.url, c.ocr.vision.model, c.ai.provider, c.ai.ollama.url, c.ai.ollama.model, c.ai.custom.baseUrl, c.ai.custom.model]);
+    if (models(next) !== models(prev)) this.bothLoaded = null;
   }
 
   private reschedule(): void {
@@ -232,9 +245,42 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     };
   }
 
-  /** The OCR and the analysis take turns on one model server: read first, then analyse (#1103). */
+  /**
+   * The OCR and the analysis take turns on one model server: read first, then analyse (#1103). Only
+   * when the server cannot keep both models loaded: Ollama tells (checkBothLoaded), until then every
+   * document is read and analysed in one go. An OpenAI-compatible server cannot tell: always rounds.
+   */
   private inRounds(): boolean {
-    return this.ocr !== null && ocrInRounds(this.ctx.cfg);
+    if (this.ocr === null || !ocrInRounds(this.ctx.cfg)) return false;
+    return sharedOllamaServer(this.ctx.cfg) === null || this.bothLoaded === false;
+  }
+
+  /**
+   * After an analysis that came soon after a document read by the vision model on the same Ollama
+   * server: does Ollama still hold the vision model? Then both models fit into its memory and every
+   * document is read and analysed in one go; else Ollama unloads one for the other and the documents
+   * are read in rounds. Asked after every such analysis, so a change (another model loaded on the
+   * server meanwhile, more memory) switches the way back. A model that Ollama unloaded because its
+   * keep-alive ran out (5 minutes by default) is not taken for one unloaded for lack of memory.
+   */
+  private async checkBothLoaded(): Promise<void> {
+    const server = sharedOllamaServer(this.ctx.cfg);
+    if (!server || this.checkingLoaded || Date.now() - this.lastVisionReadAt > 4 * 60_000) return;
+    this.checkingLoaded = true;
+    try {
+      const vision = this.ctx.cfg.ocr.vision.model.trim();
+      const holds = await ollamaHolds(server, vision);
+      if (holds === null || holds === this.bothLoaded) return;
+      this.bothLoaded = holds;
+      log.info(
+        holds
+          ? `Ollama keeps ${vision} loaded next to the analysis model: every document is read and analysed in one go`
+          : `Ollama unloads ${vision} for the analysis model: the waiting documents are read first and analysed after, in rounds`,
+      );
+      this.pump();
+    } finally {
+      this.checkingLoaded = false;
+    }
   }
 
   /** Look for documents that need processing and queue them. Returns the number of queued documents. */
@@ -638,6 +684,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
           ocrError = describeError(err);
           log.warn(`OCR of document ${documentId} failed – continuing with the text from Paperless: ${ocrError}`);
         }
+        if (this.ctx.cfg.ocr.engine === 'vision') this.lastVisionReadAt = Date.now();
       } else if (this.ocr) {
         content = this.ocr.storedText(doc) ?? content;
         if (this.ctx.cfg.ocr.enabled) this.ocr.assess(doc);
@@ -708,6 +755,8 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
         model: shaping?.model ?? undefined,
         libraryId: doc.library_id ?? null,
       });
+      // The analysis model is loaded now: did the vision model stay? (OCR and analysis in rounds, #1103)
+      void this.checkBothLoaded();
       if (info) info.stage = 'saving';
       const plan = await planAutomaticUpdate(this.ctx, doc, analysis.suggestion, processing);
       const updated = await applyPlannedUpdate(this.ctx, doc, plan, {

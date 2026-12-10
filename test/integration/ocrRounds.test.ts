@@ -1,9 +1,11 @@
 /**
  * OCR and analysis in rounds (#1103): when the vision model of the OCR and a different analysis
- * model run on the same server, the processing reads the waiting documents first and analyses them
- * after, so the server loads each model once per round instead of once per document. Requests of
- * someone waiting for the result go first. An "analyse" request (workflow action) for a document
- * that waits or is being read changes that job instead of being lost.
+ * model run on the same server and the server cannot keep both loaded, the processing reads the
+ * waiting documents first and analyses them after, so the server loads each model once per round
+ * instead of once per document. Ollama tells through GET /api/ps whether it kept the vision model
+ * loaded during an analysis. Requests of someone waiting for the result go first. An "analyse"
+ * request (workflow action) for a document that waits or is being read changes that job instead of
+ * being lost.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { analysisJson, createHarness, type Harness } from '../helpers/appHarness.js';
@@ -27,11 +29,16 @@ const MARKER = 'Prompt of the workflow Later-7731';
 
 /**
  * Paperless-ngx mode with the analysis on the mock's Ollama API and the vision OCR on `visionUrl`
- * (default: the same server, so OCR and analysis take turns). `onVision` runs for every page
- * request, with its number (1, 2 …).
+ * (default: the same server, so OCR and analysis may take turns). `onVision` runs for every page
+ * request, with its number (1, 2 …). `ollama`: what GET /api/ps answers. `swaps` (default): Ollama
+ * holds one model at a time; a first document (9), read and analysed in one go, shows that, then the
+ * requests are forgotten. `keepsBoth`: both models stay loaded.
  */
-async function harness(opts: { visionUrl?: (llmUrl: string) => string; onVision?: (n: number) => void } = {}): Promise<Harness> {
+async function harness(
+  opts: { visionUrl?: (llmUrl: string) => string; onVision?: (n: number) => void; ollama?: 'swaps' | 'keepsBoth' } = {},
+): Promise<Harness> {
   h = await createHarness({ aiProvider: 'ollama', config: { processing: { concurrency: 1 } } });
+  h.llm.opts.ollamaLoaded = opts.ollama === 'keepsBoth' ? 'all' : 'last';
   h.ctx.config.update({
     ocr: { enabled: true, mode: 'always', engine: 'vision', vision: { provider: 'ollama', url: (opts.visionUrl ?? ((u) => u))(h.llm.url), model: VISION } },
   });
@@ -44,9 +51,27 @@ async function harness(opts: { visionUrl?: (llmUrl: string) => string; onVision?
     }
     return analysisJson({ title: 'Stromrechnung', correspondent: 'Stadtwerke Musterstadt', tags: ['Rechnung'] });
   });
-  for (const id of [1, 2, 3]) h.paperless.addDocument({ id, title: `scan-${id}.pdf`, content: '', file: { data: makePdf([['x']]), contentType: 'application/pdf' } });
+  for (const id of [1, 2, 3]) addScan(h, id);
+  if (!opts.visionUrl && opts.ollama !== 'keepsBoth') {
+    // The first document is read and analysed in one go; Ollama then shows that it unloaded the vision model.
+    const hh = h;
+    addScan(hh, 9);
+    hh.engine.enqueue(9, { source: 'scan' });
+    await hh.engine.drain(20_000);
+    await expect.poll(() => hh.engine.status().rounds, { timeout: 5000 }).not.toBeNull();
+    expect(sequence(hh)).toBe('VA');
+    hh.llm.clearRequests();
+    pages = 0;
+  }
   return h;
 }
+
+function addScan(hh: Harness, id: number): void {
+  hh.paperless.addDocument({ id, title: `scan-${id}.pdf`, content: '', file: { data: makePdf([['x']]), contentType: 'application/pdf' } });
+}
+
+/** How often Paperless-AI asked Ollama which models it holds. */
+const psRequests = (hh: Harness) => hh.llm.requests.filter((r) => r.path === '/api/ps').length;
 
 /** The model of each chat request, in order: "V" for the vision model (OCR), "A" for the analysis. */
 const sequence = (hh: Harness) =>
@@ -128,6 +153,64 @@ describe('OCR and analysis in rounds (#1103)', () => {
     hh.engine.resume();
     await hh.engine.drain(20_000);
     expect(sequence(hh)).toBe('VAVAVA');
+  }, 30_000);
+
+  it('reads and analyses each document in one go while Ollama keeps both models loaded', async () => {
+    const hh = await harness({ ollama: 'keepsBoth' });
+    hh.engine.pause();
+    for (const id of [1, 2, 3]) hh.engine.enqueue(id, { source: 'scan' });
+    hh.engine.resume();
+    await hh.engine.drain(20_000);
+    expect(sequence(hh)).toBe('VAVAVA');
+    expect(psRequests(hh)).toBeGreaterThan(0);
+    expect(hh.engine.status().rounds).toBeNull();
+  }, 30_000);
+
+  it('switches to rounds once Ollama unloads a model, and back once it keeps both again', async () => {
+    const hh = await harness({ ollama: 'keepsBoth' });
+    for (const id of [4, 5, 6, 7]) addScan(hh, id);
+    hh.engine.enqueue(1, { source: 'scan' });
+    await hh.engine.drain(20_000);
+    expect(hh.engine.status().rounds).toBeNull();
+
+    // Another model took the memory: Ollama now unloads the vision model for the analysis.
+    hh.llm.opts.ollamaLoaded = 'last';
+    hh.engine.enqueue(2, { source: 'scan' });
+    await hh.engine.drain(20_000);
+    await expect.poll(() => hh.engine.status().rounds, { timeout: 5000 }).not.toBeNull();
+    hh.engine.pause();
+    for (const id of [3, 4, 5]) hh.engine.enqueue(id, { source: 'scan' });
+    hh.engine.resume();
+    await hh.engine.drain(20_000);
+    expect(sequence(hh)).toBe('VAVAVVVAAA');
+
+    // Memory again for both: the first analysis of the next round sees it, the rest goes one by one.
+    hh.llm.opts.ollamaLoaded = 'all';
+    hh.engine.pause();
+    for (const id of [6, 7]) hh.engine.enqueue(id, { source: 'scan' });
+    hh.engine.resume();
+    await hh.engine.drain(20_000);
+    await expect.poll(() => hh.engine.status().rounds, { timeout: 5000 }).toBeNull();
+    expect(sequence(hh)).toBe('VAVAVVVAAAVVAA');
+    for (const id of [1, 2, 3, 4, 5, 6, 7]) expect(hh.ctx.repos.documents.get(id)?.status).toBe('processed');
+  }, 30_000);
+
+  it('works in rounds on a shared OpenAI-compatible server, which cannot tell what it holds', async () => {
+    h = await createHarness({ aiProvider: 'custom', config: { processing: { concurrency: 1 } } });
+    const hh = h;
+    hh.ctx.config.update({
+      ocr: { enabled: true, mode: 'always', engine: 'vision', vision: { provider: 'openai', url: hh.llm.openaiUrl, model: VISION } },
+    });
+    hh.llm.reply((req: ChatRequestInfo) =>
+      req.body.model === VISION ? 'Rechnung Nr. 4711 der Stadtwerke Musterstadt über 106,72 EUR' : analysisJson({ title: 'Stromrechnung' }),
+    );
+    for (const id of [1, 2, 3]) addScan(hh, id);
+    hh.engine.pause();
+    for (const id of [1, 2, 3]) hh.engine.enqueue(id, { source: 'scan' });
+    hh.engine.resume();
+    await hh.engine.drain(20_000);
+    expect(sequence(hh)).toBe('VVVAAA');
+    expect(psRequests(hh)).toBe(0);
   }, 30_000);
 
   it('does a manual analysis at once, before the rest of the round', async () => {
