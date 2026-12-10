@@ -26,7 +26,7 @@ export interface RenderedPage {
 /**
  * Characters of a page's own text that can be read and searched: without white space, control
  * characters, private-use code points and U+FFFD. Some PDF producers embed fonts without a usable
- * ToUnicode map, so the text layer of a digital page comes out as private-use glyph codes (U+E000…) –
+ * ToUnicode map, so the text layer of a digital page comes out as private-use glyph codes (U+E000…):
  * as many characters as real text, but nothing that can be found. Such a page counts as one without
  * text and gets the OCR text layer.
  */
