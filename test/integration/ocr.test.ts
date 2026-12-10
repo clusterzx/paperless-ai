@@ -242,7 +242,7 @@ describe('OCR page API', () => {
     expect((await get('/api/ocr/documents?filter=all')).items.every((i: { job: unknown }) => i.job === null)).toBe(true);
   });
 
-  it('runs only the OCR with analyze: false – no AI analysis, not picked up by a later scan', async () => {
+  it('runs only the OCR with analyze false, without an AI analysis and not picked up by a later scan', async () => {
     const hh = await harness({ config: { ocr: { enabled: true, mode: 'manual' } } });
     hh.paperless.addDocument({ id: 2, title: 'garbled.pdf', content: GARBAGE });
     const headers = hh.apiKeyHeaders();

@@ -740,7 +740,7 @@ describe('webhook', () => {
     expect(hh.paperless.docs.get(7)!.title).toBe('AI title');
   });
 
-  it('runs only the OCR when asked – with the flags as strings, as Paperless-ngx sends them', async () => {
+  it('runs only the OCR when asked, with the flags as strings as Paperless-ngx sends them', async () => {
     const hh = await harness({ config: { ocr: { enabled: true, mode: 'manual' } } });
     hh.paperless.addDocument({ id: 8, title: 'scan.pdf', content: 'l1 | ; ~ ¬' });
     const res = await hh.inject({

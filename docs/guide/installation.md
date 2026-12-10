@@ -98,7 +98,7 @@ Without it, new documents are picked up by the scheduled scan. To process them a
 2. Action **Webhook**: URL `http://paperless-ai:3000/api/webhook/document`, *Use parameters for webhook body*, parameter `url` = `{{ doc_url }}` (older Paperless-ngx versions write placeholders with single braces: `{doc_url}`; if the placeholder arrives unreplaced, Paperless-AI answers 400 and its log says so)
 3. Header `x-api-key: <API key from Settings → API & webhooks>`
 
-Optional parameters: `ocr` = `true` reads the document with OCR before the analysis (whatever *When should OCR run?* says); together with `analyze` = `false` only the OCR runs and the metadata stay as they are – for example in a second workflow, filtered to senders whose digital PDFs have an unreadable text layer. `ocr` answers 409 while OCR is turned off.
+Optional parameters: `ocr` = `true` reads the document with OCR before the analysis (whatever *When should OCR run?* says); together with `analyze` = `false` only the OCR runs and the metadata stay as they are, for example in a second workflow, filtered to senders whose digital PDFs have an unreadable text layer. `ocr` answers 409 while OCR is turned off.
 
 ## Behind a reverse proxy
 

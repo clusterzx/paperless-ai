@@ -142,8 +142,8 @@ const de: Record<string, string> = {
     'Die Dokumente werden mit {engine} gelesen und ihr Text ersetzt (lässt sich rückgängig machen).',
   'The documents are read with {engine}.': 'Die Dokumente werden mit {engine} gelesen.',
   'Then run the AI analysis': 'Danach die KI-Analyse ausführen',
-  'Title, tags, correspondent, … – off: only the text is read, the metadata stay as they are.':
-    'Titel, Tags, Korrespondent … – aus: nur der Text wird gelesen, die Metadaten bleiben, wie sie sind.',
+  'Title, tags, correspondent and the other metadata. Off: only the text is read, the metadata stay as they are.':
+    'Titel, Tags, Korrespondent und die übrigen Metadaten. Aus: Nur der Text wird gelesen, die Metadaten bleiben, wie sie sind.',
   // Only used after "with" / "mit" (dative).
   'the vision model {model}|after "with"': 'dem Vision-Modell {model}',
   'the vision model|after "with"': 'dem Vision-Modell',

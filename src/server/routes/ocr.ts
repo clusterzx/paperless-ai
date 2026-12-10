@@ -118,7 +118,7 @@ export const ocrRoutes =
       {
         schema: {
           description:
-            'Read documents with OCR. Afterwards they run through the AI analysis (title, tags, correspondent, …) – `analyze: false`: only the OCR, the metadata stay as they are.',
+            'Read documents with OCR. Afterwards they run through the AI analysis (title, tags, correspondent, …); with `analyze: false` only the OCR runs and the metadata stay as they are.',
           body: z.object({
             ids: z.array(z.number().int().positive()).max(MAX_BATCH).optional(),
             filter: z.enum(FILTERS).optional(),

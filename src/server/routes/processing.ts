@@ -217,8 +217,8 @@ export const processingRoutes =
           throw badRequest(problem);
         }
         if (!ctx.isConfigured()) return reply.code(409).send({ error: 'Paperless-AI is not configured yet' });
-        if (b.analyze === false && !b.ocr) throw badRequest('"analyze": false only together with "ocr": true – without OCR there is nothing left to do');
-        if (b.ocr && !ctx.cfg.ocr.enabled) throw new HttpProblem(409, 'OCR is disabled – enable it in Settings → OCR');
+        if (b.analyze === false && !b.ocr) throw badRequest('"analyze": false only together with "ocr": true: without OCR there is nothing left to do');
+        if (b.ocr && !ctx.cfg.ocr.enabled) throw new HttpProblem(409, 'OCR is disabled: enable it in Settings → OCR');
         // The analysis writes with the system scope – only a document the caller may change.
         if (!(await editableIds(req.access!, [id])).length) throw new HttpProblem(404, `Document ${id} not found`);
         const accepted = engine.enqueue(id, {

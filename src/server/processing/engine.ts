@@ -55,7 +55,7 @@ const NO_TEXT_AFTER_OCR = 'No text found, not even with OCR';
 /** Intake option: stored and read, but not analysed (until someone asks for it). */
 export const ANALYSIS_SKIPPED_REASON = 'Not analysed (intake option)';
 /** OCR requested without the AI analysis (`analyze: false` on the OCR API or the webhook). */
-export const OCR_ONLY_REASON = 'Read with OCR – not analysed (on request)';
+export const OCR_ONLY_REASON = 'Read with OCR, not analysed (on request)';
 /** Imported from Paperless-ngx with its metadata (new ids, no AI analysis chosen). */
 export const IMPORTED_REASON = 'Imported from Paperless-ngx – not analysed';
 

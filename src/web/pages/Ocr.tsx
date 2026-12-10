@@ -680,7 +680,7 @@ function AnalyzeChoice({ onChange }: { onChange: (analyze: boolean) => void }) {
         onChange(v);
       }}
       label={t('Then run the AI analysis')}
-      description={t('Title, tags, correspondent, … – off: only the text is read, the metadata stay as they are.')}
+      description={t('Title, tags, correspondent and the other metadata. Off: only the text is read, the metadata stay as they are.')}
     />
   );
 }
