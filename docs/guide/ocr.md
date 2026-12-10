@@ -7,7 +7,7 @@
 - **No text or poor text** (recommended): before the AI analysis, documents without text or with garbled text (text-quality score below 50) are read with OCR.
 - **Only documents without text**: for archives where Paperless' own OCR is fine.
 - **Every document**: best text for every document, costs time per document.
-- **Manual**: only from the *OCR* page or the API (`POST /api/ocr/run`). The documents are analyzed by the AI afterwards.
+- **Manual**: only from the *OCR* page or the API (`POST /api/ocr/run`). The documents are analyzed by the AI afterwards – with `"analyze": false` in the request only the OCR runs, and title, tags and the other metadata stay as they are.
 
 The OCR text replaces the text in Paperless only when its text-quality score is higher than that of the existing text – a clean text layer of a digital PDF or well-read print is never replaced by a weaker OCR result (e.g. of handwriting); the AI then analyses the existing text, too. On the *OCR* page you can compare both texts and save the OCR text anyway.
 
@@ -61,6 +61,7 @@ The endpoint is the address at which Paperless-ngx reaches Paperless-AI (here: t
 - **Availability:** while Paperless-AI cannot be reached, Paperless-ngx cannot consume scans – it stops with an error instead of storing a document without text (try again from its file tasks). When the OCR itself fails, Paperless-ngx gets the file without text, and Paperless-AI's own OCR (*When should OCR run?*) can read the document once it has arrived.
 - **Not read twice:** a document whose text came from the OCR API server is not read again by Paperless-AI, also not in the mode *Every document*.
 - **Existing documents:** the remote OCR covers new documents; for the existing ones use the *OCR* page or *When should OCR run?*.
+- **Digital PDFs with a broken text layer** (e.g. text made of private-use characters that no search finds): Paperless-ngx considers them digital and does not send them. Let Paperless-AI read them instead – once with `POST /api/ocr/run` and `{"ids": […], "analyze": false}`, and for new ones from the same senders with a Paperless-ngx workflow (trigger *Document Added*, filtered by correspondent or filename) whose webhook has the parameters `ocr` = `true` and `analyze` = `false` (see [Instant processing](installation.md#instant-processing-with-a-paperless-ngx-workflow)). The API key then needs permission to change documents, not just the OCR API.
 
 ### Other apps
 

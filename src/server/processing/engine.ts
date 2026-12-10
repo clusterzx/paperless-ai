@@ -54,6 +54,8 @@ export const NO_TEXT_REASON = 'No text content (OCR not finished or failed)';
 const NO_TEXT_AFTER_OCR = 'No text found, not even with OCR';
 /** Intake option: stored and read, but not analysed (until someone asks for it). */
 export const ANALYSIS_SKIPPED_REASON = 'Not analysed (intake option)';
+/** OCR requested without the AI analysis (`analyze: false` on the OCR API or the webhook). */
+export const OCR_ONLY_REASON = 'Read with OCR – not analysed (on request)';
 /** Imported from Paperless-ngx with its metadata (new ids, no AI analysis chosen). */
 export const IMPORTED_REASON = 'Imported from Paperless-ngx – not analysed';
 
@@ -393,7 +395,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       case 'skipped':
         // Without text before automatic OCR was enabled: now it can be read.
         if (state.reason === NO_TEXT_REASON && this.ocrAutomatic()) return true;
-        return state.reason !== 'reverted' && state.reason !== ANALYSIS_SKIPPED_REASON && state.reason !== IMPORTED_REASON && changed;
+        return state.reason !== 'reverted' && state.reason !== ANALYSIS_SKIPPED_REASON && state.reason !== OCR_ONLY_REASON && state.reason !== IMPORTED_REASON && changed;
       default:
         return true;
     }
@@ -698,8 +700,9 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       if (job.analyze === false) {
         // A new version of an analysed document keeps its analysis; new documents wait for one.
         if (repo.get(documentId)?.status === 'processed') repo.markProcessed(documentId, doc.title, doc.modified ?? null);
-        else repo.markSkipped(documentId, doc.title, ANALYSIS_SKIPPED_REASON, doc.modified ?? null);
-        log.info(`Document ${documentId} stored without AI analysis (intake option)`);
+        else repo.markSkipped(documentId, doc.title, job.ocr ? OCR_ONLY_REASON : ANALYSIS_SKIPPED_REASON, doc.modified ?? null);
+        if (ocrError) log.warn(`Document ${documentId}: OCR failed, the text from Paperless stays (no AI analysis requested)`);
+        else log.info(`Document ${documentId} stored without AI analysis (${job.ocr ? 'OCR only, on request' : 'intake option'})`);
         return 'skipped';
       }
       if (content.trim().length < 10) {

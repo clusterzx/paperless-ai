@@ -138,10 +138,12 @@ const de: Record<string, string> = {
   'OCR result': 'OCR-Ergebnis',
   '(no text)': '(kein Text)',
   'Read {n} document(s) with OCR?': '{n} Dokument(e) mit OCR lesen?',
-  'The documents are read with {engine} and their text is replaced (can be reverted). Afterwards they run through the AI analysis again (title, tags, correspondent, …).':
-    'Die Dokumente werden mit {engine} gelesen und ihr Text ersetzt (lässt sich rückgängig machen). Danach durchlaufen sie erneut die KI-Analyse (Titel, Tags, Korrespondent …).',
-  'The documents are read with {engine}. Afterwards they run through the AI analysis again (title, tags, correspondent, …).':
-    'Die Dokumente werden mit {engine} gelesen. Danach durchlaufen sie erneut die KI-Analyse (Titel, Tags, Korrespondent …).',
+  'The documents are read with {engine} and their text is replaced (can be reverted).':
+    'Die Dokumente werden mit {engine} gelesen und ihr Text ersetzt (lässt sich rückgängig machen).',
+  'The documents are read with {engine}.': 'Die Dokumente werden mit {engine} gelesen.',
+  'Then run the AI analysis': 'Danach die KI-Analyse ausführen',
+  'Title, tags, correspondent, … – off: only the text is read, the metadata stay as they are.':
+    'Titel, Tags, Korrespondent … – aus: nur der Text wird gelesen, die Metadaten bleiben, wie sie sind.',
   // Only used after "with" / "mit" (dative).
   'the vision model {model}|after "with"': 'dem Vision-Modell {model}',
   'the vision model|after "with"': 'dem Vision-Modell',
