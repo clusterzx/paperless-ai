@@ -15,6 +15,7 @@ import { describeError, HttpError } from '../util/http.js';
 import { PaperlessError } from '../paperless/client.js';
 import { logger } from '../logger.js';
 import type { OcrService } from '../ocr/service.js';
+import { ocrInRounds } from '../ocr/vision.js';
 import { analyzeContent } from './analyzer.js';
 import { applyPlannedUpdate, planAutomaticUpdate } from './applier.js';
 import { planAnalysis, planFromAction, type AnalysisPlan } from '../workflows/analysis.js';
@@ -58,7 +59,23 @@ export const IMPORTED_REASON = 'Imported from Paperless-ngx – not analysed';
 
 interface Job extends EnqueueOptions {
   documentId: number;
+  /** How far the job got: past the decision about the OCR, or in the analysis. Later requests for that step change nothing. */
+  step?: 'ocr' | 'analysis';
+  /** Someone waits for the result (manual review, the API): never waits for a round of OCR (#1103). */
+  priority?: boolean;
 }
+
+/** What the steps before the analysis found: the document and the text the AI gets. */
+interface Prepared {
+  doc: ArchiveDocument;
+  content: string;
+}
+
+/** A piece of work: a document in one go, only reading it (a round of OCR), or only analysing it. */
+type Work = { kind: 'full' | 'read'; job: Job } | { kind: 'analyse'; job: Job; prepared: Prepared };
+
+/** Requests of someone who waits for the result: they go first and never wait for a round of OCR (#1103). */
+const INTERACTIVE_SOURCES = new Set<EnqueueOptions['source']>(['manual', 'api']);
 
 /** `deferred`: the AI provider rate-limited the request – the document goes back into the queue. */
 export type JobOutcome = 'processed' | 'unchanged' | 'skipped' | 'failed' | 'deferred';
@@ -86,6 +103,12 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
   private readonly active = new Map<number, ProcessingJob>();
   /** The jobs behind `active` (they carry the OCR request). */
   private readonly running = new Map<number, Job>();
+  /** What the active jobs do: everything, only the reading, or only the analysis. */
+  private readonly kinds = new Map<number, Work['kind']>();
+  /** Read in a round of OCR, waiting for the analysis phase (#1103). */
+  private readonly parked: { job: Job; prepared: Prepared }[] = [];
+  /** The phase of the rounds: reading the waiting documents, or analysing the documents read. */
+  private phase: 'ocr' | 'analysis' = 'ocr';
   private cron: Cron | null = null;
   private scanning: Promise<number> | null = null;
   private paused = false;
@@ -129,6 +152,9 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     this.cooldownTimer = null;
     this.queue.length = 0;
     this.queued.clear();
+    // Read but not analysed: the OCR text is stored, the next scan analyses them without reading again.
+    this.parked.length = 0;
+    this.phase = 'ocr';
     const deadline = Date.now() + 15_000;
     while (this.active.size && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
   }
@@ -191,7 +217,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       automatic: this.ctx.cfg.processing.automatic,
       scanning: this.scanning !== null,
       current,
-      queued: this.queue.length,
+      queued: this.queue.length + this.parked.length,
       lastScanAt: this.lastScanAt,
       nextScanAt: this.cron?.nextRun()?.getTime() ?? null,
       lastError: this.lastError,
@@ -200,7 +226,15 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       lastProcessed: last ? { documentId: last.id, title: last.title, processedAt: last.processed_at ?? last.updated_at } : null,
       processedToday: this.ctx.repos.documents.processedSince(startOfDay.getTime(), libs),
       counts: this.ctx.repos.documents.counts(libs),
+      rounds: this.inRounds()
+        ? { phase: this.phase, waitingForOcr: this.queue.length, waitingForAnalysis: this.parked.length }
+        : null,
     };
+  }
+
+  /** The OCR and the analysis take turns on one model server: read first, then analyse (#1103). */
+  private inRounds(): boolean {
+    return this.ocr !== null && ocrInRounds(this.ctx.cfg);
   }
 
   /** Look for documents that need processing and queue them. Returns the number of queued documents. */
@@ -343,17 +377,24 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
   ocrJobs(): { queued: Set<number>; running: Set<number> } {
     return {
       queued: new Set(this.queue.filter((j) => j.ocr).map((j) => j.documentId)),
-      running: new Set([...this.running.values()].filter((j) => j.ocr).map((j) => j.documentId)),
+      running: new Set(
+        [...this.running.values(), ...this.parked.map((p) => p.job)].filter((j) => j.ocr).map((j) => j.documentId),
+      ),
     };
   }
 
-  /** Queue a document. Returns false if it is already queued or being processed. */
+  /**
+   * Queue a document. Returns false if it is already queued, read and waiting for the analysis, or
+   * being processed: the request then changes that job instead of being dropped (see `upgrade`).
+   */
   enqueue(documentId: number, opts: EnqueueOptions): boolean {
-    if (this.active.has(documentId)) return false;
-    if (this.queued.has(documentId)) {
-      // Already waiting: an OCR request upgrades the queued job instead of being dropped.
-      const job = this.queue.find((j) => j.documentId === documentId);
-      if (job && opts.ocr && !job.ocr) Object.assign(job, { ocr: true, force: true, source: opts.source });
+    const waiting =
+      this.running.get(documentId) ??
+      (this.queued.has(documentId) ? this.queue.find((j) => j.documentId === documentId) : undefined) ??
+      this.parked.find((p) => p.job.documentId === documentId)?.job;
+    if (waiting || this.active.has(documentId)) {
+      if (waiting) this.upgrade(waiting, opts);
+      queueMicrotask(() => this.pump());
       return false;
     }
     this.queue.push({ documentId, ...opts });
@@ -362,8 +403,24 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     return true;
   }
 
+  /**
+   * A request for a document that waits or is being processed. An OCR request before the reading
+   * makes the job read it; an analysis request (the "analyse" action of a workflow) before the
+   * analysis makes the job analyse it that way, also when a workflow or the intake option had
+   * skipped the analysis. A request that comes later changes nothing: the document is being read or
+   * analysed already (and an "after the analysis" workflow does not analyse it over and over).
+   */
+  private upgrade(job: Job, opts: EnqueueOptions): void {
+    if (opts.ocr && !job.ocr && !job.step) Object.assign(job, { ocr: true, force: true, source: opts.source });
+    if (opts.analysis && job.step !== 'analysis') {
+      Object.assign(job, { analysis: opts.analysis, force: true, analyze: undefined });
+      log.info(`Document ${job.documentId}: analysis of the workflow "${opts.analysis.workflow}" taken over by the waiting job`);
+    }
+    if (INTERACTIVE_SOURCES.has(opts.source)) job.priority = true;
+  }
+
   get queueLength(): number {
-    return this.queue.length;
+    return this.queue.length + this.parked.length;
   }
 
   /**
@@ -371,7 +428,8 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
    * being processed. The search index takes them once the AI is done, not twice (#1096).
    */
   pendingDocuments(): Set<number> {
-    return new Set([...(this.paused ? [] : this.queued), ...this.active.keys()]);
+    const waiting = this.paused ? [] : [...this.queued, ...this.parked.map((p) => p.job.documentId)];
+    return new Set([...waiting, ...this.active.keys()]);
   }
 
   private pump(): void {
@@ -386,32 +444,110 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       return;
     }
     const limit = this.ctx.cfg.processing.concurrency;
-    while (this.active.size < limit && this.queue.length) {
-      const job = this.queue.shift()!;
-      this.queued.delete(job.documentId);
-      const info: ProcessingJob = { documentId: job.documentId, title: null, source: job.source, startedAt: Date.now(), stage: 'loading' };
-      this.active.set(job.documentId, info);
-      this.running.set(job.documentId, job);
-      void this.run(job, info)
-        .then((outcome) => {
-          if (outcome === 'deferred') {
-            // Back to the front of the queue – it is retried after the pause, without counting an attempt.
-            if (!this.queued.has(job.documentId)) {
-              this.queue.unshift(job);
-              this.queued.add(job.documentId);
-            }
-            return;
-          }
-          if (outcome !== 'failed') this.rateLimitStreak = 0;
-          this.emit('job', job.documentId, outcome);
-        })
-        .finally(() => {
-          this.active.delete(job.documentId);
-          this.running.delete(job.documentId);
-          if (!this.active.size && !this.queue.length) this.onIdle();
-          this.pump();
-        });
+    while (this.active.size < limit) {
+      const work = this.nextWork();
+      if (!work) break;
+      this.begin(work);
     }
+  }
+
+  /**
+   * The next piece of work. Normally each document is read and analysed in one go. In rounds
+   * (#1103) every waiting document is read first, also those that arrive meanwhile, and then all of
+   * them are analysed, so that the model server loads each model once per round instead of once
+   * per document. Requests of someone who waits for the result go first, in one go.
+   */
+  private nextWork(): Work | null {
+    const take = (i: number): Job => {
+      const [job] = this.queue.splice(i, 1);
+      this.queued.delete(job.documentId);
+      return job;
+    };
+    const analyse = (i: number): Work => {
+      const [p] = this.parked.splice(i, 1);
+      return { kind: 'analyse', job: p.job, prepared: p.prepared };
+    };
+    if (!this.inRounds()) {
+      // Read in a round before the settings changed: analyse those first.
+      if (this.parked.length) return analyse(0);
+      return this.queue.length ? { kind: 'full', job: take(0) } : null;
+    }
+    const urgent = (j: Job) => Boolean(j.priority) || INTERACTIVE_SOURCES.has(j.source);
+    const urgentRead = this.parked.findIndex((p) => urgent(p.job));
+    if (urgentRead >= 0) return analyse(urgentRead);
+    const urgentQueued = this.queue.findIndex(urgent);
+    if (urgentQueued >= 0) return { kind: 'full', job: take(urgentQueued) };
+    if (this.phase === 'ocr') {
+      if (this.queue.length) return { kind: 'read', job: take(0) };
+      // The round of OCR ends when its last document is read.
+      if (this.busyWith('read') || !this.parked.length) return null;
+      this.phase = 'analysis';
+      log.info(
+        `Read ${this.parked.length} document(s): analysing them now, then reading the next ones (OCR and analysis take turns on one model server)`,
+      );
+    }
+    if (this.parked.length) return analyse(0);
+    if (this.busyWith('analyse')) return null;
+    this.phase = 'ocr';
+    return this.queue.length ? { kind: 'read', job: take(0) } : null;
+  }
+
+  private busyWith(kind: Work['kind']): boolean {
+    for (const k of this.kinds.values()) if (k === kind) return true;
+    return false;
+  }
+
+  private begin(work: Work): void {
+    const { job } = work;
+    const id = job.documentId;
+    const info: ProcessingJob = {
+      documentId: id,
+      title: work.kind === 'analyse' ? (work.prepared.doc.title ?? null) : null,
+      source: job.source,
+      startedAt: Date.now(),
+      stage: work.kind === 'analyse' ? 'analyzing' : 'loading',
+    };
+    this.active.set(id, info);
+    this.running.set(id, job);
+    this.kinds.set(id, work.kind);
+    const task: Promise<JobOutcome | 'read'> =
+      work.kind === 'analyse'
+        ? this.analyse(job, info, work.prepared, true)
+        : work.kind === 'read'
+          ? this.prepare(job, info).then((r) => (typeof r === 'string' ? r : this.park(job, r)))
+          : this.run(job, info);
+    void task
+      .then((outcome) => {
+        if (outcome === 'read') return;
+        if (outcome === 'deferred') {
+          // Retried after the pause, without counting an attempt: a document read already waits
+          // for the analysis again, any other goes back to the front of the queue.
+          if (this.stopped) return;
+          if (work.kind === 'analyse') {
+            job.step = 'ocr';
+            this.parked.unshift({ job, prepared: work.prepared });
+          } else if (!this.queued.has(id)) {
+            this.queue.unshift(job);
+            this.queued.add(id);
+          }
+          return;
+        }
+        if (outcome !== 'failed') this.rateLimitStreak = 0;
+        this.emit('job', id, outcome);
+      })
+      .finally(() => {
+        this.active.delete(id);
+        this.running.delete(id);
+        this.kinds.delete(id);
+        if (!this.active.size && !this.queue.length && !this.parked.length) this.onIdle();
+        this.pump();
+      });
+  }
+
+  /** Read in a round of OCR: the document waits for the analysis phase (#1103). */
+  private park(job: Job, prepared: Prepared): 'read' {
+    if (!this.stopped) this.parked.push({ job, prepared });
+    return 'read';
   }
 
   private onIdle(): void {
@@ -435,11 +571,21 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     }
   }
 
-  /** Process a single document. Never throws. */
+  /** Process a single document: read it if needed, then analyse it. Never throws. */
   async run(job: Job, info?: ProcessingJob): Promise<JobOutcome> {
+    const prepared = await this.prepare(job, info);
+    return typeof prepared === 'string' ? prepared : this.analyse(job, info, prepared, false);
+  }
+
+  /**
+   * Everything before the analysis: the workflows of a new document, the checks and the OCR. Ends
+   * with an outcome (skipped, failed …) or with the document and the text the AI is to get. Never throws.
+   */
+  private async prepare(job: Job, info?: ProcessingJob): Promise<JobOutcome | Prepared> {
     const { documentId } = job;
     const repo = this.ctx.repos.documents;
     let doc: ArchiveDocument | undefined;
+    job.step = undefined;
     try {
       // A new document: its document.added workflows may move it or skip the analysis first.
       if (this.workflows && job.source === 'ingest') {
@@ -472,6 +618,8 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       let content = doc.content ?? '';
       let ocrTried = false;
       let ocrError: string | null = null;
+      // From here on an OCR request changes nothing: the document is read now or not at all.
+      job.step = 'ocr';
       if (this.ocr && (job.ocr || this.ocr.autoNeeded(doc))) {
         // OCR first, so the AI sees the text it produces.
         ocrTried = true;
@@ -515,6 +663,28 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
         log.info(`Skipping document ${documentId}: ${reason.toLowerCase()}`);
         return 'skipped';
       }
+      return { doc, content };
+    } catch (err) {
+      return this.failed(documentId, doc, err);
+    }
+  }
+
+  /**
+   * The AI analysis of a prepared document. `again`: it was read in a round of OCR (#1103) and
+   * waited since: it is loaded again, someone may have changed it meanwhile. Never throws.
+   */
+  private async analyse(job: Job, info: ProcessingJob | undefined, prepared: Prepared, again: boolean): Promise<JobOutcome> {
+    const { documentId } = job;
+    const repo = this.ctx.repos.documents;
+    const { content } = prepared;
+    let doc = prepared.doc;
+    // From here on an analysis request changes nothing: the document is being analysed.
+    job.step = 'analysis';
+    try {
+      if (again) {
+        doc = await this.ctx.backend().getDocument(documentId);
+        if (info) info.title = doc.title;
+      }
       if (info) info.stage = 'analyzing';
       // A prompt sent with the request (webhook, API) wins; then the "analyze" action that queued the
       // job; otherwise the workflows before the analysis (prompt rules).
@@ -557,28 +727,33 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       );
       return 'processed';
     } catch (err) {
-      if (err instanceof AiError && err.rateLimited) {
-        const pause = this.startCooldown(err.info.retryAfterMs, 'rate_limit');
-        log.warn(`The AI provider rate-limited the request for document ${documentId} – pausing processing for ${Math.round(pause / 1000)}s`);
-        return 'deferred';
-      }
-      // Not the document's fault: the AI provider or Paperless-ngx cannot be reached. Every document
-      // would fail the same way and lose an attempt, so the queue waits instead (#1091).
-      const unreachable = unreachableService(err);
-      if (unreachable) {
-        const pause = this.startCooldown(unreachable.retryAfterMs, unreachable.reason);
-        log.warn(
-          `${unreachable.reason === 'ai_unavailable' ? 'The AI provider' : 'Paperless-ngx'} cannot be reached (${describeError(err)}): ` +
-            `pausing processing for ${Math.round(pause / 1000)}s, document ${documentId} stays queued`,
-        );
-        return 'deferred';
-      }
-      const reason = describeError(err);
-      const attempts = repo.markFailed(documentId, doc?.title ?? null, reason, doc?.modified ?? null);
-      log.error(`Processing document ${documentId} failed (attempt ${attempts}/${this.ctx.cfg.processing.maxAttempts}): ${reason}`);
-      this.lastError = `Document ${documentId}: ${reason}`;
-      return 'failed';
+      return this.failed(documentId, doc, err);
     }
+  }
+
+  /** The outcome of an error: a pause when the AI provider or the archive cannot serve, else a failed attempt. */
+  private failed(documentId: number, doc: ArchiveDocument | undefined, err: unknown): JobOutcome {
+    if (err instanceof AiError && err.rateLimited) {
+      const pause = this.startCooldown(err.info.retryAfterMs, 'rate_limit');
+      log.warn(`The AI provider rate-limited the request for document ${documentId} – pausing processing for ${Math.round(pause / 1000)}s`);
+      return 'deferred';
+    }
+    // Not the document's fault: the AI provider or Paperless-ngx cannot be reached. Every document
+    // would fail the same way and lose an attempt, so the queue waits instead (#1091).
+    const unreachable = unreachableService(err);
+    if (unreachable) {
+      const pause = this.startCooldown(unreachable.retryAfterMs, unreachable.reason);
+      log.warn(
+        `${unreachable.reason === 'ai_unavailable' ? 'The AI provider' : 'Paperless-ngx'} cannot be reached (${describeError(err)}): ` +
+          `pausing processing for ${Math.round(pause / 1000)}s, document ${documentId} stays queued`,
+      );
+      return 'deferred';
+    }
+    const reason = describeError(err);
+    const attempts = this.ctx.repos.documents.markFailed(documentId, doc?.title ?? null, reason, doc?.modified ?? null);
+    log.error(`Processing document ${documentId} failed (attempt ${attempts}/${this.ctx.cfg.processing.maxAttempts}): ${reason}`);
+    this.lastError = `Document ${documentId}: ${reason}`;
+    return 'failed';
   }
 
   private startCooldown(retryAfter: number | undefined, reason: NonNullable<ProcessingStatus['pauseReason']>): number {
@@ -594,7 +769,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
   /** Wait until the queue is empty (used by tests and the synchronous scan endpoint). */
   async drain(timeoutMs = 600_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
-    while ((this.queue.length || this.active.size) && Date.now() < deadline) {
+    while ((this.queue.length || this.active.size || this.parked.length) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 50));
     }
   }

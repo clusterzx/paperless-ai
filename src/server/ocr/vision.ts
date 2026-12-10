@@ -57,6 +57,34 @@ export function sharedOllamaContext(ai: AppConfig['ai'], v: VisionSettings): num
   return ollamaContextSize(ai);
 }
 
+/**
+ * The vision model of the OCR and a different analysis model run on the same server (host and port,
+ * Ollama or OpenAI-compatible, #1103). A server that cannot keep both in memory loads one of them
+ * for every document, so the processing reads the waiting documents first and analyses them after,
+ * in rounds. On different servers, or with the same model, nothing has to be loaded again.
+ */
+export function ocrInRounds(cfg: Pick<AppConfig, 'ai' | 'ocr'>): boolean {
+  const o = cfg.ocr;
+  if (!o.enabled || o.engine !== 'vision' || !o.vision.model.trim()) return false;
+  const ai = cfg.ai;
+  const analysis =
+    ai.provider === 'ollama'
+      ? { url: ai.ollama.url, model: ai.ollama.model }
+      : ai.provider === 'custom'
+        ? { url: ai.custom.baseUrl, model: ai.custom.model }
+        : null;
+  if (!analysis || analysis.model.trim() === o.vision.model.trim()) return false;
+  const host = (url: string): string | null => {
+    try {
+      return new URL(base(url)).host.toLowerCase() || null;
+    } catch {
+      return null;
+    }
+  };
+  const server = host(analysis.url);
+  return server !== null && server === host(o.vision.url);
+}
+
 /** The model ran out of memory on a page or gave no complete answer: a smaller image may work. */
 export class PageTooLargeError extends Error {}
 

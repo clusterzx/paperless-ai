@@ -19,6 +19,13 @@ const de: Record<string, string> = {
   '{n} docs': '{n} Dok.',
   Paused: 'Pausiert',
   'Analysing documents': 'Dokumente werden analysiert',
+  'Reading documents': 'Dokumente werden gelesen',
+  'The OCR and the analysis use different models on the same server: the waiting documents are read first and analysed afterwards, so that the server loads each model once per round.':
+    'OCR und Analyse nutzen verschiedene Modelle auf demselben Server: Die wartenden Dokumente werden erst gelesen und danach analysiert, damit der Server jedes Modell nur einmal pro Runde lädt.',
+  'Round: reading': 'Runde: lesen',
+  'Round: analysing': 'Runde: analysieren',
+  '{n} waiting for OCR': '{n} warten auf die OCR',
+  '{n} waiting for the analysis': '{n} warten auf die Analyse',
   'Waiting for the AI provider': 'Warte auf den KI-Anbieter',
   'Scanning the archive': 'Archiv wird durchsucht',
   'All caught up': 'Alles erledigt',
