@@ -19,6 +19,13 @@ const de: Record<string, string> = {
   '{n} docs': '{n} Dok.',
   Paused: 'Pausiert',
   'Analysing documents': 'Dokumente werden analysiert',
+  'Reading documents': 'Dokumente werden gelesen',
+  'The OCR and the analysis use different models on the same server, which cannot keep both loaded: the waiting documents are read first and analysed afterwards, so that the server loads each model once per round.':
+    'OCR und Analyse nutzen verschiedene Modelle auf demselben Server, der nicht beide geladen halten kann: Die wartenden Dokumente werden erst gelesen und danach analysiert, damit der Server jedes Modell nur einmal pro Runde lädt.',
+  'Round: reading': 'Runde: lesen',
+  'Round: analysing': 'Runde: analysieren',
+  '{n} waiting for OCR': '{n} warten auf die OCR',
+  '{n} waiting for the analysis': '{n} warten auf die Analyse',
   'Waiting for the AI provider': 'Warte auf den KI-Anbieter',
   'Scanning the archive': 'Archiv wird durchsucht',
   'All caught up': 'Alles erledigt',
@@ -131,10 +138,12 @@ const de: Record<string, string> = {
   'OCR result': 'OCR-Ergebnis',
   '(no text)': '(kein Text)',
   'Read {n} document(s) with OCR?': '{n} Dokument(e) mit OCR lesen?',
-  'The documents are read with {engine} and their text is replaced (can be reverted). Afterwards they run through the AI analysis again (title, tags, correspondent, …).':
-    'Die Dokumente werden mit {engine} gelesen und ihr Text ersetzt (lässt sich rückgängig machen). Danach durchlaufen sie erneut die KI-Analyse (Titel, Tags, Korrespondent …).',
-  'The documents are read with {engine}. Afterwards they run through the AI analysis again (title, tags, correspondent, …).':
-    'Die Dokumente werden mit {engine} gelesen. Danach durchlaufen sie erneut die KI-Analyse (Titel, Tags, Korrespondent …).',
+  'The documents are read with {engine} and their text is replaced (can be reverted).':
+    'Die Dokumente werden mit {engine} gelesen und ihr Text ersetzt (lässt sich rückgängig machen).',
+  'The documents are read with {engine}.': 'Die Dokumente werden mit {engine} gelesen.',
+  'Then run the AI analysis': 'Danach die KI-Analyse ausführen',
+  'Title, tags, correspondent and the other metadata. Off: only the text is read, the metadata stay as they are.':
+    'Titel, Tags, Korrespondent und die übrigen Metadaten. Aus: Nur der Text wird gelesen, die Metadaten bleiben, wie sie sind.',
   // Only used after "with" / "mit" (dative).
   'the vision model {model}|after "with"': 'dem Vision-Modell {model}',
   'the vision model|after "with"': 'dem Vision-Modell',

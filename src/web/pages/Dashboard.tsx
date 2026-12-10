@@ -182,7 +182,9 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
   const state = status.paused
     ? t('Paused')
     : status.current.length
-      ? t('Analysing documents')
+      ? status.rounds?.phase === 'ocr'
+        ? t('Reading documents')
+        : t('Analysing documents')
       : rateLimited
         ? status.pauseReason === 'archive_unavailable'
           ? t('Waiting for Paperless-ngx')
@@ -273,6 +275,20 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
             </li>
           ))}
         </ul>
+      )}
+
+      {status.rounds && (status.current.length > 0 || status.queued > 0) && (
+        // OCR and analysis take turns on one model server (#1103).
+        <div
+          className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted"
+          title={t(
+            'The OCR and the analysis use different models on the same server, which cannot keep both loaded: the waiting documents are read first and analysed afterwards, so that the server loads each model once per round.',
+          )}
+        >
+          <span className="font-medium text-fg">{status.rounds.phase === 'ocr' ? t('Round: reading') : t('Round: analysing')}</span>
+          <span>{t('{n} waiting for OCR', { n: status.rounds.waitingForOcr })}</span>
+          <span>{t('{n} waiting for the analysis', { n: status.rounds.waitingForAnalysis })}</span>
+        </div>
       )}
 
       <dl className="mt-auto grid grid-cols-2 gap-x-4 gap-y-3 pt-5 sm:grid-cols-4">

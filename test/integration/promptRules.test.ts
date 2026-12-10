@@ -255,6 +255,24 @@ describe('prompt rules', () => {
     const analysis = await hh.inject({ method: 'POST', url: '/api/documents/1/analyze', headers: { cookie } });
     expect(analysis.json().rule).toMatchObject({ name: 'School', promptName: 'Teaching material' });
     expect(requestsByDocument(hh).at(-1)!.system.startsWith(TEACHING)).toBe(true);
+    expect(requestsByDocument(hh).at(-1)!.properties).not.toContain('correspondent');
+
+    // The playground tests its own prompt with the settings of the rule (#1105) …
+    const playground = await hh.inject({
+      method: 'POST',
+      url: '/api/documents/1/analyze',
+      headers: { cookie },
+      payload: { prompt: 'Playground prompt', ruleSettings: true },
+    });
+    expect(playground.statusCode).toBe(200);
+    expect(playground.json().rule).toMatchObject({ name: 'School' });
+    expect(requestsByDocument(hh).at(-1)!.system.startsWith('Playground prompt')).toBe(true);
+    expect(requestsByDocument(hh).at(-1)!.properties).not.toContain('correspondent');
+    // … a prompt alone keeps the general settings (API clients, as before).
+    const plain = await hh.inject({ method: 'POST', url: '/api/documents/1/analyze', headers: { cookie }, payload: { prompt: 'Playground prompt' } });
+    expect(plain.json().rule).toBeNull();
+    expect(requestsByDocument(hh).at(-1)!.system.startsWith('Playground prompt')).toBe(true);
+    expect(requestsByDocument(hh).at(-1)!.properties).toContain('correspondent');
     const applied = await hh.inject({ method: 'POST', url: '/api/documents/1/apply', headers: { cookie }, payload: { title: 'Fractions', promptId: ids.teaching } });
     expect(applied.statusCode).toBe(200);
     expect(hh.ctx.repos.history.list({}).items[0].prompt).toEqual({ id: ids.teaching, name: 'Teaching material' });

@@ -399,6 +399,12 @@ export const documentRoutes =
               prompt: z.string().max(50_000).optional(),
               /** Processing settings for this analysis only (prompt wizard test). */
               processing: z.record(z.string(), z.unknown()).optional(),
+              /**
+               * With `prompt`: the settings of the prompt rule that applies to the document (fields, custom
+               * fields, allowed tags and document types, model), with the prompt of the request instead of the
+               * rule's (prompt playground, #1105). Without it a prompt is tested with the general settings.
+               */
+              ruleSettings: z.boolean().optional(),
             })
             .nullish(),
         },
@@ -411,9 +417,12 @@ export const documentRoutes =
           ? configSchema.parse(deepMerge(structuredClone(ctx.cfg), { processing: req.body.processing } as DeepPartial<AppConfig>)).processing
           : undefined;
         // The manual review analyses like the automatic processing: with the prompt rule that applies.
-        const plan = req.body?.prompt || processing ? null : await planAnalysis(ctx, doc, { record: false });
+        // The playground tests its own prompt with the settings of that rule (#1105).
+        const explicit = Boolean(req.body?.prompt) || Boolean(processing);
+        const withRule = !explicit || (Boolean(req.body?.ruleSettings) && !processing);
+        const plan = withRule ? await planAnalysis(ctx, doc, { record: false }) : null;
         const result = await analyzeContent(ctx, ocr.storedText(doc) ?? doc.content ?? '', {
-          feature: req.body?.prompt || processing ? 'playground' : 'manual',
+          feature: explicit ? 'playground' : 'manual',
           documentId: doc.id,
           customPrompt: req.body?.prompt ?? plan?.prompt?.prompt,
           filename: doc.original_file_name,

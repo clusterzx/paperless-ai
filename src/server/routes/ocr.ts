@@ -117,8 +117,13 @@ export const ocrRoutes =
       '/api/ocr/run',
       {
         schema: {
-          description: 'Read documents with OCR. Afterwards they run through the AI analysis (title, tags, correspondent, …).',
-          body: z.object({ ids: z.array(z.number().int().positive()).max(MAX_BATCH).optional(), filter: z.enum(FILTERS).optional() }),
+          description:
+            'Read documents with OCR. Afterwards they run through the AI analysis (title, tags, correspondent, …); with `analyze: false` only the OCR runs and the metadata stay as they are.',
+          body: z.object({
+            ids: z.array(z.number().int().positive()).max(MAX_BATCH).optional(),
+            filter: z.enum(FILTERS).optional(),
+            analyze: z.boolean().optional(),
+          }),
         },
       },
       async (req) => {
@@ -126,7 +131,7 @@ export const ocrRoutes =
         const ids = req.body.ids ?? (req.body.filter ? ctx.repos.ocr.ids(req.body.filter, MAX_BATCH) : []);
         let queued = 0;
         for (const id of ids) {
-          engine.enqueue(id, { source: 'ocr', force: true, ocr: true });
+          engine.enqueue(id, { source: 'ocr', force: true, ocr: true, ...(req.body.analyze === false && { analyze: false }) });
           const jobs = engine.ocrJobs();
           if (jobs.queued.has(id) || jobs.running.has(id)) queued++;
         }

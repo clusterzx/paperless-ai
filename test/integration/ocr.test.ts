@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { analysisJson, createHarness, type Harness, type HarnessOptions } from '../helpers/appHarness.js';
 import type { ChatRequestInfo } from '../helpers/mockLlm.js';
+import { OCR_ONLY_REASON } from '../../src/server/processing/engine.js';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -241,6 +242,27 @@ describe('OCR page API', () => {
     expect((await get('/api/ocr/documents?filter=all')).items.every((i: { job: unknown }) => i.job === null)).toBe(true);
   });
 
+  it('runs only the OCR with analyze false, without an AI analysis and not picked up by a later scan', async () => {
+    const hh = await harness({ config: { ocr: { enabled: true, mode: 'manual' } } });
+    hh.paperless.addDocument({ id: 2, title: 'garbled.pdf', content: GARBAGE });
+    const headers = hh.apiKeyHeaders();
+
+    const run = await hh.inject({ method: 'POST', url: '/api/ocr/run', headers, payload: { ids: [2], analyze: false } });
+    expect(run.json().queued).toBe(1);
+    await hh.engine.drain(10_000);
+
+    expect(hh.paperless.docs.get(2)).toMatchObject({ content: OCR_TEXT, title: 'garbled.pdf' });
+    expect(hh.llm.chatRequests()).toHaveLength(0);
+    expect(hh.ctx.repos.documents.get(2)).toMatchObject({ status: 'skipped', reason: OCR_ONLY_REASON });
+    expect(await scan(hh)).toBe(0);
+    expect(hh.llm.chatRequests()).toHaveLength(0);
+
+    // Asked for explicitly, the analysis still runs.
+    expect((await hh.inject({ method: 'POST', url: '/api/processing/documents', headers, payload: { ids: [2] } })).json()).toEqual({ queued: 1 });
+    await hh.engine.drain(10_000);
+    expect(hh.paperless.docs.get(2)!.title).toBe('Stromrechnung November 2026');
+  });
+
   it('saves a kept-back OCR text on request and analyses the document again', async () => {
     const hh = await harness({ config: { ocr: { enabled: true, mode: 'always' } } });
     hh.paperless.addDocument({ id: 4, title: 'good.pdf', content: GOOD });
@@ -323,6 +345,29 @@ describe('OCR page API', () => {
     expect(service.status(0).model).toMatchObject({ version: 'v5', note: expect.stringContaining('PP-OCRv6 does not read Cyrillic') });
     const res = await hh.inject({ method: 'GET', url: '/api/ocr/status', headers: hh.apiKeyHeaders() });
     expect(res.json().model.label).toBe('PP-OCRv5');
+    await service.stop();
+  });
+
+  it('gives up the memory arena of ONNX Runtime for the large variants, which would hold gigabytes after a few pages', async () => {
+    const hh = await harness({ config: { ocr: { enabled: true, quality: 'balanced' } } });
+    const { OcrService } = await import('../../src/server/ocr/service.js');
+    const options: Record<string, unknown>[] = [];
+    const service = new OcrService(hh.ctx, (o) => {
+      options.push(o as unknown as Record<string, unknown>);
+      return { ...hh.ocrEngine, run: hh.ocrEngine.run.bind(hh.ocrEngine), dispose: async () => undefined, provider: null } as never;
+    });
+    const engine = () => (service as unknown as { getEngine(): unknown }).getEngine();
+    const arena = (ocr: Record<string, unknown>) => {
+      hh.ctx.config.update({ ocr });
+      engine();
+      return options.at(-1)!.memoryArena;
+    };
+    expect(arena({ quality: 'balanced', modelVersion: 'v5' })).toBe(true);
+    expect(arena({ quality: 'accurate' })).toBe(false);
+    expect(arena({ quality: 'balanced', modelVersion: 'v6', modelSize: 'small' })).toBe(true);
+    expect(arena({ modelSize: 'medium' })).toBe(false);
+    // Cyrillic falls back to PP-OCRv5: the small model again.
+    expect(arena({ language: 'cyrillic' })).toBe(true);
     await service.stop();
   });
 });

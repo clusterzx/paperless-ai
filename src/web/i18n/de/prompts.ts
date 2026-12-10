@@ -325,6 +325,9 @@ const de: Record<string, string> = {
 
   // pages/Playground.tsx
   'Automatic:': 'Automatisch:',
+  'Settings of:': 'Einstellungen von:',
+  'Tested with the settings of this prompt rule (fields, custom fields, allowed tags and document types, model) and the prompt above. Load the prompt of the rule to test exactly what the processing does.':
+    'Getestet mit den Einstellungen dieser Prompt-Regel (Felder, benutzerdefinierte Felder, erlaubte Tags und Dokumenttypen, Modell) und dem Prompt oben. Lade den Prompt der Regel, um genau das zu testen, was die Verarbeitung macht.',
   'Select at least one document': 'Wähle mindestens ein Dokument aus',
   'Use this prompt?': 'Diesen Prompt verwenden?',
   'The prompt replaces the system prompt used for automatic processing.':
@@ -336,8 +339,8 @@ const de: Record<string, string> = {
   'Save & rate': 'Speichern & bewerten',
   'Use as system prompt': 'Als System-Prompt verwenden',
   Default: 'Standard',
-  'The output format (JSON fields, custom fields) is appended automatically, exactly like during processing.':
-    'Das Ausgabeformat (JSON-Felder, benutzerdefinierte Felder) wird automatisch angehängt – genau wie bei der Verarbeitung.',
+  'The output format (JSON fields, custom fields) is appended automatically, exactly like during processing. A document with a prompt rule is tested with the settings of the rule.':
+    'Das Ausgabeformat (JSON-Felder, benutzerdefinierte Felder) wird automatisch angehängt, genau wie bei der Verarbeitung. Ein Dokument mit einer Prompt-Regel wird mit den Einstellungen der Regel getestet.',
   'Stop after current': 'Nach dem aktuellen anhalten',
   'Analyze {n} document': '{n} Dokument analysieren',
   'Analyze {n} documents': '{n} Dokumente analysieren',

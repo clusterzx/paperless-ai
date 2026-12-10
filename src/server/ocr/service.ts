@@ -126,6 +126,10 @@ export class OcrService {
       pageOrientation: o.autoRotate,
       textlineOrientation: true,
       minScore: 0.5,
+      // The large variants keep many times the memory of a page in ONNX Runtime's arena (measured for
+      // 7 pages: "accurate" 4.5 instead of 2.9 GB, PP-OCRv6 medium 2.5 instead of 1.3 GB). Without it
+      // they are about a fifth slower, but fit on small servers and give the memory back after each page.
+      memoryArena: !(o.quality === 'accurate' || (model.version === 'v6' && model.size === 'medium')),
     };
   }
 

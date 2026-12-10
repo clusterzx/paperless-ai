@@ -180,6 +180,7 @@ export const processingRoutes =
 
     // ---------------------------------------------------------------- webhook (Paperless workflow)
 
+    const flag = z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')]);
     const webhookBody = z
       .object({
         url: z.string().optional(),
@@ -188,6 +189,9 @@ export const processingRoutes =
         id: z.union([z.number(), z.string()]).optional(),
         prompt: z.string().max(20_000).optional(),
         force: z.boolean().optional(),
+        // Parameters of a Paperless-ngx webhook are strings: "true" / "false" as well.
+        ocr: flag.optional(),
+        analyze: flag.optional(),
       })
       .passthrough();
 
@@ -196,7 +200,7 @@ export const processingRoutes =
       {
         schema: {
           description:
-            'Queue a document for AI processing. Call it from a Paperless-ngx workflow ("Webhook" action, trigger "Document Added") with the document URL – placeholder {{ doc_url }} (older Paperless-ngx versions: {doc_url}) – or id.',
+            'Queue a document for AI processing. Call it from a Paperless-ngx workflow ("Webhook" action, trigger "Document Added") with the document URL – placeholder {{ doc_url }} (older Paperless-ngx versions: {doc_url}) – or id. `ocr: true` reads it with OCR first; with `analyze: false` as well, only the OCR runs.',
           body: webhookBody,
         },
       },
@@ -213,10 +217,19 @@ export const processingRoutes =
           throw badRequest(problem);
         }
         if (!ctx.isConfigured()) return reply.code(409).send({ error: 'Paperless-AI is not configured yet' });
+        if (b.analyze === false && !b.ocr) throw badRequest('"analyze": false only together with "ocr": true: without OCR there is nothing left to do');
+        if (b.ocr && !ctx.cfg.ocr.enabled) throw new HttpProblem(409, 'OCR is disabled: enable it in Settings → OCR');
         // The analysis writes with the system scope – only a document the caller may change.
         if (!(await editableIds(req.access!, [id])).length) throw new HttpProblem(404, `Document ${id} not found`);
-        const accepted = engine.enqueue(id, { source: 'webhook', prompt: b.prompt, force: b.force });
-        log.info(`Webhook: document ${id} ${accepted ? 'queued' : 'already queued'}`);
+        const accepted = engine.enqueue(id, {
+          source: 'webhook',
+          prompt: b.prompt,
+          force: b.force,
+          ...(b.ocr && { ocr: true }),
+          ...(b.analyze === false && { analyze: false }),
+        });
+        const what = b.ocr ? (b.analyze === false ? ' for OCR only' : ' for OCR and analysis') : '';
+        log.info(`Webhook: document ${id} ${accepted ? 'queued' : 'already queued'}${what}`);
         return reply
           .code(202)
           .send({

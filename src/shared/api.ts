@@ -390,6 +390,11 @@ export interface ProcessingStatus {
   lastProcessed: { documentId: number; title: string | null; processedAt: number } | null;
   processedToday: number;
   counts: { processed: number; failed: number; skipped: number };
+  /**
+   * Set while the OCR and the analysis take turns on one model server (#1103): the waiting documents
+   * are read first (`ocr`), then analysed (`analysis`). `queued` counts both. Null otherwise.
+   */
+  rounds: { phase: 'ocr' | 'analysis'; waitingForOcr: number; waitingForAnalysis: number } | null;
 }
 
 export interface ArchiveStatus {

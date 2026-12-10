@@ -577,7 +577,11 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
           <Field label={t('Temperature')} locked={locked['ai.temperature']} hint={t('Low values = consistent results.')}>
             <NumberInput min={0} max={2} step={0.1} {...bindNumber(draft, set, locked, 'ai.temperature')} />
           </Field>
-          <Field label={t('Timeout (seconds)')} locked={locked['ai.timeoutSeconds']}>
+          <Field
+            label={t('Timeout (seconds)')}
+            locked={locked['ai.timeoutSeconds']}
+            hint={t('The whole request. With a local model this includes loading the model and reading the document before the first word.')}
+          >
             <NumberInput min={10} {...bindNumber(draft, set, locked, 'ai.timeoutSeconds')} />
           </Field>
         </FormGrid>

@@ -27,16 +27,29 @@ import { t, tr } from '../lib/i18n';
 
 type RunState = { status: 'pending' | 'running' | 'done' | 'error'; result?: AnalysisResult; error?: string };
 
-/** The prompt rule the automatic processing would use for the document. */
+/**
+ * The prompt rule the automatic processing uses for the document. The test takes its settings
+ * (fields, custom fields, allowed tags and types, model) with the prompt of the playground (#1105).
+ */
 function AutomaticRule({ documentId }: { documentId: number }) {
   const match = useAsync(
     (signal) => get<{ rule: MatchedPromptRule | null }>(`/api/prompt-rules/match/${documentId}`, signal),
     [documentId],
   );
   if (!match.data) return null;
+  const rule = match.data.rule;
   return (
-    <div className="flex flex-wrap items-center gap-1 text-[11px] text-faint">
-      {t('Automatic:')} <RuleBadge rule={match.data.rule} />
+    <div
+      className="flex flex-wrap items-center gap-1 text-[11px] text-faint"
+      title={
+        rule
+          ? t(
+              'Tested with the settings of this prompt rule (fields, custom fields, allowed tags and document types, model) and the prompt above. Load the prompt of the rule to test exactly what the processing does.',
+            )
+          : undefined
+      }
+    >
+      {rule ? t('Settings of:') : t('Automatic:')} <RuleBadge rule={rule} />
     </div>
   );
 }
@@ -134,7 +147,8 @@ export default function PlaygroundPage() {
       if (stopRef.current) break;
       setRuns((r) => ({ ...r, [id]: { status: 'running' } }));
       try {
-        const result = await post<AnalysisResult>(`/api/documents/${id}/analyze`, { prompt });
+        // With the settings of the prompt rule that applies to the document, as the processing (#1105).
+        const result = await post<AnalysisResult>(`/api/documents/${id}/analyze`, { prompt, ruleSettings: true });
         setRuns((r) => ({ ...r, [id]: { status: 'done', result } }));
       } catch (err) {
         setRuns((r) => ({ ...r, [id]: { status: 'error', error: errorMessage(err) } }));
@@ -211,7 +225,9 @@ export default function PlaygroundPage() {
               <Textarea rows={18} className="font-mono text-xs" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
             )}
             <p className="hint">
-              {t('The output format (JSON fields, custom fields) is appended automatically, exactly like during processing.')}
+              {t(
+                'The output format (JSON fields, custom fields) is appended automatically, exactly like during processing. A document with a prompt rule is tested with the settings of the rule.',
+              )}
             </p>
             <div className="mt-4 flex items-center gap-2">
               {running ? (

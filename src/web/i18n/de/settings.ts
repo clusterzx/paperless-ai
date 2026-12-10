@@ -143,6 +143,8 @@ const de: Record<string, string> = {
   'Max. page size (px)': 'Max. Seitengröße (px)',
   'Longest side of a page image. Smaller needs less GPU memory.': 'Längste Seite des Seitenbilds. Kleiner braucht weniger GPU-Speicher.',
   'Timeout (seconds)': 'Timeout (Sekunden)',
+  'The whole request. With a local model this includes loading the model and reading the document before the first word.':
+    'Die ganze Anfrage. Bei einem lokalen Modell zählen auch das Laden des Modells und das Lesen des Dokuments vor dem ersten Wort dazu.',
   'Test AI connection': 'KI-Verbindung testen',
   'Every 5 minutes': 'Alle 5 Minuten',
   'Every 15 minutes': 'Alle 15 Minuten',
