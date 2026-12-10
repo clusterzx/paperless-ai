@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TarWriter, readTar } from '../../src/server/backup/tar.js';
 import { BackupPasswordError, decryptStream, encryptStream } from '../../src/server/backup/crypto.js';
 import { createBackup, listBackups, pruneBackups } from '../../src/server/backup/backup.js';
@@ -210,6 +210,26 @@ describe('backup and restore', () => {
     await local.blobs.remove(other.sha);
     expect(local.blobs.has(other.sha)).toBe(true);
     release();
+  });
+
+  it('fails the backup, instead of crashing the process, when the database copy cannot be read', async () => {
+    await archiveWithDocuments();
+    const real = fs.createReadStream;
+    const spy = vi.spyOn(fs, 'createReadStream').mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+      if (String(file).endsWith('paperless-ai.db')) {
+        return new Readable({
+          read() {
+            this.destroy(Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' }));
+          },
+        });
+      }
+      return (real as (...a: unknown[]) => fs.ReadStream)(file, ...rest);
+    }) as typeof fs.createReadStream);
+    try {
+      await expect(createBackup(h!.ctx, { dir: temp() })).rejects.toThrow(/EMFILE/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('keeps the newest backups', async () => {

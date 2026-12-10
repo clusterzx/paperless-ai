@@ -19,8 +19,19 @@ export interface RenderedPage {
   /** Number of pages in the document (before maxPages). */
   total: number;
   image: RawImage;
-  /** Characters (without white space) of the text the page already has (PDF text layer; 0 for images). */
+  /** Readable characters of the text the page already has (PDF text layer, see readableChars; 0 for images). */
   textChars: number;
+}
+
+/**
+ * Characters of a page's own text that can be read and searched: without white space, control
+ * characters, private-use code points and U+FFFD. Some PDF producers embed fonts without a usable
+ * ToUnicode map, so the text layer of a digital page comes out as private-use glyph codes (U+E000…) –
+ * as many characters as real text, but nothing that can be found. Such a page counts as one without
+ * text and gets the OCR text layer.
+ */
+export function readableChars(text: string): number {
+  return text.replace(/[\s\p{Cc}\p{Co}\p{Cs}\uFFFD]/gu, '').length;
 }
 
 const MAX_SIDE = 7000;
@@ -66,7 +77,7 @@ async function* renderPdf(bytes: Uint8Array, opts: RenderOptions): AsyncGenerato
       const r = await page.render({ scale, render: 'bitmap', colorSpace: 'Gray' } as Parameters<typeof page.render>[0]);
       let textChars = 0;
       try {
-        textChars = page.getText().replace(/\s+/g, '').length;
+        textChars = readableChars(page.getText());
       } catch {
         // No text page – nothing there.
       }

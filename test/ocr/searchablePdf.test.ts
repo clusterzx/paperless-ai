@@ -11,6 +11,7 @@ import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { glyphlessFont } from '../../src/server/ocr/glyphlessFont.js';
 import type { Quad } from '../../src/server/ocr/image.js';
+import { readableChars, renderPages } from '../../src/server/ocr/render.js';
 import { keepsOwnText, makeSearchablePdf } from '../../src/server/ocr/searchablePdf.js';
 import { layoutLines, type LayoutLine, type LineBox } from '../../src/server/ocr/textLayer.js';
 import { makeTempDir } from '../helpers/appHarness.js';
@@ -299,6 +300,27 @@ describe('searchable PDF', () => {
     expect(probed).toHaveLength(3); // the third page was not read (maxPages) and stays as it is
     expect(probed[0].text).toContain('Rechnung Nr. 4711');
     expect(probed[1].text).toBe('');
+  });
+
+  it('gives a page whose own text is only private-use glyph codes the OCR text', async () => {
+    expect(readableChars('Rechnung Nr. 4711\n')).toBe(15);
+    expect(readableChars('\uE049\uE068\uE072\uE020\uE070 \u0001\uFFFD\u{F0041}')).toBe(0);
+
+    // A digital page as some PDF producers write it: the text layer maps every glyph to a
+    // private-use code (here U+E000 + the character code), as many characters as real text, none of them readable.
+    const garbled = (s: string) => [...s].map((c) => String.fromCodePoint(0xe000 + (c.codePointAt(0)! % 0x1000))).join('');
+    const broken = await makeSearchablePdf(await scanPdf(), [
+      { lines: lines.map((l) => ({ ...l, text: garbled(l.text) })), textChars: 0 },
+    ]);
+    const { value: rendered } = await renderPages(broken!.data, { dpi: 72, maxPages: 1 }).next();
+    expect(rendered!.textChars).toBe(0);
+
+    const page = { lines, textChars: rendered!.textChars };
+    expect(keepsOwnText(page)).toBe(false);
+    const result = await makeSearchablePdf(broken!.data, [page]);
+    expect(result).toMatchObject({ pages: 1, kept: 0 });
+    const [probed] = await probe(result!.data);
+    expect(probed.text).toContain('Rechnung Nr. 4711');
   });
 
   it('gives back characters beyond the Basic Multilingual Plane', async () => {
