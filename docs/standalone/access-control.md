@@ -103,6 +103,7 @@ They are never applied to results afterwards in a route.
 | `LocalBackend` writes | `can(scope, 'edit', doc.library_id)` before the transaction; moving between libraries needs edit rights in both |
 | Document full text (`lib_fts`) | join with `lib_documents` and the library filter (measured: no extra cost, see search-and-scale.md) |
 | RAG (Ask, chat) | `rag_documents.library_id`; BM25 query with the library filter; the vector search gets `allowDocs` **before** ranking (`VectorIndex.search` already supports it). The LLM context never mixes in documents outside the scope. |
+| Chat suggestions (`GET /api/rag/suggestions`, scope `chat`) | one stored batch per set of readable libraries (sorted ids, `all` when unrestricted) and language: the key is the access boundary, so callers share a batch only with callers who read exactly the same libraries. The overview the AI writes from is built from `rag_documents` and the calendar with that library filter. `POST /api/rag/suggestions/regenerate` is admin. |
 | Calendar | events join `lib_documents`; the iCal feed token belongs to a user (`calendar_feeds` table instead of the global `kv: calendar.feedToken`) and is evaluated with that user's scope |
 | Dashboard, statistics, metadata counts | computed per scope (from `lib_counters` per readable library) |
 | History, change log, OCR page, problems list | join through the document's library |
@@ -116,8 +117,9 @@ OCR list and processing status filter through `db/scoped.ts` (`document_id IN (d
 readable libraries)`); token usage on the dashboard is admin-only (instance-wide); owners pick new
 members from `GET /api/libraries/:id/candidates` (names only) without access to the user
 administration. `test/integration/isolation.test.ts` is the data part of the permission matrix: a
-viewer of one library calls every GET route (session and API key), Ask/chat/ask and the calendar
-feed, and neither responses nor AI prompts may contain a marker of the other library.
+viewer of one library calls every GET route (session and API key), Ask/chat/ask, the chat
+suggestions and the calendar feed, and neither responses nor AI prompts may contain a marker of the
+other library.
 
 ## 5. API keys
 

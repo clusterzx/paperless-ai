@@ -23,7 +23,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setupRequired: false,
         needsUser: false,
         version: '',
-        features: { rag: false, calendar: false },
+        features: { rag: false, ragSuggestions: false, calendar: false },
         archive: null,
         login: { password: true, sso: null },
         setupCode: false,

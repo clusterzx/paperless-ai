@@ -23,6 +23,20 @@ export type LibraryFilter = number[] | null | undefined;
 
 const IN_LIBS = 'library_id IN (SELECT value FROM json_each(?))';
 
+/** The library condition of a query on rag_documents (nothing for all documents) and its parameters. */
+function libraryScope(libs: LibraryFilter, join: 'WHERE' | 'AND' = 'WHERE'): { where: string; params: string[] } {
+  return libs ? { where: `${join} ${IN_LIBS}`, params: [JSON.stringify(libs)] } : { where: '', params: [] };
+}
+
+/** A document of the index with the metadata lists and prompts show. */
+export interface RecentDocument {
+  id: number;
+  title: string;
+  correspondent: string | null;
+  documentType: string | null;
+  created: string | null;
+}
+
 export interface StoredChunk {
   id: number;
   documentId: number;
@@ -310,9 +324,7 @@ export class RagStore {
 
   /** A few document titles (helps the AI to guess the language of the archive). */
   sampleTitles(limit: number, libs?: LibraryFilter): string[] {
-    return (
-      this.db.prepare(`SELECT title FROM rag_documents ${libs ? `WHERE ${IN_LIBS}` : ''} ORDER BY created DESC LIMIT ?`).all(...(libs ? [JSON.stringify(libs)] : []), limit) as { title: string }[]
-    ).map((r) => r.title);
+    return this.recentDocuments(limit, libs).map((d) => d.title);
   }
 
   createdDates(ids: number[]): Map<number, string | null> {
@@ -320,21 +332,44 @@ export class RagStore {
     return new Map(ids.map((id) => [id, (stmt.get(id) as { created: string | null } | undefined)?.created ?? null]));
   }
 
-  /** Most recent documents (for "latest …" questions). */
-  recentDocuments(limit: number, libs?: LibraryFilter): { id: number; created: string | null }[] {
+  /** Most recent documents with their metadata (sample titles, the overview of the chat suggestions). */
+  recentDocuments(limit: number, libs?: LibraryFilter): RecentDocument[] {
+    const scope = libraryScope(libs);
     return this.db
-      .prepare(`SELECT id, created FROM rag_documents ${libs ? `WHERE ${IN_LIBS}` : ''} ORDER BY created DESC LIMIT ?`)
-      .all(...(libs ? [JSON.stringify(libs)] : []), limit) as { id: number; created: string | null }[];
+      .prepare(
+        `SELECT id, title, correspondent, document_type AS documentType, created FROM rag_documents ${scope.where} ORDER BY created DESC, id DESC LIMIT ?`,
+      )
+      .all(...scope.params, limit) as RecentDocument[];
   }
 
   distinctValues(column: 'correspondent' | 'document_type', libs?: LibraryFilter): string[] {
+    const scope = libraryScope(libs, 'AND');
     return this.cached(`distinct:${column}:${libs ? libs.join(',') : '*'}`, () =>
       (
         this.db
-          .prepare(`SELECT DISTINCT ${column} AS v FROM rag_documents WHERE ${column} IS NOT NULL AND ${column} != ''${libs ? ` AND ${IN_LIBS}` : ''}`)
-          .all(...(libs ? [JSON.stringify(libs)] : [])) as { v: string }[]
+          .prepare(`SELECT DISTINCT ${column} AS v FROM rag_documents WHERE ${column} IS NOT NULL AND ${column} != '' ${scope.where}`)
+          .all(...scope.params) as { v: string }[]
       ).map((r) => r.v),
     );
+  }
+
+  /** The most frequent correspondents / document types, most documents first. */
+  topValues(column: 'correspondent' | 'document_type', limit: number, libs?: LibraryFilter): string[] {
+    const scope = libraryScope(libs, 'AND');
+    return (
+      this.db
+        .prepare(
+          `SELECT ${column} AS v FROM rag_documents WHERE ${column} IS NOT NULL AND ${column} != '' ${scope.where}
+           GROUP BY ${column} ORDER BY COUNT(*) DESC, ${column} LIMIT ?`,
+        )
+        .all(...scope.params, limit) as { v: string }[]
+    ).map((r) => r.v);
+  }
+
+  /** Number of indexed documents the libraries hold (all documents for `null`). */
+  countDocuments(libs?: LibraryFilter): number {
+    const scope = libraryScope(libs);
+    return (this.db.prepare(`SELECT COUNT(*) AS c FROM rag_documents ${scope.where}`).get(...scope.params) as { c: number }).c;
   }
 
   stats(): { documents: number; chunks: number; embedded: number } {

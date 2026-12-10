@@ -1,18 +1,22 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import {
   ArrowUpRight,
+  CalendarDays,
   Database,
+  FileText,
   Filter,
   History,
+  MessageCircle,
   MessageSquarePlus,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Users,
 } from 'lucide-react';
-import type { RagSource, RagStatus } from '@shared/api';
+import type { RagSource, RagStatus, RagSuggestion, RagSuggestionCategory } from '@shared/api';
 import {
   AssistantMark,
   ChatScroll,
@@ -41,7 +45,8 @@ import {
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync, useInterval, useLocalStorage } from '../lib/hooks';
 import { cn, formatNumber, timeAgo } from '../lib/format';
-import { t, tr } from '../lib/i18n';
+import { lang, t, tr } from '../lib/i18n';
+import { useSession } from '../lib/session';
 
 interface Conversation {
   id: string;
@@ -59,12 +64,53 @@ interface Filters {
 
 const EMPTY_FILTERS: Filters = { from: '', to: '', correspondent: '', documentType: '' };
 
-const EXAMPLES = [
-  t('When did I sign my rental agreement?'),
-  t('What was the amount of the last electricity bill?'),
-  t('Which documents mention my health insurance?'),
-  t('Summarize my insurance contracts and their monthly costs.'),
+const EXAMPLES: RagSuggestion[] = [
+  { text: t('When did I sign my rental agreement?'), category: 'document' },
+  { text: t('What was the amount of the last electricity bill?'), category: 'document' },
+  { text: t('Which documents mention my health insurance?'), category: 'general' },
+  { text: t('Summarize my insurance contracts and their monthly costs.'), category: 'general' },
 ];
+
+const CATEGORY_ICON: Record<RagSuggestionCategory, ReactNode> = {
+  correspondent: <Users />,
+  document: <FileText />,
+  calendar: <CalendarDays />,
+  general: <MessageCircle />,
+};
+
+/** How often and how long the page asks again while the server is still writing the questions. */
+const SUGGESTION_POLL_MS = 5000;
+const SUGGESTION_POLLS = 12;
+
+/**
+ * Starter questions: the ones the AI wrote from the archive when the feature is on and they are
+ * ready (the server answers at once from its store), otherwise the examples. A first visit starts
+ * the writing on the server – the page asks again for a minute and shows them as soon as they are
+ * there.
+ */
+function useSuggestions(): RagSuggestion[] {
+  const { session } = useSession();
+  const enabled = Boolean(session?.features.ragSuggestions);
+  const [polls, setPolls] = useState(0);
+  const res = useAsync(
+    (signal) =>
+      enabled
+        ? get<{ suggestions: RagSuggestion[] }>(`/api/rag/suggestions?limit=5&lang=${lang}`, signal).catch(() => ({
+            suggestions: [],
+          }))
+        : Promise.resolve({ suggestions: [] }),
+    [enabled],
+  );
+  const waiting = enabled && res.data !== undefined && !res.data.suggestions.length && polls < SUGGESTION_POLLS;
+  useInterval(
+    () => {
+      setPolls((n) => n + 1);
+      void res.reload();
+    },
+    waiting ? SUGGESTION_POLL_MS : null,
+  );
+  return res.data?.suggestions.length ? res.data.suggestions : EXAMPLES;
+}
 
 function IndexPanel({ status, onAction }: { status: RagStatus | undefined; onAction: () => void }) {
   const toast = useToast();
@@ -281,6 +327,7 @@ export default function AskPage() {
   const status = useAsync(() => get<RagStatus>('/api/rag/status'), []);
   useInterval(() => void status.reload(), status.data?.state === 'indexing' ? 2000 : 15_000);
 
+  const suggestions = useSuggestions();
   const active = conversations.find((c) => c.id === activeId) ?? null;
   const chat = useChatStream('/api/rag/chat', active?.messages ?? []);
   const activeFilters = useMemo(() => Object.fromEntries(Object.entries(filters).filter(([, v]) => v)), [filters]);
@@ -461,14 +508,17 @@ export default function AskPage() {
               />
             </div>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {EXAMPLES.map((q) => (
+              {suggestions.map((s) => (
                 <button
-                  key={q}
-                  onClick={() => ask(q)}
-                  className="group inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/80 px-3.5 py-1.5 text-[13px] text-muted shadow-xs backdrop-blur transition hover:border-accent/40 hover:text-fg"
+                  key={s.text}
+                  onClick={() => ask(s.text)}
+                  className="group inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/80 px-3.5 py-1.5 text-left text-[13px] text-muted shadow-xs backdrop-blur transition hover:border-accent/40 hover:text-fg"
                 >
-                  {q}
-                  <ArrowUpRight className="size-3.5 text-faint transition group-hover:text-accent" />
+                  <span className="shrink-0 text-faint transition group-hover:text-accent [&_svg]:size-3.5">
+                    {CATEGORY_ICON[s.category]}
+                  </span>
+                  {s.text}
+                  <ArrowUpRight className="size-3.5 shrink-0 text-faint transition group-hover:text-accent" />
                 </button>
               ))}
             </div>

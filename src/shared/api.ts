@@ -428,6 +428,16 @@ export interface DashboardData {
   rag: { enabled: boolean };
 }
 
+export const RAG_SUGGESTION_CATEGORIES = ['correspondent', 'document', 'calendar', 'general'] as const;
+export type RagSuggestionCategory = (typeof RAG_SUGGESTION_CATEGORIES)[number];
+
+/** A starter question for the archive chat (GET /api/rag/suggestions). */
+export interface RagSuggestion {
+  text: string;
+  /** What the question is about – UIs show a fitting icon. */
+  category: RagSuggestionCategory;
+}
+
 export interface RagStatus {
   enabled: boolean;
   state: 'disabled' | 'idle' | 'indexing' | 'error';
@@ -509,7 +519,8 @@ export interface SessionInfo {
   /** displayName is null when the account has none – show the username then. */
   user?: { id: number; username: string; role: InstanceRole; displayName: string | null; avatarUrl: string | null };
   version: string;
-  features: { rag: boolean; calendar: boolean };
+  /** ragSuggestions: the chat has starter questions written by the AI (GET /api/rag/suggestions). */
+  features: { rag: boolean; ragSuggestions: boolean; calendar: boolean };
   /** The archive backend (null while it is not configured). */
   archive: ArchiveInfo | null;
   /** How to sign in: with a password, and/or with single sign-on (its button label). */
