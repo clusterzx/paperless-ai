@@ -740,6 +740,41 @@ describe('webhook', () => {
     expect(hh.paperless.docs.get(7)!.title).toBe('AI title');
   });
 
+  it('runs only the OCR when asked – with the flags as strings, as Paperless-ngx sends them', async () => {
+    const hh = await harness({ config: { ocr: { enabled: true, mode: 'manual' } } });
+    hh.paperless.addDocument({ id: 8, title: 'scan.pdf', content: 'l1 | ; ~ ¬' });
+    const res = await hh.inject({
+      method: 'POST',
+      url: '/api/webhook/document',
+      headers: hh.apiKeyHeaders(),
+      payload: { url: 'http://paperless/documents/8/details', ocr: 'true', analyze: 'false' },
+    });
+    expect(res.statusCode).toBe(202);
+    await hh.engine.drain();
+    expect(hh.ocrEngine.calls).toHaveLength(1);
+    expect(hh.paperless.docs.get(8)).toMatchObject({ title: 'scan.pdf', content: hh.ocrEngine.text });
+    expect(hh.llm.chatRequests()).toHaveLength(0);
+
+    // OCR and then the analysis
+    hh.paperless.addDocument({ id: 9, title: 'scan2.pdf', content: '' });
+    hh.llm.reply(analysisJson({ title: 'Read and analysed' }));
+    await hh.inject({ method: 'POST', url: '/api/webhook/document', headers: hh.apiKeyHeaders(), payload: { document_id: 9, ocr: true } });
+    await hh.engine.drain();
+    expect(hh.ocrEngine.calls).toHaveLength(2);
+    expect(hh.paperless.docs.get(9)!.title).toBe('Read and analysed');
+
+    const alone = await hh.inject({ method: 'POST', url: '/api/webhook/document', headers: hh.apiKeyHeaders(), payload: { document_id: 8, analyze: false } });
+    expect(alone.statusCode).toBe(400);
+  });
+
+  it('refuses OCR by webhook while OCR is disabled', async () => {
+    const hh = await harness();
+    hh.paperless.addDocument({ id: 8, content: 'Some document text here' });
+    const res = await hh.inject({ method: 'POST', url: '/api/webhook/document', headers: hh.apiKeyHeaders(), payload: { document_id: 8, ocr: 'true' } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/OCR is disabled/);
+  });
+
   it('rejects invalid references', async () => {
     const hh = await harness();
     for (const payload of [{}, { url: 'http://paperless/tags/5/' }, { document_id: 'abc' }, { id: -1 }]) {

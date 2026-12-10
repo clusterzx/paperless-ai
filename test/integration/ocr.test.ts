@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { analysisJson, createHarness, type Harness, type HarnessOptions } from '../helpers/appHarness.js';
 import type { ChatRequestInfo } from '../helpers/mockLlm.js';
+import { OCR_ONLY_REASON } from '../../src/server/processing/engine.js';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -239,6 +240,27 @@ describe('OCR page API', () => {
     await hh.engine.drain(10_000);
     expect(await get('/api/ocr/status')).toMatchObject({ active: null, queue: 0 });
     expect((await get('/api/ocr/documents?filter=all')).items.every((i: { job: unknown }) => i.job === null)).toBe(true);
+  });
+
+  it('runs only the OCR with analyze: false – no AI analysis, not picked up by a later scan', async () => {
+    const hh = await harness({ config: { ocr: { enabled: true, mode: 'manual' } } });
+    hh.paperless.addDocument({ id: 2, title: 'garbled.pdf', content: GARBAGE });
+    const headers = hh.apiKeyHeaders();
+
+    const run = await hh.inject({ method: 'POST', url: '/api/ocr/run', headers, payload: { ids: [2], analyze: false } });
+    expect(run.json().queued).toBe(1);
+    await hh.engine.drain(10_000);
+
+    expect(hh.paperless.docs.get(2)).toMatchObject({ content: OCR_TEXT, title: 'garbled.pdf' });
+    expect(hh.llm.chatRequests()).toHaveLength(0);
+    expect(hh.ctx.repos.documents.get(2)).toMatchObject({ status: 'skipped', reason: OCR_ONLY_REASON });
+    expect(await scan(hh)).toBe(0);
+    expect(hh.llm.chatRequests()).toHaveLength(0);
+
+    // Asked for explicitly, the analysis still runs.
+    expect((await hh.inject({ method: 'POST', url: '/api/processing/documents', headers, payload: { ids: [2] } })).json()).toEqual({ queued: 1 });
+    await hh.engine.drain(10_000);
+    expect(hh.paperless.docs.get(2)!.title).toBe('Stromrechnung November 2026');
   });
 
   it('saves a kept-back OCR text on request and analyses the document again', async () => {
