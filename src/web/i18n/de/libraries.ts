@@ -117,7 +117,7 @@ const de: Record<string, string> = {
   Security: 'Sicherheit',
   none: 'keine',
   'User name': 'Benutzername',
-  'Empty: keep the stored one.': 'Leer: Das gespeicherte bleibt.',
+  'Empty: keep the stored one (for the same server only).': 'Leer: das gespeicherte behalten (nur für denselben Server).',
   'Stored encrypted.': 'Wird verschlüsselt gespeichert.',
   'Connected as {name}': 'Verbunden als {name}',
   'Not connected yet': 'Noch nicht verbunden',

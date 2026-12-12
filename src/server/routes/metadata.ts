@@ -378,7 +378,15 @@ export const metadataRoutes =
           if (e.libraryId != null && !canRead(scope, e.libraryId)) return;
           push({ type: e.type, id: e.id });
         });
-        const onJob = (documentId: number, outcome: string) => push({ type: 'processing', documentId, outcome });
+        // Processing results only of documents the caller may read (built-in archive: libraries).
+        const libraryOf = scope.libraries ? ctx.db.prepare('SELECT library_id FROM lib_documents WHERE id = ?') : null;
+        const onJob = (documentId: number, outcome: string) => {
+          if (libraryOf) {
+            const row = libraryOf.get(documentId) as { library_id: number } | undefined;
+            if (row && !canRead(scope, row.library_id)) return;
+          }
+          push({ type: 'processing', documentId, outcome });
+        };
         engine.on('job', onJob);
         const offIntake = ctx.events.onIntake((e) => {
           // An attempt without a library (refused before one was chosen): only for its sender and administrators.

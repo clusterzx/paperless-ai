@@ -23,7 +23,7 @@ import { describeError } from '../util/http.js';
 import { applySearchSyntax } from '../http/searchSyntax.js';
 import { canEdit, hasScope, roleIn, userIdOf, type AccessScope } from '../access/scope.js';
 import { badRequest, HttpProblem } from '../http/helpers.js';
-import { bulkEdit, documentActivity, receiveUploads, sendFile, sendThumbnail } from './documentOps.js';
+import { assertMayEdit, bulkEdit, documentActivity, receiveUploads, sendFile, sendThumbnail } from './documentOps.js';
 import type { Principal } from '../auth.js';
 import type { Services } from '../http/app.js';
 import { sendEventStream } from '../http/helpers.js';
@@ -270,6 +270,7 @@ export const documentRoutes =
       async (req): Promise<{ document: DocumentDetail; notes: string[]; changed: string[] }> => {
         const backend = ctx.backend(req.access!);
         const doc = await backend.getDocument(req.params.id);
+        await assertMayEdit(ctx, req.access!, doc, req.body);
         const plan = await planManualUpdate(ctx, doc, req.body as DocumentUpdateInput);
         if (req.body.archiveSerialNumber !== undefined && req.body.archiveSerialNumber !== (doc.archive_serial_number ?? null)) {
           plan.patch.archive_serial_number = req.body.archiveSerialNumber;
@@ -453,6 +454,7 @@ export const documentRoutes =
       },
       async (req) => {
         const doc = await ctx.backend(req.access!).getDocument(req.params.id);
+        await assertMayEdit(ctx, req.access!, doc, req.body);
         const plan = await planManualUpdate(ctx, doc, req.body);
         const prompt = req.body.promptId ? ctx.repos.prompts.get(req.body.promptId) : undefined;
         const updated = await applyPlannedUpdate(ctx, doc, plan, {

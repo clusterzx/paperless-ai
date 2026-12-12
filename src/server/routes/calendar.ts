@@ -9,7 +9,7 @@ import { buildIcs } from '../calendar/ics.js';
 import { CalendarScanner } from '../calendar/scanner.js';
 import type { CalendarEventRow } from '../db/calendarRepo.js';
 import { logger } from '../logger.js';
-import { readableLibraries } from '../access/scope.js';
+import { editableLibraries, readableLibraries } from '../access/scope.js';
 import { userScope } from '../access/context.js';
 import { localDay } from '../../shared/dates.js';
 
@@ -88,6 +88,10 @@ export const calendarRoutes =
         // Only dates of documents the caller may read (built-in archive: libraries).
         if (!event || !repo.list({ ids: [event.id], dismissed: true, libraryIds: req.access ? readableLibraries(req.access) : [] }).length) {
           throw notFound('Date not found');
+        }
+        // Hiding a date hides it for everyone: only editors and owners of the library may.
+        if (!repo.list({ ids: [event.id], dismissed: true, libraryIds: req.access ? editableLibraries(req.access) : [] }).length) {
+          throw new HttpProblem(403, 'Only editors of the library can hide or show its dates');
         }
         if (!repo.setDismissed(req.params.id, dismissed)) throw notFound('Date not found');
         return { ok: true };

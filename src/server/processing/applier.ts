@@ -298,6 +298,34 @@ export async function planManualUpdate(ctx: AppContext, doc: ArchiveDocument, in
   return { patch, display: { title, correspondent, documentType, tags }, notes };
 }
 
+/**
+ * The labels of a manual change that do not exist yet in the document's library (described, e.g.
+ * `tag “X”`). planManualUpdate creates them; that needs the right to manage labels (API key scope
+ * "metadata", which sessions have), so the routes ask this first.
+ */
+export async function newLabels(
+  ctx: AppContext,
+  libraryId: number | null,
+  input: { tags?: string[] | null; correspondent?: string | null; documentType?: string | null },
+): Promise<string[]> {
+  const meta = ctx.metadata(libraryId);
+  await meta.snapshot();
+  const found: string[] = [];
+  for (const tag of input.tags ?? []) {
+    const res = await meta.resolveTag(tag, false);
+    if (res.id == null && res.name) found.push(`tag “${res.name}”`);
+  }
+  if (input.correspondent?.trim()) {
+    const res = await meta.resolveCorrespondent(input.correspondent, false);
+    if (res.id == null && res.name) found.push(`correspondent “${res.name}”`);
+  }
+  if (input.documentType?.trim()) {
+    const res = await meta.resolveDocumentType(input.documentType, false);
+    if (res.id == null && res.name) found.push(`document type “${res.name}”`);
+  }
+  return found;
+}
+
 export interface ApplyMeta {
   source: string;
   /** Who applies the change (default: the AI for automatic sources, the system otherwise). */

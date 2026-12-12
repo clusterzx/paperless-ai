@@ -914,7 +914,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                   <Field
                     label={t('Password')}
                     hint={
-                      editing.id && editing.savedAuth === 'password' ? t('Empty: keep the stored one.') : t('Stored encrypted.')
+                      editing.id && editing.savedAuth === 'password' ? t('Empty: keep the stored one (for the same server only).') : t('Stored encrypted.')
                     }
                   >
                     <Input
