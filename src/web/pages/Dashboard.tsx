@@ -188,7 +188,9 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
       : rateLimited
         ? status.pauseReason === 'archive_unavailable'
           ? t('Waiting for Paperless-ngx')
-          : t('Waiting for the AI provider')
+          : status.pauseReason === 'ocr_unavailable'
+            ? t('Waiting for the OCR model')
+            : t('Waiting for the AI provider')
         : status.scanning
           ? t('Scanning the archive')
           : t('All caught up');
@@ -315,6 +317,11 @@ function LiveStatus({ status, onChange }: { status: ProcessingStatus; onChange: 
               return t('The AI provider cannot be reached. Processing continues automatically at {time}; no attempts are lost.', { time });
             if (status.pauseReason === 'archive_unavailable')
               return t('Paperless-ngx cannot be reached. Processing continues automatically at {time}; no attempts are lost.', { time });
+            if (status.pauseReason === 'ocr_unavailable')
+              return t(
+                'The vision model for OCR is rate-limiting or busy. Processing continues automatically at {time}, after the pages already read; no attempts are lost.',
+                { time },
+              );
             return t('The AI provider is rate-limiting requests. Processing continues automatically at {time} – no attempts are lost.', { time });
           })()}
         </Alert>

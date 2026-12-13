@@ -385,8 +385,11 @@ export interface ProcessingStatus {
   lastError: string | null;
   /** Processing pauses until this time (rate limit, or a service that cannot be reached) and then continues by itself. */
   rateLimitedUntil: number | null;
-  /** Why processing pauses: the AI provider rate-limited it, or the AI provider or Paperless-ngx cannot be reached (#1091). */
-  pauseReason: 'rate_limit' | 'ai_unavailable' | 'archive_unavailable' | null;
+  /**
+   * Why processing pauses: the AI provider rate-limited it, the AI provider or Paperless-ngx cannot be
+   * reached (#1091), or the vision model for OCR keeps refusing pages (#1118).
+   */
+  pauseReason: 'rate_limit' | 'ai_unavailable' | 'archive_unavailable' | 'ocr_unavailable' | null;
   lastProcessed: { documentId: number; title: string | null; processedAt: number } | null;
   processedToday: number;
   counts: { processed: number; failed: number; skipped: number };

@@ -22,6 +22,7 @@ import { kindOf } from '../../shared/fileTypes.js';
 import { LocalBackend } from '../archive/backend.js';
 import { makeSearchablePdf } from './searchablePdf.js';
 import { sharedOllamaContext, VisionOcrEngine } from './vision.js';
+import { VisionPageStore } from './visionPages.js';
 
 const log = logger.child({ module: 'ocr' });
 
@@ -69,10 +70,14 @@ export class OcrService {
     private readonly ctx: AppContext,
     private readonly engineFactory: EngineFactory = (o, release) => new OcrWorkerEngine(o, { release }),
   ) {
+    this.visionPages = new VisionPageStore(path.join(ctx.dataDir, 'ocr-pages'));
     ctx.config.on('change', (next, prev) => {
       if (this.engineKey(next) !== this.engineKey(prev)) void this.disposeEngine();
     });
   }
+
+  /** Pages a vision model read of documents that are not done yet (#1118). */
+  private readonly visionPages: VisionPageStore;
 
   private get cfg(): AppConfig['ocr'] {
     return this.ctx.cfg.ocr;
@@ -86,7 +91,7 @@ export class OcrService {
   /** What reads the documents: PaddleOCR, or the vision model of the settings (#1055). */
   private documentEngine(): OcrEngine {
     if (this.cfg.engine !== 'vision') return this.getEngine();
-    return new VisionOcrEngine(this.cfg.vision, sharedOllamaContext(this.ctx.cfg.ai, this.cfg.vision));
+    return new VisionOcrEngine(this.cfg.vision, sharedOllamaContext(this.ctx.cfg.ai, this.cfg.vision), this.visionPages);
   }
 
   /** The documents can be read: a vision model only needs the page rendering (PDFium, sharp), not the OCR models. */

@@ -1736,6 +1736,16 @@ function VisionOcrSettings({ draft, set, locked }: SectionProps) {
         <Field label={t('Time per page (seconds)')} locked={locked['ocr.vision.timeoutSeconds']}>
           <NumberInput min={10} max={1800} {...bindNumber(draft, set, locked, 'ocr.vision.timeoutSeconds')} />
         </Field>
+        <Field
+          label={t('Time between pages (seconds)')}
+          locked={locked['ocr.vision.pageDelaySeconds']}
+          hint={t('For services with a rate limit, e.g. 4 for at most 15 pages a minute. 0: no pause.')}
+          help={t(
+            'At least this long between the starts of two page requests. After a rate limit (HTTP 429) the pages slow down by themselves, a page is tried again, and a document continues after the pages it has already read.',
+          )}
+        >
+          <NumberInput min={0} max={600} step={0.5} {...bindNumber(draft, set, locked, 'ocr.vision.pageDelaySeconds')} />
+        </Field>
         <Field label={t('Temperature')} locked={locked['ocr.vision.temperature']} hint={t('0 reads most exactly.')}>
           <NumberInput min={0} max={2} step={0.1} {...bindNumber(draft, set, locked, 'ocr.vision.temperature')} />
         </Field>

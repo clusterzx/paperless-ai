@@ -18,6 +18,11 @@ const de: Record<string, string> = {
     'Ein Modell, das Bilder liest, z. B. glm-ocr, qwen2.5vl, minicpm-v.',
   'Empty for servers without a key.': 'Leer bei Servern ohne Schlüssel.',
   'Time per page (seconds)': 'Zeit pro Seite (Sekunden)',
+  'Time between pages (seconds)': 'Zeit zwischen Seiten (Sekunden)',
+  'For services with a rate limit, e.g. 4 for at most 15 pages a minute. 0: no pause.':
+    'Für Dienste mit Ratenlimit, z. B. 4 für höchstens 15 Seiten pro Minute. 0: keine Pause.',
+  'At least this long between the starts of two page requests. After a rate limit (HTTP 429) the pages slow down by themselves, a page is tried again, and a document continues after the pages it has already read.':
+    'Mindestens so lange zwischen dem Start zweier Seitenanfragen. Nach einem Ratenlimit (HTTP 429) werden die Seiten von selbst langsamer gesendet, eine Seite wird erneut versucht, und ein Dokument macht nach den bereits gelesenen Seiten weiter.',
   'Instruction (optional)': 'Anweisung (optional)',
   'Empty: transcribe the page exactly, nothing else. Models made for OCR often want their own short instruction, e.g. glm-ocr: Text Recognition:':
     'Leer: die Seite genau abschreiben, sonst nichts. Modelle speziell für OCR erwarten oft eine eigene kurze Anweisung, z. B. glm-ocr: Text Recognition:',

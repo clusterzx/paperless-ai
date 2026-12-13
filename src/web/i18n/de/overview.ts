@@ -50,6 +50,9 @@ const de: Record<string, string> = {
   'Paperless-ngx cannot be reached. Processing continues automatically at {time}; no attempts are lost.':
     'Paperless-ngx ist nicht erreichbar. Die Verarbeitung geht um {time} automatisch weiter, es gehen keine Versuche verloren.',
   'Waiting for Paperless-ngx': 'Warte auf Paperless-ngx',
+  'Waiting for the OCR model': 'Warte auf das OCR-Modell',
+  'The vision model for OCR is rate-limiting or busy. Processing continues automatically at {time}, after the pages already read; no attempts are lost.':
+    'Das Vision-Modell für OCR begrenzt die Anfragen oder ist ausgelastet. Die Verarbeitung geht um {time} von selbst weiter, nach den bereits gelesenen Seiten; es gehen keine Versuche verloren.',
   'Recent changes': 'Letzte Änderungen',
   'What the AI changed in your documents': 'Was die KI an deinen Dokumenten geändert hat',
   'View all': 'Alle anzeigen',

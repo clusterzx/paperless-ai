@@ -1,7 +1,8 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { describeError, HttpError, request } from '../../src/server/util/http.js';
+import { bodyRetryAfterMs, describeError, HttpError, request } from '../../src/server/util/http.js';
+import { wrapError } from '../../src/server/ai/openai.js';
 
 describe('describeError', () => {
   const http = (body: unknown) => new HttpError('HTTP 400 Bad Request', 400, body, 'http://x');
@@ -84,5 +85,68 @@ describe('request', () => {
     const quota = (await request(url(), { retries: 3, retryDelayMs: 10 }).catch((e: unknown) => e)) as HttpError;
     expect(quota.retryable).toBe(false);
     expect(hits).toBe(1);
+  });
+});
+
+describe('rate limit or used-up quota (#1118)', () => {
+  // Gemini says "quota" also for its per-minute limit, but names a wait.
+  const gemini = [
+    {
+      error: {
+        code: 429,
+        message:
+          'You exceeded your current quota, please check your plan and billing details.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15\nPlease retry in 34.523213s.',
+        status: 'RESOURCE_EXHAUSTED',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '34s' }],
+      },
+    },
+  ];
+  const openaiQuota = { error: { message: 'You exceeded your current quota, please check your plan and billing details.', type: 'insufficient_quota', code: 'insufficient_quota' } };
+
+  it('reads the wait a provider names in the body', () => {
+    expect(bodyRetryAfterMs(gemini)).toBe(34_000);
+    expect(bodyRetryAfterMs('Rate limit reached. Please retry in 512ms.')).toBe(512);
+    expect(bodyRetryAfterMs('Please retry in 1.5 s')).toBe(1_500);
+    expect(bodyRetryAfterMs(openaiQuota)).toBeUndefined();
+    expect(bodyRetryAfterMs('Please retry in a few minutes')).toBeUndefined();
+    expect(bodyRetryAfterMs(undefined)).toBeUndefined();
+  });
+
+  it('takes a 429 with a named wait for a rate limit, also in the AI analysis', () => {
+    const limited = new HttpError('HTTP 429', 429, gemini, 'http://x');
+    expect([limited.rateLimited, limited.retryable]).toEqual([true, true]);
+    const quota = new HttpError('HTTP 429', 429, openaiQuota, 'http://x');
+    expect([quota.rateLimited, quota.retryable]).toEqual([false, false]);
+    expect(new HttpError('HTTP 429', 429, { error: { message: 'Rate limit reached' } }, 'http://x').rateLimited).toBe(true);
+    expect(new HttpError('HTTP 503', 503, undefined, 'http://x').rateLimited).toBe(false);
+
+    expect(wrapError(limited)).toMatchObject({ retryable: true, info: { rateLimited: true } });
+    expect(wrapError(limited).message).toMatch(/rate limit/);
+    expect(wrapError(quota)).toMatchObject({ retryable: false, info: { rateLimited: false } });
+    expect(wrapError(quota).message).toMatch(/quota exhausted/);
+  });
+
+  it('waits as long as the body says when there is no Retry-After header', async () => {
+    let hits = 0;
+    const server = http.createServer((req, res) => {
+      hits++;
+      if (hits === 1) {
+        res.writeHead(429, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([{ error: { message: 'You exceeded your current quota. Please retry in 0.08s.' } }]));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"ok":true}');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const started = Date.now();
+      const res = await request<{ ok: boolean }>(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { retries: 2, retryDelayMs: 1 });
+      expect(res.ok).toBe(true);
+      expect(hits).toBe(2);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(75);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

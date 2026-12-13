@@ -502,6 +502,11 @@ export const configSchema = z.object({
           prompt: z.string().max(4000).default(''),
           /** Longest a page may take. */
           timeoutSeconds: z.coerce.number().int().min(10).max(1800).default(180),
+          /**
+           * At least this long between the starts of two page requests to the server (#1118), e.g. 4 for
+           * at most 15 a minute; 0 = as fast as the model answers. After a rate limit the pages slow down by themselves.
+           */
+          pageDelaySeconds: z.coerce.number().min(0).max(600).default(0),
           /** 0 reads most exactly; some models want a higher value. */
           temperature: z.coerce.number().min(0).max(2).default(0),
           /** Longest side of a page image (px); smaller needs less GPU memory. */
