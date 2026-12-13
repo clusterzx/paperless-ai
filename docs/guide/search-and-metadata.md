@@ -31,6 +31,12 @@ With Paperless-ngx as the archive, words can only be left out next to words to s
 
 The filters for tags, correspondent, document type, date and library sit in a panel on the left. The two buttons next to the sorting put them **on top** instead, as a row of dropdowns like in Paperless-ngx, which leaves the full width to the list; a number on a dropdown counts its chosen filters. In the **grid** view, **S / M / L** set the size of the tiles: small ones show more documents at once, large ones also the document type and the tags. Both choices are kept in the browser. On small screens the filters open from the **Filters** button.
 
+Tags show in their colour, as filled chips with black or white text, whichever reads better: the colour set under *Tags & metadata* (with Paperless-ngx: the colour of the tag there), or else one picked by the name, so a tag always looks the same. As in Paperless-ngx, the correspondent stands in bold in the accent colour: in front of the title on the tiles (*Correspondent: Title*), in its own column in the list. Selected documents get a frame or a bar in the accent colour; deleting, removing and revoking are red everywhere.
+
+## Bold & high contrast
+
+The account menu (bottom left, *Account & appearance*) has the style **Bold & high contrast**, in light and dark: clearly separated areas (darker sidebar, grey page, white cards with stronger borders and shadows, the filters as a panel of their own), text of at least 7:1 contrast (WCAG AAA), and buttons, links and switches in the accent colour instead of grey. It is kept with your account, so it applies on every device you sign in on. Until you choose, it follows the system's *increased contrast* setting.
+
 ## Several documents at once
 
 Tick documents in the list (or *Select all* of a search) – the bar at the bottom adds or removes tags, sets the correspondent or type, analyses, runs a workflow, deletes or **downloads** them: one ZIP file with the archived PDFs (where there are any) or the original files, at most 1,000 documents. Documents you cannot read are named in `_errors.txt` inside the ZIP.

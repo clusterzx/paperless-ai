@@ -70,6 +70,7 @@ export const systemRoutes =
                 role: p.role,
                 displayName: me?.display_name ?? null,
                 avatarUrl: avatarUrl(p.userId, ctx.repos.users.avatarSha256(p.userId)),
+                contrast: me?.ui_contrast ?? null,
               }
             : undefined,
         version: ctx.version,

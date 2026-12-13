@@ -246,7 +246,7 @@ function StoragePaths() {
               <IconButton label={t('Edit {name}', { name: sp.name })} onClick={() => setEditing(sp)}>
                 <Pencil className="size-4" />
               </IconButton>
-              <IconButton label={t('Delete {name}', { name: sp.name })} onClick={() => void remove(sp)}>
+              <IconButton danger label={t('Delete {name}', { name: sp.name })} onClick={() => void remove(sp)}>
                 <Trash2 className="size-4" />
               </IconButton>
             </li>

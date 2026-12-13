@@ -87,7 +87,7 @@ export default function TrashPage() {
               <Button icon={<RotateCcw className="size-4" />} disabled={busy} onClick={() => restore(ids)}>
                 {selected.size ? t('Restore {n}', { n: selected.size }) : t('Restore all')}
               </Button>
-              <Button variant="ghost" icon={<Trash2 className="size-4" />} disabled={busy} onClick={() => purge(ids)}>
+              <Button variant="destructive" icon={<Trash2 className="size-4" />} disabled={busy} onClick={() => purge(ids)}>
                 {selected.size ? t('Delete {n} for good', { n: selected.size }) : t('Delete all for good')}
               </Button>
             </>

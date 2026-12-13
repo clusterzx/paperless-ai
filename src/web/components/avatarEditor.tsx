@@ -68,7 +68,7 @@ export function AvatarEditor({
           {url ? t('Change picture') : t('Upload picture')}
         </Button>
         {url && (
-          <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => void remove()}>
+          <Button size="sm" variant="destructive" icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => void remove()}>
             {t('Remove')}
           </Button>
         )}

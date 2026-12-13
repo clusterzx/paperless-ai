@@ -491,6 +491,33 @@ test('sets a profile picture that shows in the account menu and removes it', asy
   await expect(menu.locator('img')).toHaveCount(0);
 });
 
+test('switches to bold & high contrast, kept with the account, and shows tags in colour (#1116)', async ({ page, browser }) => {
+  await login(page);
+  await page.goto('/documents');
+  // Tags in their colour, in every style: a filled chip with readable text.
+  const chip = page.locator('td').getByText('zzz-sort', { exact: true }).first();
+  // rgb(…), not the transparent rgba(0, 0, 0, 0) of a plain badge
+  await expect(chip).toHaveCSS('background-color', /^rgb\(/);
+
+  await page.getByRole('button', { name: /Account & appearance/ }).click();
+  const toggle = page.getByRole('switch', { name: /^Bold & high contrast/ });
+  await toggle.click();
+  await expect(page.locator('html')).toHaveAttribute('data-contrast', 'high');
+  await expect.poll(async () => (await (await page.request.get('/api/session')).json()).user.contrast).toBe('high');
+  // Another browser of the same account gets it too.
+  const other = await browser.newContext();
+  const second = await other.newPage();
+  await login(second);
+  await expect(second.locator('html')).toHaveAttribute('data-contrast', 'high');
+  await other.close();
+
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /Account & appearance/ }).click();
+  await page.getByRole('switch', { name: /^Bold & high contrast/ }).click();
+  await expect(page.locator('html')).not.toHaveAttribute('data-contrast', 'high');
+  await expect.poll(async () => (await (await page.request.get('/api/session')).json()).user.contrast).toBe('standard');
+});
+
 test('sets the own display name under Account', async ({ page }) => {
   await login(page);
   await page.goto('/settings?tab=account');

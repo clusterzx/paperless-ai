@@ -635,6 +635,15 @@ const MIGRATIONS: Migration[] = [
         ALTER TABLE intake_mail_accounts ADD COLUMN after_label TEXT;
       `),
   },
+  {
+    version: 28,
+    name: 'users: style of the interface',
+    up: (db) =>
+      db.exec(`
+        -- 'standard' or 'high' (bold & high contrast, #1116); NULL: as the system asks (prefers-contrast)
+        ALTER TABLE users ADD COLUMN ui_contrast TEXT;
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

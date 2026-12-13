@@ -18,7 +18,6 @@ import {
   Play,
   Sparkles,
   Square,
-  Tag,
   Trash2,
   X,
 } from 'lucide-react';
@@ -64,6 +63,7 @@ import {
   stateFromSearch,
   StatusIcon,
   TagChips,
+  TagDot,
   toggleId,
   useArchive,
   type ListState,
@@ -86,6 +86,29 @@ const TILE_GRID: Record<TileSize, string> = {
 };
 type TileSize = 's' | 'm' | 'l';
 
+/** "Correspondent: Title", the correspondent in bold and the accent colour, as in Paperless-ngx (#1116). */
+function TitleWithCorrespondent({
+  title,
+  correspondent,
+  prefixClassName,
+}: {
+  title: string;
+  correspondent: string | null;
+  /** E.g. only where the list has no column of its own for it. */
+  prefixClassName?: string;
+}) {
+  if (!correspondent) return <>{title}</>;
+  return (
+    <>
+      <span className={prefixClassName}>
+        <span className="font-semibold text-accent-text">{correspondent}</span>
+        <span className="text-muted">: </span>
+      </span>
+      {title}
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- filters
 
 function FacetList({
@@ -95,6 +118,7 @@ function FacetList({
   onToggle,
   extra,
   bare = false,
+  tagColor,
 }: {
   title: string;
   items: { id: number; name: string; count: number }[];
@@ -103,6 +127,8 @@ function FacetList({
   extra?: ReactNode;
   /** In a dropdown of the filter bar: no heading, the search earlier, every entry (the dropdown scrolls). */
   bare?: boolean;
+  /** Tags: a dot in each tag's colour (#1116). */
+  tagColor?: (id: number) => string | null;
 }) {
   const [all, setAll] = useState(false);
   const [find, setFind] = useState('');
@@ -139,7 +165,8 @@ function FacetList({
                   on && 'bg-accent-soft text-accent-text',
                 )}
               >
-                {on ? <CheckSquare className="size-3.5 shrink-0" /> : <Square className="size-3.5 shrink-0 text-faint" />}
+                {on ? <CheckSquare className="size-3.5 shrink-0" /> : <Square className="size-3.5 shrink-0 text-muted" />}
+                {tagColor && <TagDot name={i.name} color={tagColor(i.id)} />}
                 <span className="min-w-0 flex-1 truncate">{i.name}</span>
                 <span className="text-xs text-muted tabular-nums">{formatNumber(i.count)}</span>
               </button>
@@ -231,6 +258,7 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
           items={tags}
           selected={idSet(state.tags)}
           onToggle={(id) => set({ tags: toggleId(state.tags, id) })}
+          tagColor={meta.tagColor}
         />
       ),
     });
@@ -717,7 +745,8 @@ export default function DocumentsPage() {
       <div className={cn(!filtersOnTop && 'lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-8')}>
         {!filtersOnTop && (
           <aside className="hidden lg:block">
-            <div className="sticky top-6 max-h-[calc(100vh-3rem)] overflow-y-auto pr-1">
+            {/* Bold & high contrast (#1116): the filters as a panel of their own. */}
+            <div className="sticky top-6 max-h-[calc(100vh-3rem)] overflow-y-auto pr-1 contrast:rounded-2xl contrast:border contrast:border-border contrast:bg-surface-2 contrast:p-4 contrast:pr-3">
               <Filters state={state} set={set} facets={facets} meta={meta} />
             </div>
           </aside>
@@ -776,7 +805,7 @@ export default function DocumentsPage() {
                     title={{ s: t('Small tiles'), m: t('Medium tiles'), l: t('Large tiles') }[size]}
                     onClick={() => setTileSize(size)}
                     className={cn(
-                      'h-8 min-w-8 rounded-lg px-2 text-xs font-semibold text-muted uppercase transition hover:text-fg',
+                      'h-8 min-w-8 rounded-lg px-2 text-xs font-semibold text-muted uppercase transition hover:text-fg contrast:text-accent-text contrast:aria-pressed:bg-accent contrast:aria-pressed:text-on-accent',
                       tileSize === size && 'bg-surface-2 text-fg',
                     )}
                   >
@@ -809,7 +838,7 @@ export default function DocumentsPage() {
             <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
               {idSet(state.tags).map((tag) => (
                 <Badge key={`t${tag}`} tone="accent">
-                  <Tag className="size-3" /> {meta.tagName(tag)}
+                  <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> {meta.tagName(tag)}
                   <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tags: toggleId(state.tags, tag) })}>
                     <X className="size-3" />
                   </button>
@@ -890,7 +919,8 @@ export default function DocumentsPage() {
                   key={d.id}
                   className={cn(
                     'group relative overflow-hidden rounded-2xl border bg-surface shadow-card transition hover:shadow-pop',
-                    selected.has(d.id) ? 'border-accent' : 'border-border',
+                    // A selected document stands out before a bulk action (#1116).
+                    selected.has(d.id) ? 'border-accent ring-2 ring-accent/45' : 'border-border',
                   )}
                 >
                   <button
@@ -908,20 +938,19 @@ export default function DocumentsPage() {
                   <Link href={`/documents/${d.id}`} className="block">
                     <DocumentThumb id={d.id} className="aspect-[3/4] border-b border-border" />
                     <div className={cn('space-y-1', tileSize === 's' ? 'p-2' : 'p-3')}>
-                      <div className={cn('line-clamp-2 font-medium [overflow-wrap:anywhere]', tileSize === 's' ? 'text-xs' : 'text-sm')}>{d.title}</div>
+                      <div className={cn('line-clamp-2 font-medium [overflow-wrap:anywhere]', tileSize === 's' ? 'text-xs' : 'text-sm')}>
+                        <TitleWithCorrespondent title={d.title} correspondent={meta.correspondentName(d.correspondent)} />
+                      </div>
                       <div className="flex items-center justify-between text-xs text-muted">
                         <span>{formatDate(d.created)}</span>
                         {tileSize !== 's' && <StatusIcon status={d.status} />}
                       </div>
-                      {tileSize !== 's' && (
-                        <div className="truncate text-xs text-muted">{meta.correspondentName(d.correspondent) ?? ''}</div>
-                      )}
                       {tileSize === 'l' && (
                         <>
                           {d.document_type != null && (
                             <div className="truncate text-xs text-muted">{meta.documentTypeName(d.document_type)}</div>
                           )}
-                          <TagChips ids={d.tags} name={(id) => meta.tagName(id)} max={6} className="pt-0.5" />
+                          <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} max={6} className="pt-0.5" />
                         </>
                       )}
                     </div>
@@ -932,7 +961,7 @@ export default function DocumentsPage() {
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-border bg-surface shadow-card">
               <table className="w-full text-sm">
-                <thead className="border-b border-border text-left text-xs text-muted">
+                <thead className="border-b border-border text-left text-xs text-muted contrast:bg-surface-3 contrast:text-fg">
                   <tr>
                     <th className="w-10 px-3 py-2.5">
                       <button type="button" aria-label={allOnScreen ? t('Select none') : t('Select all')} onClick={toggleAll}>
@@ -951,14 +980,17 @@ export default function DocumentsPage() {
                   {rows.map((d) => (
                     <tr
                       key={d.id}
-                      className={cn('align-top transition hover:bg-surface-2/60', selected.has(d.id) && 'bg-accent-soft/40')}
+                      className={cn(
+                        'align-top transition hover:bg-surface-2/60',
+                        selected.has(d.id) && 'bg-accent-soft shadow-[inset_3px_0_0_var(--accent)] hover:bg-accent-soft',
+                      )}
                     >
                       <td className="px-3 py-2.5">
                         <button type="button" aria-label={t('Select')} onClick={() => toggle(d.id)}>
                           {selected.has(d.id) ? (
                             <CheckSquare className="size-4 text-accent" />
                           ) : (
-                            <Square className="size-4 text-faint" />
+                            <Square className="size-4 text-muted" />
                           )}
                         </button>
                       </td>
@@ -966,7 +998,13 @@ export default function DocumentsPage() {
                         <Link href={`/documents/${d.id}`} className="flex min-w-0 gap-3">
                           <DocumentThumb id={d.id} className="hidden h-12 w-9 shrink-0 rounded border border-border sm:flex" />
                           <span className="min-w-0">
-                            <span className="block font-medium text-fg hover:underline">{d.title}</span>
+                            <span className="block font-medium text-fg hover:underline">
+                              <TitleWithCorrespondent
+                                title={d.title}
+                                correspondent={meta.correspondentName(d.correspondent)}
+                                prefixClassName="md:hidden"
+                              />
+                            </span>
                             {d.snippet ? (
                               <span
                                 className="mt-0.5 line-clamp-2 block text-xs text-muted [&_mark]:rounded [&_mark]:bg-warn/25 [&_mark]:px-0.5 [&_mark]:text-fg"
@@ -983,14 +1021,14 @@ export default function DocumentsPage() {
                           </span>
                         </Link>
                       </td>
-                      <td className="hidden px-2 py-2.5 text-muted md:table-cell">
+                      <td className="hidden px-2 py-2.5 font-medium text-accent-text md:table-cell">
                         {meta.correspondentName(d.correspondent) ?? '–'}
                       </td>
                       <td className="hidden px-2 py-2.5 text-muted xl:table-cell">
                         {meta.documentTypeName(d.document_type) ?? '–'}
                       </td>
                       <td className="hidden px-2 py-2.5 lg:table-cell">
-                        <TagChips ids={d.tags} name={meta.tagName} max={3} />
+                        <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} max={3} />
                       </td>
                       <td className="px-2 py-2.5 whitespace-nowrap text-muted">{formatDate(d.created)}</td>
                       <td className="px-3 py-2.5">
@@ -1088,7 +1126,7 @@ export default function DocumentsPage() {
           )}
           <Button
             size="sm"
-            variant="ghost"
+            variant="destructive"
             icon={<Trash2 className="size-3.5" />}
             disabled={busy}
             onClick={async () => {

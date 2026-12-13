@@ -177,6 +177,8 @@ const de: Record<string, string> = {
   Dark: 'Dunkel',
   Theme: 'Design',
   'Accent colour': 'Akzentfarbe',
+  'Bold & high contrast': 'Kräftig & kontrastreich',
+  'Clearer borders, colours and text. Kept with your account.': 'Deutlichere Rahmen, Farben und Schrift. Gilt für dein Konto.',
   'Account and appearance': 'Konto und Darstellung',
   Accent: 'Akzentfarbe',
   'Support the project': 'Projekt unterstützen',

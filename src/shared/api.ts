@@ -510,7 +510,15 @@ export interface SessionInfo {
   /** The setup asks for the code from the log (credentials were configured before the first account). */
   setupCode: boolean;
   /** displayName is null when the account has none – show the username then. */
-  user?: { id: number; username: string; role: InstanceRole; displayName: string | null; avatarUrl: string | null };
+  user?: {
+    id: number;
+    username: string;
+    role: InstanceRole;
+    displayName: string | null;
+    avatarUrl: string | null;
+    /** Style of the interface, kept with the account (#1116); null: as the system asks (prefers-contrast). */
+    contrast?: 'standard' | 'high' | null;
+  };
   version: string;
   features: { rag: boolean; calendar: boolean };
   /** The archive backend (null while it is not configured). */

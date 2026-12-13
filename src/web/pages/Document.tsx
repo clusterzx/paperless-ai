@@ -244,6 +244,7 @@ function DetailsForm({
           value={draft.tags}
           onChange={(tags) => set({ tags })}
           suggestions={meta.tags.map((tag) => tag.name)}
+          colorOf={(name) => meta.tags.find((tag) => tag.name.toLowerCase() === name.toLowerCase())?.color}
           disabled={readOnly}
         />
       </Field>
@@ -546,7 +547,7 @@ export default function DocumentPage() {
               </Button>
             )}
             {canEdit && (
-              <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={remove}>
+              <Button variant="destructive" icon={<Trash2 className="size-4" />} onClick={remove}>
                 {t('Delete')}
               </Button>
             )}

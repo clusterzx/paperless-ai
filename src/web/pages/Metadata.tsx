@@ -25,6 +25,7 @@ import { del, errorMessage, get, patch, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { cn, formatNumber } from '../lib/format';
 import { loadMetadata } from '../lib/metadata';
+import { tagColor } from '../lib/tagColor';
 import { locale, t } from '../lib/i18n';
 
 /** create/rename/none/count/merge: whole sentences per kind – in German the words change with the kind (Neuer Tag, Neues Feld). */
@@ -141,7 +142,9 @@ function EditModal({
   onSaved: () => void;
 }) {
   const [name, setName] = useState(item?.name ?? '');
-  const [color, setColor] = useState(item?.color ?? '#6366f1');
+  // Until one is picked: the colour the tag is shown in (its own, or one by its name, #1116).
+  const [picked, setPicked] = useState<string | null>(item?.color ?? null);
+  const color = picked ?? tagColor(name.trim() || item?.name || '', null);
   const [dataType, setDataType] = useState('string');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -186,7 +189,7 @@ function EditModal({
         </Field>
         {kind.id === 'tags' && (
           <Field label={t('Colour')}>
-            <Input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="h-10 w-20 p-1" />
+            <Input type="color" value={color} onChange={(e) => setPicked(e.target.value)} className="h-10 w-20 p-1" />
           </Field>
         )}
         {kind.id === 'custom-fields' && !item && (
@@ -654,7 +657,7 @@ export default function MetadataPage() {
                         })
                       }
                     />
-                    {i.color && <span className="size-3 shrink-0 rounded-full" style={{ background: i.color }} />}
+                    {kind.id === 'tags' && <span className="size-3 shrink-0 rounded-full" style={{ background: tagColor(i.name, i.color) }} />}
                     <span className="min-w-0 flex-1 truncate font-medium">{i.name}</span>
                     {i.data_type && <Badge>{i.data_type}</Badge>}
                     {kind.filter ? (
@@ -672,7 +675,7 @@ export default function MetadataPage() {
                     <IconButton label={t('Rename')} onClick={() => setEdit(i)}>
                       <Pencil className="size-4" />
                     </IconButton>
-                    <IconButton label={t('Delete')} onClick={() => remove(i)}>
+                    <IconButton danger label={t('Delete')} onClick={() => remove(i)}>
                       <Trash2 className="size-4" />
                     </IconButton>
                   </li>

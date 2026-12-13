@@ -385,7 +385,7 @@ function SettingsTab({
       />
       {manage && (
         <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-4">
-          <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={remove}>
+          <Button variant="destructive" icon={<Trash2 className="size-4" />} onClick={remove}>
             {t('Delete library')}
           </Button>
           <Button variant="primary" disabled={busy || !name.trim()} onClick={save}>
@@ -469,6 +469,7 @@ function MembersTab({ library, manage }: { library: LibraryInfo; manage: boolean
                   ))}
                 </Select>
                 <IconButton
+                  danger
                   label={t('Remove {name}', { name: m.name })}
                   onClick={() => change(list.filter((x) => key(x) !== key(m)))}
                 >
@@ -610,7 +611,7 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
                 </div>
                 {f.problem && <div className="mt-0.5 text-xs text-danger">{f.problem}</div>}
               </div>
-              <IconButton label={t('Remove {name}', { name: f.path })} onClick={() => remove(f)}>
+              <IconButton danger label={t('Remove {name}', { name: f.path })} onClick={() => remove(f)}>
                 <Trash2 className="size-4" />
               </IconButton>
             </li>
@@ -843,7 +844,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                   {t('Edit')}
                 </Button>
               )}
-              <IconButton label={t('Remove {name}', { name: a.name })} onClick={() => void remove(a)}>
+              <IconButton danger label={t('Remove {name}', { name: a.name })} onClick={() => void remove(a)}>
                 <Trash2 className="size-4" />
               </IconButton>
             </li>
@@ -1044,6 +1045,7 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                     <option value="ignore">{t('ignore')}</option>
                   </Select>
                   <IconButton
+                    danger
                     label={t('Remove rule')}
                     onClick={() => setEditing({ ...editing, rules: editing.rules.filter((_, j) => j !== i) })}
                   >

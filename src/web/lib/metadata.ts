@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { get } from './api';
 
 export interface Metadata {
-  tags: { id: number; name: string; color?: string; document_count?: number }[];
+  tags: { id: number; name: string; color?: string | null; document_count?: number }[];
   correspondents: { id: number; name: string; document_count?: number }[];
   documentTypes: { id: number; name: string; document_count?: number }[];
   customFields: CustomFieldMeta[];
@@ -31,6 +31,8 @@ export function loadMetadata(force = false): Promise<Metadata> {
 
 export interface MetadataLookup extends Metadata {
   tagName: (id: number) => string;
+  /** The colour stored for a tag, if any (see tagColor.ts for the one shown). */
+  tagColor: (id: number) => string | null;
   correspondentName: (id: number | null | undefined) => string | null;
   documentTypeName: (id: number | null | undefined) => string | null;
 }
@@ -51,6 +53,7 @@ export function useMetadata(): MetadataLookup & { loaded: boolean; reload: () =>
   }, [nonce]);
   const m = data ?? empty;
   const tags = new Map(m.tags.map((t) => [t.id, t.name]));
+  const tagColors = new Map(m.tags.map((t) => [t.id, t.color ?? null]));
   const corr = new Map(m.correspondents.map((t) => [t.id, t.name]));
   const types = new Map(m.documentTypes.map((t) => [t.id, t.name]));
 
@@ -78,6 +81,7 @@ export function useMetadata(): MetadataLookup & { loaded: boolean; reload: () =>
     loaded: data !== null,
     reload: () => setNonce((n) => n + 1),
     tagName: (id) => lookup(tags, 't', id) ?? `#${id}`,
+    tagColor: (id) => tagColors.get(id) ?? null,
     correspondentName: (id) => (id == null ? null : (lookup(corr, 'c', id) ?? null)),
     documentTypeName: (id) => (id == null ? null : (lookup(types, 'd', id) ?? null)),
   };

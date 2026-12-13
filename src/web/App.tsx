@@ -3,7 +3,7 @@ import { Redirect, Route, Switch, useLocation } from 'wouter';
 import { RefreshCw } from 'lucide-react';
 import { Layout } from './components/Layout';
 import { Button, ConfirmProvider, EmptyState, Spinner, ToastProvider } from './components/ui';
-import { SessionProvider, ThemeProvider, useSession } from './lib/session';
+import { ContrastProvider, SessionProvider, ThemeProvider, useSession } from './lib/session';
 import { t } from './lib/i18n';
 import type { TabId } from './pages/Document';
 
@@ -209,11 +209,13 @@ export default function App() {
   return (
     <ThemeProvider>
       <SessionProvider>
-        <ToastProvider>
-          <ConfirmProvider>
-            <Routes />
-          </ConfirmProvider>
-        </ToastProvider>
+        <ContrastProvider>
+          <ToastProvider>
+            <ConfirmProvider>
+              <Routes />
+            </ConfirmProvider>
+          </ToastProvider>
+        </ContrastProvider>
       </SessionProvider>
     </ThemeProvider>
   );

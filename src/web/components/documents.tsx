@@ -8,6 +8,7 @@ import { Badge } from './ui';
 import { cn } from '../lib/format';
 import { useSession } from '../lib/session';
 import { t } from '../lib/i18n';
+import { tagColor, textOn } from '../lib/tagColor';
 
 /** The archive mode and capabilities (null while not configured). */
 export function useArchive() {
@@ -34,14 +35,38 @@ export function DocumentThumb({ id, className, alt = '' }: { id: number; classNa
   );
 }
 
+/** A tag in its colour (#1116), with black or white text, whichever reads better. */
+export function TagChip({ name, color, className }: { name: string; color?: string | null; className?: string }) {
+  const background = tagColor(name, color);
+  return (
+    <span
+      className={cn(
+        'inline-flex max-w-full items-center truncate rounded-full px-2 py-0.5 text-[11.5px] leading-[1.35] font-medium shadow-[inset_0_0_0_1px_rgb(0_0_0/0.08)]',
+        className,
+      )}
+      style={{ background, color: textOn(background) }}
+    >
+      {name}
+    </span>
+  );
+}
+
+/** The small dot of a tag's colour, e.g. in filter lists. */
+export function TagDot({ name, color }: { name: string; color?: string | null }) {
+  return <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ background: tagColor(name, color) }} />;
+}
+
 export function TagChips({
   ids,
   name,
+  color,
   max = 4,
   className,
 }: {
   ids: number[];
   name: (id: number) => string;
+  /** The colour of a tag as stored (none: one picked by its name). */
+  color?: (id: number) => string | null | undefined;
   max?: number;
   className?: string;
 }) {
@@ -50,7 +75,7 @@ export function TagChips({
   return (
     <div className={cn('flex flex-wrap gap-1', className)}>
       {shown.map((tag) => (
-        <Badge key={tag}>{name(tag)}</Badge>
+        <TagChip key={tag} name={name(tag)} color={color?.(tag)} />
       ))}
       {ids.length > max && <Badge title={ids.slice(max).map(name).join(', ')}>+{ids.length - max}</Badge>}
     </div>

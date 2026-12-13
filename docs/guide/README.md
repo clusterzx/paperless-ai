@@ -15,7 +15,7 @@
 - [Getting documents in](intake.md) – upload, REST, WebDAV, watch folders, e-mail, phone (built-in archive)
 - [Mobile apps](mobile-apps.md) – Swift Paperless, Paperless Mobile, Paperparrot and other Paperless-ngx apps with the built-in archive
 - [AI agents (MCP)](mcp.md) – the MCP server for Claude, Hermes, OpenCode …, permissions of API keys
-- [Search, tags and metadata](search-and-metadata.md) – search syntax, find duplicates, sorting, custom fields
+- [Search, tags and metadata](search-and-metadata.md) - search syntax, find duplicates, sorting, custom fields, views and the style *Bold & high contrast*
 - [Prompt rules](prompt-rules.md) – other prompts and settings per kind of document
 - [OCR](ocr.md) – reading scans locally with PaddleOCR, searchable PDFs
 - [Ask your archive](ask-your-archive.md) – embeddings, embedding prompts, smart search terms

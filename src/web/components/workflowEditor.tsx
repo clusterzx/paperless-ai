@@ -1252,7 +1252,7 @@ export function WorkflowEditor({
       <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-4">
         <div className="flex gap-2">
           {initial && initial.id > 0 && !locked && (
-            <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={remove}>
+            <Button variant="destructive" icon={<Trash2 className="size-4" />} onClick={remove}>
               {t('Delete')}
             </Button>
           )}

@@ -125,6 +125,22 @@ describe('authentication', () => {
     ).toBe(403);
   });
 
+  it('keeps the style of the interface with the account (#1116)', async () => {
+    const mia = await h.login('mia', 'mia password 1');
+    const admin = await h.login();
+    const session = async (cookie: string) => (await h.inject({ method: 'GET', url: '/api/session', headers: { cookie } })).json().user;
+    expect((await session(mia)).contrast).toBeNull(); // as the system asks
+    const set = await h.inject({ method: 'PATCH', url: '/api/account/profile', headers: { cookie: mia }, payload: { contrast: 'high' } });
+    expect(set.statusCode, set.body).toBe(200);
+    expect((await session(mia)).contrast).toBe('high');
+    // Only for this account, and other fields stay.
+    expect((await session(admin)).contrast).toBeNull();
+    expect((await session(mia)).displayName).toBeNull();
+    expect((await h.inject({ method: 'PATCH', url: '/api/account/profile', headers: { cookie: mia }, payload: { contrast: 'neon' } })).statusCode).toBe(400);
+    await h.inject({ method: 'PATCH', url: '/api/account/profile', headers: { cookie: mia }, payload: { contrast: null } });
+    expect((await session(mia)).contrast).toBeNull();
+  });
+
   it('rejects wrong credentials', async () => {
     const wrongPw = await h.inject({
       method: 'POST',

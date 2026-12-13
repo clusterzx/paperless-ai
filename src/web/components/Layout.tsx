@@ -40,12 +40,12 @@ import { errorMessage, get, post } from '../lib/api';
 import { cn } from '../lib/format';
 import { lang, LANGUAGES, setLanguage, t } from '../lib/i18n';
 import { hasUnsavedChanges, useInterval } from '../lib/hooks';
-import { ACCENTS, clearUserData, useAccent, useSession, useTheme, type ThemePref } from '../lib/session';
+import { ACCENTS, clearUserData, useAccent, useContrast, useSession, useTheme, type ThemePref } from '../lib/session';
 import { Wordmark } from './Brand';
 import { settingsTabs } from '../lib/settingsTabs';
 import { SupportModal, useSupportReminder } from './SupportReminder';
 import { CommandPalette, type Command } from './CommandPalette';
-import { Avatar, rovingKeyDown, useConfirm, useDialog, useToast } from './ui';
+import { Avatar, rovingKeyDown, Switch, useConfirm, useDialog, useToast } from './ui';
 import { useUploads } from '../lib/uploads';
 
 export { Logo } from './Brand';
@@ -102,6 +102,19 @@ function ThemeSwitcher() {
         </button>
       ))}
     </div>
+  );
+}
+
+/** The bold, high-contrast style (#1116), kept with the account. */
+function ContrastSwitch() {
+  const [contrast, setContrast] = useContrast();
+  return (
+    <Switch
+      label={t('Bold & high contrast')}
+      description={t('Clearer borders, colours and text. Kept with your account.')}
+      checked={contrast === 'high'}
+      onChange={(v) => setContrast(v ? 'high' : 'standard')}
+    />
   );
 }
 
@@ -202,6 +215,7 @@ function UserMenu({ onLogout, onSupport, onNavigate }: { onLogout: () => void; o
                 <div className="mb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Theme')}</div>
                 <ThemeSwitcher />
               </div>
+              <ContrastSwitch />
               <div>
                 <div className="mb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Accent')}</div>
                 <AccentPicker />
@@ -545,11 +559,16 @@ export function Layout({ children }: { children: ReactNode }) {
         className={cn(
           'group flex items-center gap-3 rounded-[10px] px-2.5 py-[7px] text-[13.5px] font-medium transition [&_svg]:size-[17px]',
           isActive(item.href)
-            ? 'bg-surface text-fg shadow-xs ring-1 ring-border'
+            ? 'bg-surface text-fg shadow-xs ring-1 ring-border contrast:bg-accent contrast:text-on-accent contrast:ring-accent'
             : 'text-muted hover:bg-surface/60 hover:text-fg',
         )}
       >
-        <span className={cn('transition-colors', isActive(item.href) ? 'text-accent' : 'text-faint group-hover:text-fg')}>
+        <span
+          className={cn(
+            'transition-colors',
+            isActive(item.href) ? 'text-accent contrast:text-on-accent' : 'text-faint group-hover:text-fg',
+          )}
+        >
           {item.icon}
         </span>
         {item.label}

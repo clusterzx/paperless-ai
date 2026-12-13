@@ -147,6 +147,7 @@ export function ShareModal({ doc, onClose }: { doc: DocumentDetail; onClose: () 
                   <Copy className="size-4" />
                 </IconButton>
                 <IconButton
+                  danger
                   label={t('Revoke link')}
                   onClick={async () => {
                     if (await revoke(l)) links.setData((d) => (d ?? []).filter((x) => x.id !== l.id));
