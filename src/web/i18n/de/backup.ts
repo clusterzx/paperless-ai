@@ -67,6 +67,19 @@ const de: Record<string, string> = {
   'Done. On to the sign-in…': 'Fertig. Weiter zur Anmeldung …',
   'Restart Paperless-AI (e.g. docker restart paperless-ai) to put the backup in place.':
     'Starte Paperless-AI neu (z. B. docker restart paperless-ai), um das Backup einzuspielen.',
+  'Download {name}': '{name} herunterladen',
+  'This is a path on your computer: the server only sees the folders mounted into its container, e.g. /backups.':
+    'Das ist ein Pfad auf deinem Computer: Der Server sieht nur die Ordner, die in seinen Container eingebunden sind, z. B. /backups.',
+  'The backup folder is not mounted': 'Der Backup-Ordner ist nicht eingebunden',
+  'The backups are on the volume of the data': 'Die Backups liegen auf dem Volume der Daten',
+  'It lies inside the container: the backups are lost when the container is recreated, e.g. by an update.':
+    'Er liegt im Container: Die Backups gehen verloren, wenn der Container neu erstellt wird, z. B. bei einem Update.',
+  'When that volume or disk is lost, the backups are lost with it.':
+    'Geht dieses Volume oder diese Festplatte verloren, sind auch die Backups weg.',
+  'Mount a folder of the host as /backups and set the folder below to /backups, or download the backups now and then.':
+    'Binde einen Ordner des Hosts als /backups ein und stelle unten den Ordner auf /backups, oder lade die Backups ab und zu herunter.',
+  'In docker-compose.yml, under volumes of paperless-ai:': 'In der docker-compose.yml unter volumes von paperless-ai:',
+  'With docker run: -v /srv/backups/paperless-ai:/backups': 'Mit docker run: -v /srv/backups/paperless-ai:/backups',
 };
 
 export default de;

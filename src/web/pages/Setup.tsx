@@ -125,7 +125,7 @@ export default function SetupPage() {
   return (
     <Wizard
       defaults={defaults}
-      login={session?.login ?? { password: true, sso: null }}
+      login={session?.login ?? { password: true, sso: null, appSso: false }}
       onDone={refresh}
       onRestore={defaults.needsUser ? () => setRestoring(true) : undefined}
     />

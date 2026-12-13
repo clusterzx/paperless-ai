@@ -23,10 +23,11 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Copy, Info, Loader2, Lock, X, XCircle } from 'lucide-react';
 import { cn } from '../lib/format';
 import { t } from '../lib/i18n';
+import { tagColor, textOn } from '../lib/tagColor';
 
 // ------------------------------------------------------------------ buttons
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle';
+type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle' | 'destructive';
 type Size = 'sm' | 'md' | 'lg';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -39,12 +40,16 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 const variants: Record<Variant, string> = {
   primary:
     'border border-transparent bg-accent bg-linear-to-b from-white/14 to-transparent text-on-accent shadow-[var(--highlight),0_1px_2px_rgb(0_0_0/0.18),0_4px_12px_-4px_color-mix(in_srgb,var(--accent)_55%,transparent)] hover:bg-accent-strong active:translate-y-px',
+  // Bold & high contrast (#1116): clickable things in the accent colour, not grey.
   secondary:
-    'border border-border bg-surface text-fg shadow-xs hover:border-border-strong hover:bg-surface-2 active:translate-y-px',
-  ghost: 'border border-transparent text-muted hover:bg-surface-3/70 hover:text-fg',
+    'border border-border bg-surface text-fg shadow-xs hover:border-border-strong hover:bg-surface-2 active:translate-y-px contrast:border-accent/50 contrast:text-accent-text contrast:hover:border-accent contrast:hover:bg-accent-soft',
+  ghost:
+    'border border-transparent text-muted hover:bg-surface-3/70 hover:text-fg contrast:text-accent-text contrast:hover:bg-accent-soft contrast:hover:text-accent-text',
   danger:
     'border border-transparent bg-danger bg-linear-to-b from-white/12 to-transparent text-white shadow-[var(--highlight),0_1px_2px_rgb(0_0_0/0.18)] hover:brightness-110 active:translate-y-px dark:text-[#2a0509]',
   subtle: 'border border-transparent bg-accent-soft text-accent-text hover:bg-accent/15',
+  /** Deleting, removing, revoking: red in every style, so it is not hit by accident next to a normal action (#1116). */
+  destructive: 'border border-transparent text-danger hover:bg-danger-soft active:translate-y-px',
 };
 
 const sizes: Record<Size, string> = {
@@ -96,14 +101,22 @@ export function LinkButton({
   );
 }
 
-export function IconButton({ label, className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+export function IconButton({
+  label,
+  className,
+  danger,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; /** Deletes or removes something: red (#1116). */ danger?: boolean }) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       className={cn(
-        'inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-surface-3/70 hover:text-fg',
+        'inline-flex size-8 shrink-0 items-center justify-center rounded-lg transition',
+        danger
+          ? 'text-danger hover:bg-danger-soft'
+          : 'text-muted hover:bg-surface-3/70 hover:text-fg contrast:text-accent-text contrast:hover:bg-accent-soft contrast:hover:text-accent-text contrast:aria-pressed:bg-accent contrast:aria-pressed:text-on-accent',
         className,
       )}
       {...rest}
@@ -737,6 +750,7 @@ export function TagInput({
   placeholder = t('Add…'),
   disabled,
   tone = 'neutral',
+  colorOf,
 }: {
   value: string[];
   onChange: (v: string[]) => void;
@@ -744,6 +758,8 @@ export function TagInput({
   placeholder?: string;
   disabled?: boolean;
   tone?: Tone;
+  /** Tags of the archive: each chip in the tag's colour (#1116); the stored colour of a name, if any. */
+  colorOf?: (name: string) => string | null | undefined;
 }) {
   const [text, setText] = useState('');
   const listId = useId();
@@ -765,21 +781,37 @@ export function TagInput({
         disabled && 'opacity-60',
       )}
     >
-      {value.map((tag) => (
-        <Badge key={tag} tone={tone} className="gap-1 py-1 pr-1">
-          <span className="truncate">{tag}</span>
-          {!disabled && (
-            <button
-              type="button"
-              aria-label={t('Remove {name}', { name: tag })}
-              className="rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
-              onClick={() => onChange(value.filter((v) => v !== tag))}
+      {value.map((tag) => {
+        const remove = !disabled && (
+          <button
+            type="button"
+            aria-label={t('Remove {name}', { name: tag })}
+            className="rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+            onClick={() => onChange(value.filter((v) => v !== tag))}
+          >
+            <X className="size-3" />
+          </button>
+        );
+        if (colorOf) {
+          const background = tagColor(tag, colorOf(tag));
+          return (
+            <span
+              key={tag}
+              className="inline-flex max-w-full items-center gap-1 rounded-full py-1 pr-1 pl-2 text-[11.5px] leading-[1.35] font-medium"
+              style={{ background, color: textOn(background) }}
             >
-              <X className="size-3" />
-            </button>
-          )}
-        </Badge>
-      ))}
+              <span className="truncate">{tag}</span>
+              {remove}
+            </span>
+          );
+        }
+        return (
+          <Badge key={tag} tone={tone} className="gap-1 py-1 pr-1">
+            <span className="truncate">{tag}</span>
+            {remove}
+          </Badge>
+        );
+      })}
       <input
         id={fieldId}
         list={suggestions.length ? listId : undefined}

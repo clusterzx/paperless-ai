@@ -1,3 +1,4 @@
+import { appSignInAllowed } from '../appSignIn.js';
 import path from 'node:path';
 import { discardSetupCode, setupCodeRequired } from '../setupCode.js';
 import { claimUnownedLibraries } from '../firstAccount.js';
@@ -69,6 +70,7 @@ export const systemRoutes =
                 role: p.role,
                 displayName: me?.display_name ?? null,
                 avatarUrl: avatarUrl(p.userId, ctx.repos.users.avatarSha256(p.userId)),
+                contrast: me?.ui_contrast ?? null,
               }
             : undefined,
         version: ctx.version,
@@ -77,6 +79,7 @@ export const systemRoutes =
         login: {
           password: passwordLoginAllowed(ctx.cfg),
           sso: oidcUsable(ctx.cfg) ? ctx.cfg.auth.oidc.buttonLabel || 'Sign in with SSO' : null,
+          appSso: oidcUsable(ctx.cfg) && appSignInAllowed(ctx.cfg),
         },
       };
     });

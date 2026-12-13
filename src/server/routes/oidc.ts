@@ -9,6 +9,8 @@ import { isSecureRequest, issueSession, setSessionCookie } from '../auth.js';
 import { SECRET_MASK } from '../config/schema.js';
 import { logger } from '../logger.js';
 import { describeOidcError, discover, OIDC_ID_TOKEN_COOKIE, OidcLoginError, oidcService, oidcUsable, passwordLoginAllowed, safeNext } from '../oidc.js';
+import { APP_SIGN_IN_COOKIE, appRedirect, appSignInAllowed, appSignIns, PKCE_CHALLENGE, type AppRequest } from '../appSignIn.js';
+import type { AppSignInInfo } from '../../shared/api.js';
 
 const log = logger.child({ module: 'auth' });
 const LIMIT = { max: 30, timeWindow: '1 minute' };
@@ -30,12 +32,46 @@ export const oidcRoutes =
         config: { auth: 'public', rateLimit: LIMIT },
         schema: {
           hide: true,
-          querystring: z.object({ next: z.string().max(2000).optional(), link: z.enum(['1']).optional(), setupCode: z.string().max(100).optional() }),
+          querystring: z.object({
+            next: z.string().max(2000).optional(),
+            link: z.enum(['1']).optional(),
+            setupCode: z.string().max(100).optional(),
+            // An app signs in (#1117), see appSignIn.ts.
+            app: z.enum(['1']).optional(),
+            redirect_uri: z.string().max(500).optional(),
+            code_challenge: z.string().max(200).optional(),
+            code_challenge_method: z.string().max(20).optional(),
+            state: z.string().max(500).optional(),
+            device_name: z.string().max(200).optional(),
+          }),
         },
       },
       async (req, reply) => {
         const linking = req.query.link === '1';
         if (!oidcUsable(ctx.cfg)) return fail(reply, 'Single sign-on is not set up', linking);
+        if (req.query.app === '1') {
+          const q = req.query;
+          const redirectUri = q.redirect_uri ?? '';
+          // Only to an address an administrator allowed: the code goes to whatever waits there.
+          if (!appSignInAllowed(ctx.cfg, redirectUri)) {
+            log.warn(`App sign-in with single sign-on refused: the address "${redirectUri.slice(0, 100)}" is not allowed`);
+            return fail(reply, 'This app may not sign in with single sign-on here: an administrator adds its address under Settings → Sign-in');
+          }
+          if (!q.code_challenge || !PKCE_CHALLENGE.test(q.code_challenge) || (q.code_challenge_method ?? 'S256') !== 'S256' || !q.state) {
+            return reply.redirect(appRedirect(redirectUri, { error: 'invalid_request', error_description: 'code_challenge (S256) and state are needed', ...(q.state ? { state: q.state } : {}) }));
+          }
+          if (users.count() === 0) return fail(reply, 'Set up Paperless-AI in the browser first');
+          // eslint-disable-next-line no-control-regex
+          const deviceName = (q.device_name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60) || 'App';
+          try {
+            return reply.redirect(
+              await oidc.start(req, reply, { next: '/', app: { redirectUri, challenge: q.code_challenge, state: q.state, deviceName } }),
+            );
+          } catch (err) {
+            log.error(`Single sign-on: the provider could not be reached - ${describeOidcError(err)}`);
+            return reply.redirect(appRedirect(redirectUri, { error: 'temporarily_unavailable', error_description: 'The sign-in provider could not be reached', state: q.state }));
+          }
+        }
         let linkUserId: number | undefined;
         if (linking) {
           // Only from the signed-in browser: an API key must never be turned into a sign-in of its user.
@@ -59,10 +95,14 @@ export const oidcRoutes =
 
     app.get('/api/auth/oidc/callback', { config: { auth: 'public', rateLimit: LIMIT }, schema: { hide: true } }, async (req, reply) => {
       let linking = false;
+      let appFlow: AppRequest | undefined;
       try {
         if (!oidcUsable(ctx.cfg)) throw new OidcLoginError('Single sign-on is not set up');
         const { identity, flow } = await oidc.finish(req, reply);
         linking = flow.linkUserId !== undefined;
+        appFlow = flow.app;
+        // Allowed when it started, and still now.
+        if (appFlow && !appSignInAllowed(ctx.cfg, appFlow.redirectUri)) throw new OidcLoginError('This app may no longer sign in with single sign-on here');
         if (!oidc.allowed(identity)) {
           log.warn(`Single sign-on refused for "${String(identity.claims.preferred_username ?? identity.subject)}": not in an allowed group`);
           throw new OidcLoginError('Your account is not in a group that may use Paperless-AI');
@@ -110,6 +150,13 @@ export const oidcRoutes =
           ctx.repos.groups.syncOidc(user.id, oidc.groups(identity));
           ctx.repos.libraries.invalidate();
         }
+        if (appFlow) {
+          // No session in this browser: the user confirms the app first (see appSignIn.ts).
+          const id = appSignIns(ctx).awaitConsent(user.id, appFlow);
+          reply.setCookie(APP_SIGN_IN_COOKIE, id, { httpOnly: true, sameSite: 'lax', secure: isSecureRequest(req), path: '/api/auth/oidc/app', maxAge: 5 * 60 });
+          log.info(`User "${user.username}" signed in with single sign-on for the app "${appFlow.deviceName}" - waiting for the confirmation`);
+          return reply.redirect('/app-sign-in');
+        }
         setSessionCookie(reply, req, await issueSession(ctx, user), ctx.cfg.security.sessionHours);
         if (identity.idToken) {
           reply.setCookie(OIDC_ID_TOKEN_COOKIE, identity.idToken, {
@@ -123,11 +170,47 @@ export const oidcRoutes =
         log.info(`User "${user.username}" logged in (single sign-on)`);
         return reply.redirect(flow.next);
       } catch (err) {
-        if (err instanceof OidcLoginError) return fail(reply, err.message, linking);
-        log.error(`Single sign-on failed: ${describeOidcError(err)}`);
-        return fail(reply, 'The sign-in failed – see the logs of Paperless-AI', linking);
+        if (!(err instanceof OidcLoginError)) log.error(`Single sign-on failed: ${describeOidcError(err)}`);
+        const message = err instanceof OidcLoginError ? err.message : 'The sign-in failed - see the logs of Paperless-AI';
+        // The app waits for an answer: it gets the reason.
+        if (appFlow) return reply.redirect(appRedirect(appFlow.redirectUri, { error: 'access_denied', error_description: message, state: appFlow.state }));
+        return fail(reply, message, linking);
       }
     });
+
+    // ---------------------------------------------------------------- confirming the sign-in of an app (#1117)
+
+    /** What the confirmation page shows: the device, the account, where the browser goes back to. */
+    app.get('/api/auth/oidc/app', { config: { auth: 'public', rateLimit: LIMIT }, schema: { hide: true } }, async (req): Promise<AppSignInInfo> => {
+      const pending = appSignIns(ctx).consent(req.cookies?.[APP_SIGN_IN_COOKIE]);
+      const user = pending && users.byId(pending.userId);
+      if (!pending || !user) throw new HttpProblem(404, 'This sign-in has expired or was already used - start it again in the app');
+      const target = new URL(pending.app.redirectUri);
+      return {
+        deviceName: pending.app.deviceName,
+        username: user.username,
+        displayName: user.display_name ?? null,
+        target: target.protocol === 'http:' || target.protocol === 'https:' ? target.origin : `${target.protocol}//${target.host}${target.pathname}`,
+      };
+    });
+
+    app.post(
+      '/api/auth/oidc/app',
+      { config: { auth: 'public', rateLimit: LIMIT }, schema: { hide: true, body: z.object({ approve: z.boolean() }) } },
+      async (req, reply) => {
+        const decision = appSignIns(ctx).decide(req.cookies?.[APP_SIGN_IN_COOKIE], req.body.approve);
+        reply.clearCookie(APP_SIGN_IN_COOKIE, { path: '/api/auth/oidc/app' });
+        if (!decision) throw new HttpProblem(404, 'This sign-in has expired or was already used - start it again in the app');
+        const { pending, code } = decision;
+        const user = users.byId(pending.userId);
+        if (code) {
+          log.info(`User "${user?.username ?? pending.userId}" confirmed the sign-in of the app "${pending.app.deviceName}"`);
+          return { redirect: appRedirect(pending.app.redirectUri, { code, state: pending.app.state }) };
+        }
+        log.info(`User "${user?.username ?? pending.userId}" cancelled the sign-in of the app "${pending.app.deviceName}"`);
+        return { redirect: appRedirect(pending.app.redirectUri, { error: 'access_denied', error_description: 'The sign-in was cancelled', state: pending.app.state }) };
+      },
+    );
 
     app.post('/api/account/sso/unlink', { config: { auth: 'session' } }, async (req) => {
       const p = req.principal!;

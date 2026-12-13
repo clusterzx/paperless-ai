@@ -454,7 +454,7 @@ export function UsersTab() {
                     <IconButton label={u.disabled ? t('Enable') : t('Disable')} onClick={() => toggleDisabled(u)}>
                       <Ban className="size-4" />
                     </IconButton>
-                    <IconButton label={t('Delete')} onClick={() => remove(u)}>
+                    <IconButton danger label={t('Delete')} onClick={() => remove(u)}>
                       <Trash2 className="size-4" />
                     </IconButton>
                   </>
@@ -505,7 +505,7 @@ export function UsersTab() {
                       .join(', ') || '–'}
                   </div>
                 </div>
-                <IconButton label={t('Delete')} onClick={() => removeGroup(g)}>
+                <IconButton danger label={t('Delete')} onClick={() => removeGroup(g)}>
                   <Trash2 className="size-4" />
                 </IconButton>
               </li>
@@ -785,7 +785,7 @@ export function ApiKeysCard() {
                   ))}
                 </div>
               </div>
-              <Button size="sm" variant="ghost" onClick={() => revoke(k)}>
+              <Button size="sm" variant="destructive" onClick={() => revoke(k)}>
                 {t('Revoke')}
               </Button>
             </li>

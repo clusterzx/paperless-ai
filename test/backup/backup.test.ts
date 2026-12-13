@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TarWriter, readTar } from '../../src/server/backup/tar.js';
 import { BackupPasswordError, decryptStream, encryptStream } from '../../src/server/backup/crypto.js';
-import { createBackup, listBackups, pruneBackups } from '../../src/server/backup/backup.js';
+import { backupLocation, createBackup, listBackups, pruneBackups } from '../../src/server/backup/backup.js';
 import { applyPendingRestore, pendingRestore, stageRestore } from '../../src/server/backup/restore.js';
 import { AppContext } from '../../src/server/context.js';
 import { LocalBackend } from '../../src/server/archive/backend.js';
@@ -242,5 +242,47 @@ describe('backup and restore', () => {
     expect(await pruneBackups(dir, 2)).toEqual([names[1], names[0]]);
     expect((await listBackups(dir)).map((b) => b.name)).toEqual([names[3], names[2]]);
     expect(fs.existsSync(path.join(dir, 'other.tar'))).toBe(true);
+  });
+});
+
+describe('where the backup folder lies (#1115)', () => {
+  const base = () => fs.realpathSync(makeTempDir());
+
+  it('tells the data volume, a mount of its own and the file system of a container apart', () => {
+    const root = base();
+    const data = path.join(root, 'data');
+    fs.mkdirSync(data);
+    const defaultDir = path.join(data, 'backups', 'archive'); // not made yet
+    // The data folder is a volume; the default folder lies in it.
+    expect(backupLocation(defaultDir, data, ['/', data], true)).toBe('data');
+    // A folder mounted into the data folder, or elsewhere.
+    expect(backupLocation(defaultDir, data, ['/', data, path.join(data, 'backups')], true)).toBe('separate');
+    expect(backupLocation('/backups', data, ['/', data, '/backups'], true)).toBe('separate');
+    // Mounted from nowhere: in the container itself, lost when it is recreated.
+    expect(backupLocation('/backups', data, ['/', data], true)).toBe('container');
+    expect(backupLocation(defaultDir, data, ['/'], true)).toBe('container');
+    // Outside Docker the root is a disk like any other.
+    expect(backupLocation('/backups', data, ['/', data], false)).toBe('separate');
+    expect(backupLocation(defaultDir, data, ['/'], false)).toBe('data');
+    // A prefix of a name is not its folder.
+    expect(backupLocation(`${data}-backups`, data, ['/', data], false)).toBe('separate');
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('follows links to the folder they point to', () => {
+    const root = base();
+    const data = path.join(root, 'data');
+    const share = path.join(root, 'share');
+    fs.mkdirSync(data);
+    fs.mkdirSync(share);
+    fs.symlinkSync(share, path.join(data, 'backups'));
+    expect(backupLocation(path.join(data, 'backups', 'archive'), data, ['/', data, share], true)).toBe('separate');
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('compares the devices where the mounts are unknown', () => {
+    const root = base();
+    expect(backupLocation(path.join(root, 'b'), root, null, false)).toBe('data');
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });

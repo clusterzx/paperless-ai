@@ -9,6 +9,7 @@ import { jwtVerify, SignJWT } from 'jose';
 import * as client from 'openid-client';
 import type { AppConfig } from './config/schema.js';
 import type { AppContext } from './context.js';
+import type { AppRequest } from './appSignIn.js';
 import { isSecureRequest } from './auth.js';
 import { logger } from './logger.js';
 
@@ -46,6 +47,8 @@ interface Flow {
   linkUserId?: number;
   /** The setup code was given: this sign-in may create the first account (see setupCode.ts). */
   setupCode?: boolean;
+  /** An app signs in (#1117): no session, a one-time code for the app after the user confirmed. */
+  app?: AppRequest;
 }
 
 export interface OidcIdentity {
@@ -134,7 +137,11 @@ export class OidcService {
   }
 
   /** Redirect to the provider; the flow state goes into a signed cookie. */
-  async start(req: FastifyRequest, reply: FastifyReply, opts: { next: string; linkUserId?: number; setupCode?: boolean }): Promise<string> {
+  async start(
+    req: FastifyRequest,
+    reply: FastifyReply,
+    opts: { next: string; linkUserId?: number; setupCode?: boolean; app?: AppRequest },
+  ): Promise<string> {
     const config = await this.configuration();
     const flow: Flow = {
       state: client.randomState(),
@@ -144,6 +151,7 @@ export class OidcService {
       next: safeNext(opts.next),
       linkUserId: opts.linkUserId,
       ...(opts.setupCode ? { setupCode: true } : {}),
+      ...(opts.app ? { app: opts.app } : {}),
     };
     const url = client.buildAuthorizationUrl(config, {
       redirect_uri: flow.redirectUri,

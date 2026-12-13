@@ -3,7 +3,7 @@
  * are made. Restoring is part of the setup of a fresh installation.
  */
 import { useEffect, useState } from 'react';
-import { DatabaseBackup, Lock } from 'lucide-react';
+import { DatabaseBackup, Download, Lock } from 'lucide-react';
 import type { BackupStatus } from '@shared/api';
 import { Alert, Badge, Button, Card, Field, Input, NumberInput, Select, Skeleton, Switch, useToast } from './ui';
 import { SecretInput, type Config, type Locked } from './settingsForms';
@@ -22,6 +22,33 @@ function bytes(n: number): string {
     i++;
   }
   return `${v.toFixed(v < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+/** A Windows path typed into the folder of a server that runs on Linux, e.g. in Docker Desktop (#1115). */
+function hostPath(dir: string, serverDir: string | undefined): boolean {
+  return Boolean(serverDir?.startsWith('/')) && /^([a-zA-Z]:[\\/]|\\\\)/.test(dir.trim());
+}
+
+/** The backup folder is not a folder of its own (#1115): what that means and how to mount one. */
+function UnmountedFolder({ location }: { location: 'data' | 'container' }) {
+  return (
+    <Alert
+      tone="warn"
+      title={location === 'container' ? t('The backup folder is not mounted') : t('The backups are on the volume of the data')}
+    >
+      <p>
+        {location === 'container'
+          ? t('It lies inside the container: the backups are lost when the container is recreated, e.g. by an update.')
+          : t('When that volume or disk is lost, the backups are lost with it.')}{' '}
+        {t('Mount a folder of the host as /backups and set the folder below to /backups, or download the backups now and then.')}
+      </p>
+      <p className="mt-2">{t('In docker-compose.yml, under volumes of paperless-ai:')}</p>
+      <pre className="mt-1 overflow-x-auto rounded-lg bg-surface-3/60 px-3 py-2 font-mono text-xs">
+        {`- /srv/backups/paperless-ai:/backups       # Linux\n- C:/Users/me/Backups/paperless-ai:/backups  # Windows`}
+      </pre>
+      <p className="mt-1 text-xs">{t('With docker run: -v /srv/backups/paperless-ai:/backups')}</p>
+    </Alert>
+  );
 }
 
 const WEEKDAYS = () => [t('Sunday'), t('Monday'), t('Tuesday'), t('Wednesday'), t('Thursday'), t('Friday'), t('Saturday')];
@@ -120,6 +147,7 @@ export function BackupSection({
               <dt className="text-muted">{t('Folder')}</dt>
               <dd className="font-mono text-xs break-all">{s.dir}</dd>
             </dl>
+            {s.location !== 'separate' && <UnmountedFolder location={s.location} />}
             {s.backups.length > 0 && (
               <ul className="divide-y divide-border rounded-xl border border-border" aria-label={t('Backup files')}>
                 {s.backups.map((f) => (
@@ -132,6 +160,15 @@ export function BackupSection({
                       </Badge>
                     )}
                     <span className="text-xs text-muted">{bytes(f.bytes)}</span>
+                    <a
+                      href={`/api/backup/files/${encodeURIComponent(f.name)}`}
+                      download={f.name}
+                      className="inline-flex size-7 items-center justify-center rounded-lg text-muted transition hover:bg-surface-3/70 hover:text-fg"
+                      title={t('Download')}
+                      aria-label={t('Download {name}', { name: f.name })}
+                    >
+                      <Download className="size-4" />
+                    </a>
                   </li>
                 ))}
               </ul>
@@ -188,6 +225,11 @@ export function BackupSection({
               label={t('Folder')}
               locked={locked[path('dir')]}
               hint={t('Best a folder mounted outside the data folder, e.g. /backups.')}
+              error={
+                hostPath(b.dir, s?.dir)
+                  ? t('This is a path on your computer: the server only sees the folders mounted into its container, e.g. /backups.')
+                  : null
+              }
             >
               <Input
                 value={b.dir}

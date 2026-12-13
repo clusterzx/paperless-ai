@@ -718,7 +718,7 @@ function AdminSettings() {
       </div>
 
       {formTab && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-5 lg:pl-[252px]">
+        <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-5 lg:pl-[var(--sidebar-w,252px)]">
           <div
             // Hidden: invisible + no pointer events, so it does not block clicks on the page below.
             className={`flex w-full max-w-2xl items-center justify-between gap-3 rounded-full border border-border bg-surface/90 py-2 pr-2 pl-5 shadow-pop backdrop-blur-xl transition duration-300 ${dirty ? 'pointer-events-auto translate-y-0 opacity-100' : 'pointer-events-none invisible translate-y-4 opacity-0'}`}

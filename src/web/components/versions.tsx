@@ -147,7 +147,7 @@ export function VersionsPanel({
                   {isOwner && !v.current && list.length > 1 && (
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="destructive"
                       disabled={busy}
                       icon={<Trash2 className="size-3.5" />}
                       onClick={() => remove(v)}

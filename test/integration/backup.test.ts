@@ -78,6 +78,38 @@ describe('backups over the API', () => {
       expect((await h.inject({ method, url, headers: { 'x-api-key': key } })).statusCode).toBe(403);
   });
 
+  it('hands out a backup file to download, only one of the folder and only with a session (#1115)', async () => {
+    const dir = temp();
+    const { h, cookie } = await archive(dir);
+    const s = await backupNow(h, cookie);
+    expect(['separate', 'data', 'container']).toContain(s.location);
+    const name = s.lastSuccess!.file;
+    const res = await h.inject({ method: 'GET', url: `/api/backup/files/${name}`, headers: { cookie } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.headers['content-disposition']).toBe(`attachment; filename="${name}"`);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.rawPayload.equals(fs.readFileSync(path.join(dir, name)))).toBe(true);
+    const log = (await h.inject({ method: 'GET', url: '/api/audit-log?limit=20', headers: { cookie } })).json() as { action: string; target: string }[];
+    expect(log.find((e) => e.action === 'backup.downloaded')?.target).toBe(name);
+
+    // Only names the folder lists as a backup: never a path, never another file.
+    fs.writeFileSync(path.join(dir, 'other.tar'), 'x');
+    for (const url of [
+      '/api/backup/files/other.tar',
+      '/api/backup/files/paperless-ai-backup-20200101-000000.tar',
+      `/api/backup/files/..%2F${encodeURIComponent(path.basename(dir))}%2F${name}`,
+      '/api/backup/files/..%2F..%2Fetc%2Fpasswd',
+    ])
+      expect((await h.inject({ method: 'GET', url, headers: { cookie } })).statusCode, url).toBe(404);
+
+    // Not with an API key, not even an administrator's; not without signing in.
+    const key = h.ctx.repos.apiKeys.create(h.ctx.repos.users.byUsername('admin')!.id, { name: 'a', scopes: ['read', 'write', 'admin'] }).key;
+    expect((await h.inject({ method: 'GET', url: `/api/backup/files/${name}`, headers: { 'x-api-key': key } })).statusCode).toBe(403);
+    expect((await h.inject({ method: 'GET', url: `/api/backup/files/${name}` })).statusCode).toBe(401);
+    const mia = await h.login('mia', 'secret-password-1'); // a member
+    expect((await h.inject({ method: 'GET', url: `/api/backup/files/${name}`, headers: { cookie: mia } })).statusCode).toBe(403);
+  });
+
   it('schedules the backups as set', async () => {
     const { h, cookie } = await archive(temp());
     expect((await status(h, cookie)).nextRunAt).toBeNull();

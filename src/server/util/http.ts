@@ -8,6 +8,21 @@ import { trimEnd } from './trim.js';
 /** 429 responses that waiting does not fix. */
 export const QUOTA_EXHAUSTED = /insufficient_quota|exceeded your current quota|billing|credit balance|out of credits/i;
 
+/**
+ * The wait a provider names in the body of an error instead of a Retry-After header. Google (Gemini,
+ * also its OpenAI-compatible endpoint) answers a per-minute limit with "You exceeded your current
+ * quota … Please retry in 34.5s." and a RetryInfo `"retryDelay": "34s"`: a rate limit, not an
+ * exhausted quota (#1118).
+ */
+export function bodyRetryAfterMs(body: unknown): number | undefined {
+  if (body === undefined || body === null) return undefined;
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  const delay = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(text) ?? /retry in (\d+(?:\.\d+)?)\s*s\b/i.exec(text);
+  if (delay) return Math.ceil(Number(delay[1]) * 1000);
+  const ms = /retry in (\d+(?:\.\d+)?)\s*ms\b/i.exec(text);
+  return ms ? Math.ceil(Number(ms[1])) : undefined;
+}
+
 export class HttpError extends Error {
   constructor(
     message: string,
@@ -32,10 +47,15 @@ export class HttpError extends Error {
     return (this.status === 0 && !this.timedOut) || this.status === 502 || this.status === 503 || this.status === 504;
   }
 
+  /** A 429 that waiting fixes: a rate limit, not an exhausted quota or credit balance (unless the provider names a wait). */
+  get rateLimited(): boolean {
+    if (this.status !== 429) return false;
+    return !QUOTA_EXHAUSTED.test(typeof this.body === 'string' ? this.body : JSON.stringify(this.body ?? '')) || bodyRetryAfterMs(this.body) !== undefined;
+  }
+
   /** Whether repeating the very same request may succeed. */
   get retryable(): boolean {
-    if (this.status === 429)
-      return !QUOTA_EXHAUSTED.test(typeof this.body === 'string' ? this.body : JSON.stringify(this.body ?? ''));
+    if (this.status === 429) return this.rateLimited;
     return this.status === 0 || this.status === 408 || this.status === 425 || this.status >= 500;
   }
 }
@@ -56,7 +76,8 @@ export interface RequestOptions {
   responseType?: ResponseType;
 }
 
-const sleep = (ms: number, signal?: AbortSignal) =>
+/** Wait, or end early when `signal` aborts (rejecting with its reason). */
+export const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
     const t = setTimeout(resolve, ms);
@@ -203,7 +224,7 @@ export async function request<T = unknown>(url: string, opts: RequestOptions = {
       const res = await fetch(finalUrl, { method, headers: finalHeaders, body: payload, signal: combined });
       if (!res.ok) {
         const errBody = await readBody(res);
-        const wait = retryAfterMs(res, 3_600_000);
+        const wait = retryAfterMs(res, 3_600_000) ?? (res.status === 429 ? bodyRetryAfterMs(errBody) : undefined);
         const err = new HttpError(
           `${method} ${redactUrl(finalUrl)} failed with HTTP ${res.status}`,
           res.status,

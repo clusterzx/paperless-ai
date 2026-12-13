@@ -3,6 +3,8 @@
 @import '@fontsource-variable/geist-mono/wght.css';
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+/* Bold & high contrast (#1116): `contrast:` classes apply only in that style. */
+@custom-variant contrast (&:where([data-contrast='high'], [data-contrast='high'] *));
 
 /*
  * Design tokens. Neutral "ink" palette with one accent colour (selectable, see [data-accent]).
@@ -142,6 +144,58 @@
   --accent-text: #ff9db4;
   --accent-2: #fb923c;
   --on-accent: #2a0510;
+}
+
+/*
+ * Bold & high contrast (#1116), light and dark, with any accent: clearly separated areas (sidebar,
+ * page, cards), darker borders, text of at least 7:1 (WCAG AAA) on the surfaces it is used on, and
+ * stronger shadows. Interactive elements take the accent colour (see the `contrast:` classes).
+ * Both rules set the same properties: the second has to override all of the first.
+ */
+[data-contrast='high'] {
+  --canvas: #d3d5df;
+  --sheet: #e8eaf0;
+  --surface: #ffffff;
+  --surface-2: #f2f3f7;
+  --surface-3: #dfe1e8;
+  --border: #b9b9c6;
+  --border-strong: #858595;
+  --text: #050509;
+  --muted: #383844;
+  --faint: #474754;
+  --danger: #b0102a;
+  --danger-soft: #fde3e7;
+  --warn: #7a4600;
+  --warn-soft: #fcecd2;
+  --info: #1748a6;
+  --info-soft: #e1eafd;
+  --success: #0a6340;
+  --success-soft: #daf2e4;
+  --shadow-sm: 0 1px 2px rgb(16 16 30 / 0.12);
+  --shadow: 0 1px 2px rgb(16 16 30 / 0.1), 0 4px 14px -4px rgb(16 16 30 / 0.18);
+}
+[data-contrast='high'][data-theme='dark'],
+[data-contrast='high'] [data-theme='dark'] {
+  --canvas: #000000;
+  --sheet: #09090c;
+  --surface: #15151b;
+  --surface-2: #1d1d25;
+  --surface-3: #2a2a34;
+  --border: #474756;
+  --border-strong: #6b6b7d;
+  --text: #ffffff;
+  --muted: #d4d4de;
+  --faint: #babac8;
+  --danger: #ff8f99;
+  --danger-soft: #4a1a20;
+  --warn: #ffc866;
+  --warn-soft: #3d2c0e;
+  --info: #8fb7ff;
+  --info-soft: #182a4a;
+  --success: #6ee3a6;
+  --success-soft: #123522;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.6);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 16px -6px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.05);
 }
 
 @theme inline {

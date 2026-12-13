@@ -18,6 +18,11 @@ const de: Record<string, string> = {
     'Ein Modell, das Bilder liest, z. B. glm-ocr, qwen2.5vl, minicpm-v.',
   'Empty for servers without a key.': 'Leer bei Servern ohne Schlüssel.',
   'Time per page (seconds)': 'Zeit pro Seite (Sekunden)',
+  'Time between pages (seconds)': 'Zeit zwischen Seiten (Sekunden)',
+  'For services with a rate limit, e.g. 4 for at most 15 pages a minute. 0: no pause.':
+    'Für Dienste mit Ratenlimit, z. B. 4 für höchstens 15 Seiten pro Minute. 0: keine Pause.',
+  'At least this long between the starts of two page requests. After a rate limit (HTTP 429) the pages slow down by themselves, a page is tried again, and a document continues after the pages it has already read.':
+    'Mindestens so lange zwischen dem Start zweier Seitenanfragen. Nach einem Ratenlimit (HTTP 429) werden die Seiten von selbst langsamer gesendet, eine Seite wird erneut versucht, und ein Dokument macht nach den bereits gelesenen Seiten weiter.',
   'Instruction (optional)': 'Anweisung (optional)',
   'Empty: transcribe the page exactly, nothing else. Models made for OCR often want their own short instruction, e.g. glm-ocr: Text Recognition:':
     'Leer: die Seite genau abschreiben, sonst nichts. Modelle speziell für OCR erwarten oft eine eigene kurze Anweisung, z. B. glm-ocr: Text Recognition:',
@@ -384,6 +389,12 @@ const de: Record<string, string> = {
   'For new accounts; falls back to email, name and sub.': 'Für neue Konten; ersatzweise email, name und sub.',
   'Groups claim': 'Gruppen-Claim',
   'Allowed groups': 'Erlaubte Gruppen',
+  'Apps that may sign in with single sign-on': 'Apps, die sich per Single Sign-on anmelden dürfen',
+  'The address the app returns to, as its documentation names it. Empty: apps sign in with a password or an API key.':
+    'Die Adresse, zu der die App zurückkehrt, wie ihre Doku sie nennt. Leer: Apps melden sich mit Passwort oder API-Schlüssel an.',
+  'The app opens the sign-in of your provider in the browser; afterwards you confirm in Paperless-AI that the app may sign in, and it gets a personal API key (Settings → API keys). Only add addresses of apps you trust: the sign-in goes to whatever app waits at the address.':
+    'Die App öffnet die Anmeldung deines Anbieters im Browser; danach bestätigst du in Paperless-AI, dass die App sich anmelden darf, und sie bekommt einen persönlichen API-Schlüssel (Einstellungen → API-Schlüssel). Trage nur Adressen von Apps ein, denen du vertraust: Die Anmeldung geht an die App, die unter der Adresse wartet.',
+  'e.g. paperlessai://auth': 'z. B. paperlessai://auth',
   'Only members of one of these groups may sign in. Empty: everyone your provider lets through.':
     'Nur Mitglieder einer dieser Gruppen dürfen sich anmelden. Leer: alle, die dein Anbieter durchlässt.',
   'e.g. paperless-admins': 'z. B. paperless-admins',

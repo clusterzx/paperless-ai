@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { SessionInfo } from '@shared/api';
-import { get, onUnauthorized } from './api';
+import { get, onUnauthorized, patch } from './api';
 import { t } from './i18n';
 
 interface SessionContextValue {
@@ -25,7 +25,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         version: '',
         features: { rag: false, calendar: false },
         archive: null,
-        login: { password: true, sso: null },
+        login: { password: true, sso: null, appSso: false },
         setupCode: false,
       };
       setSession(fallback);
@@ -128,6 +128,76 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 export const useTheme = () => useContext(ThemeContext);
 /** Accent colour of the interface (kept in this browser). */
 export const useAccent = () => useContext(AccentContext);
+
+// ------------------------------------------------------------------ style (#1116)
+
+/** "Bold & high contrast" or the standard look; kept with the account, so it follows the user to every device. */
+export type Contrast = 'standard' | 'high';
+const CONTRAST_KEY = 'pai-contrast';
+
+const prefersMore = () => window.matchMedia('(prefers-contrast: more)').matches;
+
+function applyContrast(pref: Contrast | null) {
+  if (pref === 'high' || (pref === null && prefersMore())) document.documentElement.dataset.contrast = 'high';
+  else delete document.documentElement.dataset.contrast;
+}
+
+function storeContrast(pref: Contrast | null) {
+  try {
+    if (pref) localStorage.setItem(CONTRAST_KEY, pref);
+    else localStorage.removeItem(CONTRAST_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** [the style in use, set it] */
+const ContrastContext = createContext<[Contrast, (c: Contrast) => void]>(['standard', () => undefined]);
+
+/**
+ * The style of the account. This browser keeps a copy, so that the first page (and the sign-in page)
+ * already has it; the account decides once it is known. Not chosen yet: as the system asks
+ * (`prefers-contrast: more`).
+ */
+export function ContrastProvider({ children }: { children: ReactNode }) {
+  const { session } = useSession();
+  const [pref, setPref] = useState<Contrast | null>(() => {
+    try {
+      const saved = localStorage.getItem(CONTRAST_KEY);
+      return saved === 'high' || saved === 'standard' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
+  const fromAccount = session?.user ? (session.user.contrast ?? null) : undefined;
+  useEffect(() => {
+    if (fromAccount === undefined) return;
+    setPref(fromAccount);
+    storeContrast(fromAccount);
+  }, [fromAccount]);
+  const [system, setSystem] = useState(prefersMore);
+  useEffect(() => {
+    applyContrast(pref);
+    if (pref !== null) return;
+    const mq = window.matchMedia('(prefers-contrast: more)');
+    const onChange = () => {
+      setSystem(mq.matches);
+      applyContrast(null);
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [pref]);
+  const set = useCallback((next: Contrast) => {
+    setPref(next);
+    storeContrast(next);
+    void patch('/api/account/profile', { contrast: next }).catch(() => undefined);
+  }, []);
+  const effective: Contrast = pref ?? (system ? 'high' : 'standard');
+  const value = useMemo<[Contrast, (c: Contrast) => void]>(() => [effective, set], [effective, set]);
+  return <ContrastContext.Provider value={value}>{children}</ContrastContext.Provider>;
+}
+
+export const useContrast = () => useContext(ContrastContext);
 
 // ------------------------------------------------------------------ sign-out
 

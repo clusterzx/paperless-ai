@@ -14,7 +14,7 @@ import type { ProcessingEngine } from '../processing/engine.js';
 import { canEdit, canRead, hasScope, userIdOf, type AccessScope } from '../access/scope.js';
 import { actorName } from '../access/context.js';
 import { notSupported, type ArchiveDocument, type ChangeOrigin, type DocumentPatch, type IngestChannel, type IngestHints } from '../backend/types.js';
-import { convertCustomFieldValue } from '../processing/applier.js';
+import { convertCustomFieldValue, newLabels } from '../processing/applier.js';
 import { parseDocumentFilter } from '../http/documentQuery.js';
 import { applySearchSyntax } from '../http/searchSyntax.js';
 import { badRequest, HttpProblem } from '../http/helpers.js';
@@ -43,6 +43,27 @@ async function idsOf(ctx: AppContext, scope: AccessScope, input: BulkEditInput):
     cursor = page.nextCursor;
   } while (cursor && ids.length < BULK_LIMIT);
   return ids.slice(0, BULK_LIMIT);
+}
+
+/**
+ * Before a manual change of a document: the caller may change it (editor or owner of its library;
+ * a reader is refused before anything happens), and labels that do not exist yet are only created
+ * with the right to manage labels (API key scope "metadata"; sessions have it). Planning the change
+ * creates them, before the archive checks the role when it saves.
+ */
+export async function assertMayEdit(
+  ctx: AppContext,
+  scope: AccessScope,
+  doc: ArchiveDocument,
+  labels: Parameters<typeof newLabels>[2],
+): Promise<void> {
+  // The same check and message as the archive when it saves.
+  if (!canEdit(scope, doc.library_id)) throw new HttpProblem(403, 'You can view this document, but not change it');
+  if (hasScope(scope, 'metadata')) return;
+  const missing = await newLabels(ctx, doc.library_id ?? null, labels);
+  if (missing.length) {
+    throw new HttpProblem(403, `Not found: ${missing.join(', ')}. Creating labels needs the "metadata" scope of the API key: pick existing names.`);
+  }
 }
 
 async function editPatch(ctx: AppContext, doc: ArchiveDocument, edit: NonNullable<BulkEditInput['edit']>): Promise<DocumentPatch> {
@@ -96,6 +117,7 @@ export async function bulkEdit(ctx: AppContext, engine: ProcessingEngine, scope:
       const doc = await backend.getDocument(id);
       switch (input.action) {
         case 'edit': {
+          await assertMayEdit(ctx, scope, doc, { tags: input.edit!.addTags, correspondent: input.edit!.correspondent, documentType: input.edit!.documentType });
           const patch = await editPatch(ctx, doc, input.edit!);
           if (Object.keys(patch).length) {
             await backend.updateDocument(id, patch, origin);

@@ -5,18 +5,24 @@
  */
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
 import {
   base,
   cleanVisionText,
+  OcrServiceBusyError,
+  resetVisionPacing,
   sharedOllamaContext,
   testVision,
   visionContext,
   VisionOcrEngine,
+  visionRetry,
   type VisionSettings,
 } from '../../src/server/ocr/vision.js';
+import { VisionPageStore } from '../../src/server/ocr/visionPages.js';
+import { HttpError } from '../../src/server/util/http.js';
 import { configSchema, SECRET_MASK } from '../../src/server/config/schema.js';
-import { createHarness, type Harness } from '../helpers/appHarness.js';
+import { createHarness, makeTempDir, type Harness } from '../helpers/appHarness.js';
 import { makePdf, makeScanPdf } from '../helpers/pdf.js';
 import type { DocumentDetail } from '../../src/shared/api.js';
 
@@ -59,6 +65,7 @@ const settings = (s: Partial<VisionSettings>): VisionSettings => ({
   apiKey: '',
   prompt: '',
   timeoutSeconds: 60,
+  pageDelaySeconds: 0,
   temperature: 0,
   maxSide: 2200,
   ...s,
@@ -359,6 +366,148 @@ describe('vision model OCR', () => {
     await new VisionOcrEngine(settings({ url: m.url, maxSide: 800 })).run(makeScanPdf(1), { dpi: 150, maxPages: 0 });
     expect(pngSide((m.seen[0].body as { messages: { images: string[] }[] }).messages[0].images[0])).toBe(800);
   });
+});
+
+/** An OpenAI-compatible model server that answers request n (from 1) as `reply` says; notes when each request came. */
+async function scriptedModel(reply: (n: number) => { status: number; body: unknown; headers?: Record<string, string> }) {
+  const starts: number[] = [];
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      starts.push(Date.now());
+      const r = reply(starts.length);
+      res.writeHead(r.status, { 'content-type': 'application/json', ...r.headers });
+      res.end(JSON.stringify(r.body));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, starts };
+}
+const answer = (text: string) => ({ status: 200, body: { choices: [{ message: { role: 'assistant', content: text } }] } });
+/** How Gemini answers its per-minute limit, also on its OpenAI-compatible endpoint: "quota", but with a wait. */
+const GEMINI_RATE_LIMIT = {
+  status: 429,
+  body: [
+    {
+      error: {
+        code: 429,
+        message:
+          'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 15\nPlease retry in 0.05s.',
+        status: 'RESOURCE_EXHAUSTED',
+      },
+    },
+  ],
+};
+const gaps = (starts: number[]) => starts.slice(1).map((t, i) => t - starts[i]);
+
+describe('vision model OCR with rate limits (#1118)', () => {
+  const saved = { ...visionRetry };
+  beforeEach(() => {
+    Object.assign(visionRetry, { retries: 2, baseMs: 20, maxMs: 100, waitLimitMs: 5_000, learnedMinMs: 300, learnedMaxMs: 1_200, calmPages: 2 });
+    resetVisionPacing();
+  });
+  afterEach(() => {
+    Object.assign(visionRetry, saved);
+  });
+  const openai = (url: string, s: Partial<VisionSettings> = {}) => settings({ provider: 'openai', url, ...s });
+
+  it('tries a page again after a rate limit and sends the following pages slower', async () => {
+    const m = await scriptedModel((n) => (n === 2 ? GEMINI_RATE_LIMIT : answer(`Text ${n}`)));
+    const res = await new VisionOcrEngine(openai(m.url)).run(makeScanPdf(3), { dpi: 150, maxPages: 0 });
+    expect(res.text).toBe('Text 1\n\nText 3\n\nText 4');
+    expect(m.starts).toHaveLength(4);
+    const [, retry, next] = gaps(m.starts);
+    // Measured where the requests arrive: a little tolerance for the connection set up with the first one.
+    expect(retry).toBeGreaterThanOrEqual(35); // "Please retry in 0.05s"
+    expect(next).toBeGreaterThanOrEqual(260); // the pause learned from the rate limit (300 ms)
+  });
+
+  it('keeps the time between pages of the settings', async () => {
+    const m = await scriptedModel((n) => answer(`Text ${n}`));
+    await new VisionOcrEngine(openai(m.url, { pageDelaySeconds: 0.4 })).run(makeScanPdf(3), { dpi: 150, maxPages: 0 });
+    expect(m.starts).toHaveLength(3);
+    for (const gap of gaps(m.starts)) expect(gap).toBeGreaterThanOrEqual(360);
+  });
+
+  it('continues after the pages read in an earlier attempt, and forgets them when the file is done', async () => {
+    const dir = makeTempDir();
+    const store = new VisionPageStore(dir);
+    let broken = true;
+    const m = await scriptedModel((n) => (broken && n === 3 ? { status: 400, body: { error: { message: 'bad request' } } } : answer(`Text ${n}`)));
+    const scan = makeScanPdf(3);
+    const failed = await new VisionOcrEngine(openai(m.url), 0, store).run(scan, { dpi: 150, maxPages: 0 }).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(HttpError);
+    expect(fs.readdirSync(dir)).toHaveLength(1);
+
+    broken = false;
+    const res = await new VisionOcrEngine(openai(m.url), 0, store).run(scan, { dpi: 150, maxPages: 0 });
+    expect(m.starts).toHaveLength(4); // only the third page again
+    expect(res.text).toBe('Text 1\n\nText 2\n\nText 4');
+    expect(res.pages).toHaveLength(3);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    // Other settings (here the model) read the file anew.
+    broken = true;
+    await new VisionOcrEngine(openai(m.url, { model: 'other' }), 0, store).run(scan, { dpi: 150, maxPages: 1 });
+    expect(m.starts).toHaveLength(5);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('gives up for now when the service keeps refusing, keeping the pages read so far', async () => {
+    const dir = makeTempDir();
+    const store = new VisionPageStore(dir);
+    const m = await scriptedModel((n) => (n === 1 ? answer('Text 1') : { status: 503, body: { error: { message: 'The model is overloaded.' } } }));
+    const err = await new VisionOcrEngine(openai(m.url), 0, store).run(makeScanPdf(2), { dpi: 150, maxPages: 0 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OcrServiceBusyError);
+    expect((err as Error).message).toMatch(/HTTP 503 on page 2, also after waiting/);
+    expect(m.starts).toHaveLength(1 + 1 + visionRetry.retries);
+    expect([...store.load(fs.readdirSync(dir)[0].replace('.json', '')).keys()]).toEqual([0]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('does not try again when the quota is used up', async () => {
+    const m = await scriptedModel(() => ({
+      status: 429,
+      body: { error: { message: 'You exceeded your current quota, please check your plan and billing details.', type: 'insufficient_quota', code: 'insufficient_quota' } },
+    }));
+    const err = await new VisionOcrEngine(openai(m.url)).run(makeScanPdf(1), { dpi: 150, maxPages: 0 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect(err).not.toBeInstanceOf(OcrServiceBusyError);
+    expect(m.starts).toHaveLength(1);
+  });
+
+  it('lets a document wait in the queue instead of failing it, and reads it afterwards', async () => {
+    Object.assign(visionRetry, { retries: 1 });
+    const m = await scriptedModel((n) =>
+      n <= 3 ? GEMINI_RATE_LIMIT : answer('Rechnung Nr. 4711 der Stadtwerke Musterstadt über 106,72 EUR vom 03.11.2026'),
+    );
+    const hh = await createHarness({
+      archive: 'builtin',
+      config: { processing: { maxAttempts: 1 }, ocr: { engine: 'vision', vision: { provider: 'openai', url: m.url, model: 'gemini' } } },
+    });
+    try {
+      const cookie = await hh.login();
+      const res = await hh.inject({
+        method: 'POST',
+        url: '/api/documents/upload',
+        headers: { cookie, 'content-type': 'multipart/form-data; boundary=B' },
+        payload: Buffer.concat([
+          Buffer.from('--B\r\nContent-Disposition: form-data; name="file"; filename="scan.pdf"\r\nContent-Type: application/pdf\r\n\r\n'),
+          makeScanPdf(1),
+          Buffer.from('\r\n--B--\r\n'),
+        ]),
+      });
+      const id = res.json().results[0].documentId as number;
+      await vi.waitFor(() => expect(hh.engine.status().pauseReason).toBe('ocr_unavailable'), { timeout: 10_000 });
+      expect(hh.ctx.repos.documents.get(id)?.status).not.toBe('failed');
+      await hh.engine.drain(15_000);
+      const doc = (await hh.inject({ method: 'GET', url: `/api/documents/${id}`, headers: { cookie } })).json() as DocumentDetail;
+      expect(doc.content).toContain('Rechnung Nr. 4711');
+      expect(hh.engine.status().pauseReason).toBeNull();
+    } finally {
+      await hh.close();
+    }
+  }, 30_000);
 });
 
 describe('vision model OCR in the archive', () => {

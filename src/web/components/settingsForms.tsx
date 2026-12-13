@@ -1736,6 +1736,16 @@ function VisionOcrSettings({ draft, set, locked }: SectionProps) {
         <Field label={t('Time per page (seconds)')} locked={locked['ocr.vision.timeoutSeconds']}>
           <NumberInput min={10} max={1800} {...bindNumber(draft, set, locked, 'ocr.vision.timeoutSeconds')} />
         </Field>
+        <Field
+          label={t('Time between pages (seconds)')}
+          locked={locked['ocr.vision.pageDelaySeconds']}
+          hint={t('For services with a rate limit, e.g. 4 for at most 15 pages a minute. 0: no pause.')}
+          help={t(
+            'At least this long between the starts of two page requests. After a rate limit (HTTP 429) the pages slow down by themselves, a page is tried again, and a document continues after the pages it has already read.',
+          )}
+        >
+          <NumberInput min={0} max={600} step={0.5} {...bindNumber(draft, set, locked, 'ocr.vision.pageDelaySeconds')} />
+        </Field>
         <Field label={t('Temperature')} locked={locked['ocr.vision.temperature']} hint={t('0 reads most exactly.')}>
           <NumberInput min={0} max={2} step={0.1} {...bindNumber(draft, set, locked, 'ocr.vision.temperature')} />
         </Field>
@@ -1952,6 +1962,21 @@ export function SignInSection({ draft, set, locked, linked }: SectionProps & { l
               onChange={(v) => set('auth.oidc.providerLogout', v)}
             />
           </FormGrid>
+          <Field
+            label={t('Apps that may sign in with single sign-on')}
+            locked={lockedOidc('appRedirectUris')}
+            hint={t('The address the app returns to, as its documentation names it. Empty: apps sign in with a password or an API key.')}
+            help={t(
+              'The app opens the sign-in of your provider in the browser; afterwards you confirm in Paperless-AI that the app may sign in, and it gets a personal API key (Settings → API keys). Only add addresses of apps you trust: the sign-in goes to whatever app waits at the address.',
+            )}
+          >
+            <TagInput
+              value={o.appRedirectUris}
+              onChange={(v) => set('auth.oidc.appRedirectUris', v)}
+              placeholder={t('e.g. paperlessai://auth')}
+              disabled={Boolean(lockedOidc('appRedirectUris'))}
+            />
+          </Field>
         </>
       )}
       <div className="border-t border-border pt-5">

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isAppRedirectUri } from '../util/appRedirectUri.js';
 import {
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_AZURE_API_VERSION,
@@ -502,6 +503,11 @@ export const configSchema = z.object({
           prompt: z.string().max(4000).default(''),
           /** Longest a page may take. */
           timeoutSeconds: z.coerce.number().int().min(10).max(1800).default(180),
+          /**
+           * At least this long between the starts of two page requests to the server (#1118), e.g. 4 for
+           * at most 15 a minute; 0 = as fast as the model answers. After a rate limit the pages slow down by themselves.
+           */
+          pageDelaySeconds: z.coerce.number().min(0).max(600).default(0),
           /** 0 reads most exactly; some models want a higher value. */
           temperature: z.coerce.number().min(0).max(2).default(0),
           /** Longest side of a page image (px); smaller needs less GPU memory. */
@@ -569,6 +575,30 @@ export const configSchema = z.object({
           autoCreate: bool(true),
           /** Signing out also ends the session at the provider (if it supports it). */
           providerLogout: bool(true),
+          /**
+           * Addresses native apps wait at after signing in with single sign-on (#1117), e.g.
+           * paperlessai://auth; empty: apps cannot sign in with it.
+           */
+          appRedirectUris: z
+            .array(
+              z
+                .string()
+                .trim()
+                .min(1)
+                .max(500)
+                .superRefine((v, ctx) => {
+                  if (isAppRedirectUri(v)) return;
+                  ctx.addIssue({
+                    code: 'custom',
+                    // An Android package name with "_" is a common slip: browsers do not take such a scheme (RFC 3986).
+                    message: /^[a-z][a-z0-9+.-]*_[a-z0-9+._-]*:/i.test(v)
+                      ? 'The scheme of an app address must not contain "_" (RFC 3986), e.g. io.example.myapp:/oauth/callback'
+                      : 'An app address like myapp://auth, io.example.myapp:/oauth/callback, https://… or http://127.0.0.1:…',
+                  });
+                }),
+            )
+            .default([])
+            .transform((uris) => [...new Set(uris)]),
         })
         .prefault({}),
     })

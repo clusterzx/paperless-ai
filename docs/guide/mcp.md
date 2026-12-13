@@ -71,9 +71,9 @@ Each key has its own permissions; it can never do more than its user, and in eac
 | Permission | Allows |
 | --- | --- |
 | Read documents | documents, their text and files, labels, libraries |
-| Change documents | title, date, labels, fields and text of documents; restore from the trash |
+| Change documents | title, date, labels, fields and text of documents; restore from the trash. Only existing labels: a name that does not exist yet needs *Manage labels* as well |
 | Delete documents | move to the trash, delete for good, delete file versions |
-| Manage labels | create, rename, merge and delete tags, correspondents, types and custom fields |
+| Manage labels | create, rename, merge and delete tags, correspondents, types and custom fields, also by naming a new one when a document is changed |
 | Upload documents | add documents and new file versions |
 | Ask & chat | ask the AI about documents, search by meaning |
 | MCP (AI agents) | use the MCP server – its tools follow the permissions above |

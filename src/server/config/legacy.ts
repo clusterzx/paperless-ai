@@ -7,6 +7,7 @@
  *  2. environment variable overrides (e.g. set in docker-compose), which
  *     always win over values stored in config.json.
  */
+import { isAppRedirectUri } from '../util/appRedirectUri.js';
 import type { AppConfig, CustomFieldConfig, DeepPartial } from './schema.js';
 import { CUSTOM_FIELD_TYPES } from './schema.js';
 import { normalizePaperlessUrl } from './url.js';
@@ -258,6 +259,7 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'OCR_VISION_API_KEY', path: 'ocr.vision.apiKey', parse: s },
   { env: 'OCR_VISION_PROMPT', path: 'ocr.vision.prompt', parse: s },
   { env: 'OCR_VISION_TIMEOUT', path: 'ocr.vision.timeoutSeconds', parse: i },
+  { env: 'OCR_VISION_PAGE_DELAY', path: 'ocr.vision.pageDelaySeconds', parse: (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined) },
   { env: 'OCR_VISION_MAX_SIDE', path: 'ocr.vision.maxSide', parse: i },
   { env: 'OCR_VISION_TEMPERATURE', path: 'ocr.vision.temperature', parse: (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined) },
   { env: 'OCR_LANGUAGE', path: 'ocr.language', parse: (v) => v.trim().toLowerCase() },
@@ -294,6 +296,7 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'OIDC_SYNC_GROUPS', path: 'auth.oidc.syncGroups', parse: b },
   { env: 'OIDC_AUTO_CREATE', path: 'auth.oidc.autoCreate', parse: b },
   { env: 'OIDC_PROVIDER_LOGOUT', path: 'auth.oidc.providerLogout', parse: b },
+  { env: 'OIDC_APP_REDIRECT_URIS', path: 'auth.oidc.appRedirectUris', parse: (v) => parseList(v)?.filter(isAppRedirectUri) },
 
   { env: 'API_KEY', path: 'security.apiKey', parse: s },
   { env: 'JWT_SECRET', path: 'security.jwtSecret', parse: s },

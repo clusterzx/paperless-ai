@@ -133,7 +133,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   // A failed single sign-on comes back as /login?sso_error=…
   const [error, setError] = useState<string | null>(() => new URLSearchParams(window.location.search).get('sso_error'));
-  const login = session?.login ?? { password: true, sso: null };
+  const login = session?.login ?? { password: true, sso: null, appSso: false };
   const [busy, setBusy] = useState(false);
   // Accounts with 2FA: the password gives a ticket for the second step.
   const [ticket, setTicket] = useState<string | null>(null);

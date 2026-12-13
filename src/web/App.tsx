@@ -3,12 +3,13 @@ import { Redirect, Route, Switch, useLocation } from 'wouter';
 import { RefreshCw } from 'lucide-react';
 import { Layout } from './components/Layout';
 import { Button, ConfirmProvider, EmptyState, Spinner, ToastProvider } from './components/ui';
-import { SessionProvider, ThemeProvider, useSession } from './lib/session';
+import { ContrastProvider, SessionProvider, ThemeProvider, useSession } from './lib/session';
 import { t } from './lib/i18n';
 import type { TabId } from './pages/Document';
 
 const LoginPage = lazy(() => import('./pages/Login'));
 const SetupPage = lazy(() => import('./pages/Setup'));
+const AppSignInPage = lazy(() => import('./pages/AppSignIn'));
 const DashboardPage = lazy(() => import('./pages/Dashboard'));
 const AskPage = lazy(() => import('./pages/Ask'));
 const ReviewPage = lazy(() => import('./pages/Review'));
@@ -73,12 +74,16 @@ class ErrorBoundary extends Component<{ resetKey: string; children: ReactNode },
   }
 }
 
+/** Where the browser confirms the sign-in of an app (#1117, see appSignIn.ts). */
+const APP_SIGN_IN = '/app-sign-in';
+
 function Routes() {
   const { session } = useSession();
   const [location, navigate] = useLocation();
 
   useEffect(() => {
-    if (!session) return;
+    // The confirmation of an app's single sign-on (#1117) stands on its own.
+    if (!session || location === APP_SIGN_IN) return;
     const target = session.setupRequired
       ? session.needsUser || session.authenticated
         ? '/setup'
@@ -94,6 +99,17 @@ function Routes() {
   }, [session, location, navigate]);
 
   if (!session) return <FullScreenSpinner />;
+
+  // In the system browser after single sign-on, whether this browser is signed in to Paperless-AI or not.
+  if (location === APP_SIGN_IN) {
+    return (
+      <ErrorBoundary resetKey={location}>
+        <Suspense fallback={<FullScreenSpinner />}>
+          <AppSignInPage />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
 
   if (!session.authenticated || session.setupRequired) {
     return (
@@ -193,11 +209,13 @@ export default function App() {
   return (
     <ThemeProvider>
       <SessionProvider>
-        <ToastProvider>
-          <ConfirmProvider>
-            <Routes />
-          </ConfirmProvider>
-        </ToastProvider>
+        <ContrastProvider>
+          <ToastProvider>
+            <ConfirmProvider>
+              <Routes />
+            </ConfirmProvider>
+          </ToastProvider>
+        </ContrastProvider>
       </SessionProvider>
     </ThemeProvider>
   );

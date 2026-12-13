@@ -15,7 +15,7 @@ import { describeError, HttpError } from '../util/http.js';
 import { PaperlessError } from '../paperless/client.js';
 import { logger } from '../logger.js';
 import type { OcrService } from '../ocr/service.js';
-import { ocrInRounds, ollamaHolds, sharedOllamaServer } from '../ocr/vision.js';
+import { ocrInRounds, OcrServiceBusyError, ollamaHolds, sharedOllamaServer } from '../ocr/vision.js';
 import { analyzeContent } from './analyzer.js';
 import { applyPlannedUpdate, planAutomaticUpdate } from './applier.js';
 import { planAnalysis, planFromAction, type AnalysisPlan } from '../workflows/analysis.js';
@@ -682,6 +682,8 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
           if (read.better && read.text.trim().length >= 10) content = read.text;
           doc = read.doc;
         } catch (err) {
+          // The vision model's service keeps refusing for now: the document waits for it (#1118).
+          if (err instanceof OcrServiceBusyError) throw err;
           // The Paperless text (if any) is still worth an analysis.
           ocrError = describeError(err);
           log.warn(`OCR of document ${documentId} failed – continuing with the text from Paperless: ${ocrError}`);
@@ -785,6 +787,11 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
 
   /** The outcome of an error: a pause when the AI provider or the archive cannot serve, else a failed attempt. */
   private failed(documentId: number, doc: ArchiveDocument | undefined, err: unknown): JobOutcome {
+    if (err instanceof OcrServiceBusyError) {
+      const pause = this.startCooldown(err.retryAfterMs, 'ocr_unavailable');
+      log.warn(`${err.message} (document ${documentId}): pausing processing for ${Math.round(pause / 1000)}s`);
+      return 'deferred';
+    }
     if (err instanceof AiError && err.rateLimited) {
       const pause = this.startCooldown(err.info.retryAfterMs, 'rate_limit');
       log.warn(`The AI provider rate-limited the request for document ${documentId} – pausing processing for ${Math.round(pause / 1000)}s`);

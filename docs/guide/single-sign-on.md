@@ -22,3 +22,15 @@ New accounts are created on the first sign-in; with *Create accounts automatical
 | Others | Zitadel, Pocket ID, Kanidm, Entra ID, Google … work the same way. Without a client secret the client is treated as a public client (PKCE only). |
 
 Signing in with single sign-on skips the two-factor code of Paperless-AI – use the multi-factor authentication of your provider. Provider down and the password login switched off? Start with `PASSWORD_LOGIN=true` and sign in with an account that has a password.
+
+## Apps
+
+Native apps for Paperless-AI can sign in with single sign-on too, without a password and without copying an API key by hand. An administrator allows the app first: *Settings → Sign-in → Apps that may sign in with single sign-on* (`OIDC_APP_REDIRECT_URIS`) takes the address the app returns to, as the app's documentation names it, e.g. `paperlessai://auth`. Nothing changes at the provider: the sign-in goes through the redirect URI of Paperless-AI as for the browser.
+
+1. The app opens the sign-in of your provider in the system browser.
+2. After the provider, Paperless-AI asks in the browser whether the app (with its device name) may sign in as you. Only confirm a sign-in you just started in the app yourself.
+3. The browser goes back to the app with a one-time code (never the key itself), and the app exchanges it for a personal API key named after the device (*App: Pixel 9*). It shows under *Settings → API keys*; revoke it there to sign the device out.
+
+Only the addresses in the list take part: the sign-in goes to whatever app waits at the address, so add only apps you trust. The code is valid once, for two minutes, and only together with a secret the app made for this sign-in (PKCE). It also works with the password login switched off. The browser gets no session of Paperless-AI from it. Accepted are an app's own scheme (`myapp://…` or, as RFC 8252 suggests, `io.example.myapp:/oauth/callback`), an `https://` link the app claims, and `http://127.0.0.1:<port>` or `http://localhost:<port>` for desktop apps. A scheme takes letters, digits, `+`, `-` and `.`, but no `_` (RFC 3986): browsers do not hand such an address to the app, so an Android package name like `io.example.my_app` needs another spelling.
+
+For app developers: `GET /api/auth/oidc/login?app=1&redirect_uri=<address>&code_challenge=<S256 challenge>&code_challenge_method=S256&state=<random>&device_name=<name>`, then `POST /api/auth/token` with `{ "code", "codeVerifier" }` (or `code_verifier`), see [API](api.md). Errors come back to the address as `error`, `error_description` and `state`, as in OAuth. `GET /api/session` says under `login.appSso` whether an instance offers it.

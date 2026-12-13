@@ -464,7 +464,7 @@ export function wrapError(err: unknown): Error {
     else if (body?.message) detail = body.message;
     const code = typeof body === 'object' && body && typeof body.error === 'object' ? `${body.error.code ?? ''} ${body.error.type ?? ''}` : '';
     // A 429 is either a rate limit (waiting helps) or an exhausted quota / credit balance (it does not).
-    const quota = err.status === 429 && QUOTA_EXHAUSTED.test(`${detail} ${code}`);
+    const quota = err.status === 429 && QUOTA_EXHAUSTED.test(`${detail} ${code}`) && !err.rateLimited;
     const hint =
       err.status === 401 || err.status === 403
         ? ' (check the API key)'

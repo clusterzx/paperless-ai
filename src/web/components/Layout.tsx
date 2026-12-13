@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import {
   Check,
@@ -22,6 +22,8 @@ import {
   LogOut,
   Menu,
   Monitor,
+  PanelLeftClose,
+  PanelLeftOpen,
   Moon,
   ScanText,
   Search,
@@ -39,13 +41,13 @@ import { searchFromState } from './documents';
 import { errorMessage, get, post } from '../lib/api';
 import { cn } from '../lib/format';
 import { lang, LANGUAGES, setLanguage, t } from '../lib/i18n';
-import { hasUnsavedChanges, useInterval } from '../lib/hooks';
-import { ACCENTS, clearUserData, useAccent, useSession, useTheme, type ThemePref } from '../lib/session';
-import { Wordmark } from './Brand';
+import { hasUnsavedChanges, useInterval, useLocalStorage } from '../lib/hooks';
+import { ACCENTS, clearUserData, useAccent, useContrast, useSession, useTheme, type ThemePref } from '../lib/session';
+import { Logo, Wordmark } from './Brand';
 import { settingsTabs } from '../lib/settingsTabs';
 import { SupportModal, useSupportReminder } from './SupportReminder';
 import { CommandPalette, type Command } from './CommandPalette';
-import { Avatar, rovingKeyDown, useConfirm, useDialog, useToast } from './ui';
+import { Avatar, rovingKeyDown, Switch, useConfirm, useDialog, useToast } from './ui';
 import { useUploads } from '../lib/uploads';
 
 export { Logo } from './Brand';
@@ -102,6 +104,19 @@ function ThemeSwitcher() {
         </button>
       ))}
     </div>
+  );
+}
+
+/** The bold, high-contrast style (#1116), kept with the account. */
+function ContrastSwitch() {
+  const [contrast, setContrast] = useContrast();
+  return (
+    <Switch
+      label={t('Bold & high contrast')}
+      description={t('Clearer borders, colours and text. Kept with your account.')}
+      checked={contrast === 'high'}
+      onChange={(v) => setContrast(v ? 'high' : 'standard')}
+    />
   );
 }
 
@@ -171,7 +186,18 @@ function LanguagePicker() {
 }
 
 /** Account button with a menu for appearance, links and sign-out. */
-function UserMenu({ onLogout, onSupport, onNavigate }: { onLogout: () => void; onSupport: () => void; onNavigate: (href: string) => void }) {
+function UserMenu({
+  onLogout,
+  onSupport,
+  onNavigate,
+  rail = false,
+}: {
+  onLogout: () => void;
+  onSupport: () => void;
+  onNavigate: (href: string) => void;
+  /** In the folded sidebar: only the picture. */
+  rail?: boolean;
+}) {
   const { session } = useSession();
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
@@ -202,6 +228,7 @@ function UserMenu({ onLogout, onSupport, onNavigate }: { onLogout: () => void; o
                 <div className="mb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Theme')}</div>
                 <ThemeSwitcher />
               </div>
+              <ContrastSwitch />
               <div>
                 <div className="mb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Accent')}</div>
                 <AccentPicker />
@@ -262,25 +289,31 @@ function UserMenu({ onLogout, onSupport, onNavigate }: { onLogout: () => void; o
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left transition hover:bg-surface/80"
+        title={rail ? `${name} · ${t('Account & appearance')}` : undefined}
+        className={cn(
+          'flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left transition hover:bg-surface/80',
+          rail && 'justify-center',
+        )}
       >
         <Avatar name={name} src={session?.user?.avatarUrl} className="size-7 text-[11px]" />
-        <span className="min-w-0 flex-1">
+        <span className={cn('min-w-0 flex-1', rail && 'sr-only')}>
           <span className="block truncate text-[13px] font-medium text-fg">{name}</span>
           <span className="block text-[11px] text-faint">{t('Account & appearance')}</span>
         </span>
-        <ChevronsUpDown className="size-4 text-faint" />
+        {!rail && <ChevronsUpDown className="size-4 text-faint" />}
       </button>
     </div>
   );
 }
 
 /** Uploads still running (they go on while other pages are open) – leads to the inbox. */
-function UploadPulse() {
+function UploadPulse({ rail = false }: { rail?: boolean }) {
   const uploads = useUploads();
   const sending = uploads.filter((u) => u.state === 'queued' || u.state === 'sending').length;
   const active = sending + uploads.filter((u) => u.state === 'processing').length;
   if (!active) return null;
+  const label = active > 1 ? t('Uploading {n} files', { n: active }) : t('Uploading {n} file', { n: active });
+  if (rail) return <RailStatus href="/inbox" dot="bg-accent" live label={label} />;
   return (
     <Link href="/inbox" className="block rounded-xl border border-border bg-surface/70 px-3 py-2.5 transition hover:bg-surface">
       <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
@@ -296,8 +329,22 @@ function UploadPulse() {
   );
 }
 
+/** A status of the folded sidebar: only its dot, the text as tooltip. */
+function RailStatus({ href, dot, live, label }: { href: string; dot: string; live: boolean; label: string }) {
+  return (
+    <Link
+      href={href}
+      title={label}
+      aria-label={label}
+      className="flex h-9 items-center justify-center rounded-xl border border-border bg-surface/70 transition hover:bg-surface"
+    >
+      <span className={cn('status-dot', dot, live && 'live')} />
+    </Link>
+  );
+}
+
 /** Small live view of the processing queue at the bottom of the sidebar. */
-function ProcessingPulse() {
+function ProcessingPulse({ rail = false }: { rail?: boolean }) {
   const [status, setStatus] = useState<ProcessingStatus | null>(null);
   const load = () =>
     get<ProcessingStatus>('/api/processing/status')
@@ -317,6 +364,7 @@ function ProcessingPulse() {
       : status.scanning
         ? t('Scanning the archive…')
         : t('All caught up');
+  if (rail) return <RailStatus href="/" dot={tone} live={busy} label={`${label} · ${t('Queue {n}', { n: status.queued })}`} />;
   return (
     <Link href="/" className="block rounded-xl border border-border bg-surface/70 px-3 py-2.5 transition hover:bg-surface">
       <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
@@ -339,6 +387,8 @@ export function Layout({ children }: { children: ReactNode }) {
   const [location, navigate] = useLocation();
   const [open, setOpen] = useState(false);
   const [palette, setPalette] = useState(false);
+  // The sidebar folded to its icons, for more room (kept in this browser).
+  const [folded, setFolded] = useLocalStorage<boolean>('pai-sidebar-folded', false);
   // Asks for support on the dashboard, at most once every 7 days.
   const support = useSupportReminder(location === '/');
   const drawer = useRef<HTMLElement>(null);
@@ -529,30 +579,45 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const navClass =
     'group flex items-center gap-3 rounded-[10px] px-2.5 py-[7px] text-[13.5px] font-medium transition [&_svg]:size-[17px] text-muted hover:bg-surface/60 hover:text-fg';
-  const renderItem = (item: NavItem) =>
+  // `rail`: the folded sidebar shows only the icon, the name as tooltip (and for screen readers).
+  const renderItem = (item: NavItem, rail = false) =>
     item.hidden ? null : item.external ? (
-      <a key={item.href} href={item.href} target="_blank" rel="noopener noreferrer" className={navClass}>
+      <a
+        key={item.href}
+        href={item.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        title={rail ? item.label : undefined}
+        className={cn(navClass, rail && 'justify-center px-0')}
+      >
         <span className="text-faint transition-colors group-hover:text-fg">{item.icon}</span>
-        {item.label}
-        <ExternalLink className="ml-auto !size-3.5 text-faint" aria-hidden />
+        <span className={cn(rail && 'sr-only')}>{item.label}</span>
+        {!rail && <ExternalLink className="ml-auto !size-3.5 text-faint" aria-hidden />}
       </a>
     ) : (
       <Link
         key={item.href}
         href={item.href}
         aria-current={isActive(item.href) ? 'page' : undefined}
+        title={rail ? item.label : undefined}
         onClick={(e) => void guardedNavigate(e, item.href)}
         className={cn(
           'group flex items-center gap-3 rounded-[10px] px-2.5 py-[7px] text-[13.5px] font-medium transition [&_svg]:size-[17px]',
+          rail && 'justify-center px-0',
           isActive(item.href)
-            ? 'bg-surface text-fg shadow-xs ring-1 ring-border'
+            ? 'bg-surface text-fg shadow-xs ring-1 ring-border contrast:bg-accent contrast:text-on-accent contrast:ring-accent'
             : 'text-muted hover:bg-surface/60 hover:text-fg',
         )}
       >
-        <span className={cn('transition-colors', isActive(item.href) ? 'text-accent' : 'text-faint group-hover:text-fg')}>
+        <span
+          className={cn(
+            'transition-colors',
+            isActive(item.href) ? 'text-accent contrast:text-on-accent' : 'text-faint group-hover:text-fg',
+          )}
+        >
           {item.icon}
         </span>
-        {item.label}
+        <span className={cn('truncate', rail && 'sr-only')}>{item.label}</span>
       </Link>
     );
 
@@ -568,48 +633,73 @@ export function Layout({ children }: { children: ReactNode }) {
     clearUserData();
   };
 
-  const sidebar = (
+  const heading = (label: string, rail: boolean, first = false) =>
+    rail ? (
+      <div className={cn('mx-2 border-t border-border', first ? 'mt-1 mb-2' : 'my-3')} role="separator" aria-label={label} />
+    ) : (
+      <div className={cn('px-2.5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase', first ? 'pt-1' : 'pt-5')}>{label}</div>
+    );
+
+  /** The sidebar; `rail`: folded to its icons (only on wide screens, the menu of small ones is always whole). */
+  const sidebarFor = (rail: boolean) => (
     <div className="flex h-full flex-col">
-      <div className="px-4 pt-5 pb-4">
-        <Wordmark version={session?.version} />
-      </div>
-      <div className="px-3 pb-4">
+      <div className={cn('flex items-center gap-2 pt-5 pb-4', rail ? 'flex-col px-2' : 'px-4')}>
+        {rail ? <Logo /> : <Wordmark version={session?.version} className="min-w-0 flex-1" />}
         <button
-          onClick={() => setPalette(true)}
-          className="flex h-9 w-full items-center gap-2.5 rounded-[10px] border border-border bg-surface/70 px-3 text-[13px] text-faint shadow-xs transition hover:border-border-strong hover:bg-surface hover:text-muted"
+          type="button"
+          onClick={() => setFolded(!rail)}
+          aria-label={rail ? t('Expand the sidebar') : t('Collapse the sidebar')}
+          title={rail ? t('Expand the sidebar') : t('Collapse the sidebar')}
+          aria-expanded={!rail}
+          className="hidden rounded-lg p-1.5 text-faint transition hover:bg-surface hover:text-fg lg:block"
         >
-          <Search className="size-4" />
-          <span className="flex-1 text-left">{t('Search or jump to…')}</span>
-          <span className="kbd">{isMac ? '⌘' : 'Ctrl'} K</span>
+          {rail ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
         </button>
       </div>
-      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3" aria-label={t('Main')}>
-        <div className="px-2.5 pt-1 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Workspace')}</div>
-        {nav.map(renderItem)}
+      <div className={cn('pb-4', rail ? 'px-2' : 'px-3')}>
+        <button
+          onClick={() => setPalette(true)}
+          title={rail ? `${t('Search or jump to…')} (${isMac ? '⌘' : 'Ctrl'} K)` : undefined}
+          aria-label={rail ? t('Search or jump to…') : undefined}
+          className={cn(
+            'flex h-9 w-full items-center gap-2.5 rounded-[10px] border border-border bg-surface/70 text-[13px] text-faint shadow-xs transition hover:border-border-strong hover:bg-surface hover:text-muted',
+            rail ? 'justify-center' : 'px-3',
+          )}
+        >
+          <Search className="size-4" />
+          {!rail && (
+            <>
+              <span className="flex-1 text-left">{t('Search or jump to…')}</span>
+              <span className="kbd">{isMac ? '⌘' : 'Ctrl'} K</span>
+            </>
+          )}
+        </button>
+      </div>
+      <nav className={cn('flex flex-1 flex-col gap-0.5 overflow-y-auto', rail ? 'px-2' : 'px-3')} aria-label={t('Main')}>
+        {heading(t('Workspace'), rail, true)}
+        {nav.map((n) => renderItem(n, rail))}
         {views.length > 0 && (
           <>
-            <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Views')}</div>
-            {views.map((v) => renderItem({ href: `/documents${searchFromState(v.filter)}`, label: v.name, icon: <Bookmark /> }))}
+            {heading(t('Views'), rail)}
+            {views.map((v) => renderItem({ href: `/documents${searchFromState(v.filter)}`, label: v.name, icon: <Bookmark /> }, rail))}
           </>
         )}
-        {automation.some((n) => !n.hidden) && (
-          <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('AI & automation')}</div>
-        )}
-        {automation.map(renderItem)}
-        <div className="px-2.5 pt-5 pb-2 text-[11px] font-medium tracking-wide text-faint uppercase">{t('Administration')}</div>
-        {administration.map(renderItem)}
+        {automation.some((n) => !n.hidden) && heading(t('AI & automation'), rail)}
+        {automation.map((n) => renderItem(n, rail))}
+        {heading(t('Administration'), rail)}
+        {administration.map((n) => renderItem(n, rail))}
       </nav>
-      <div className="space-y-2 p-3">
-        <UploadPulse />
-        <ProcessingPulse />
-        <UserMenu onLogout={() => void logout()} onSupport={support.show} onNavigate={(href) => void go(href)} />
+      <div className={cn('space-y-2', rail ? 'p-2' : 'p-3')}>
+        <UploadPulse rail={rail} />
+        <ProcessingPulse rail={rail} />
+        <UserMenu rail={rail} onLogout={() => void logout()} onSupport={support.show} onNavigate={(href) => void go(href)} />
       </div>
     </div>
   );
 
   return (
-    <div className="flex h-full">
-      <aside className="hidden w-[252px] shrink-0 lg:block">{sidebar}</aside>
+    <div className="flex h-full" style={{ '--sidebar-w': folded ? '68px' : '252px' } as CSSProperties}>
+      <aside className="hidden w-[var(--sidebar-w)] shrink-0 transition-[width] duration-200 lg:block">{sidebarFor(folded)}</aside>
       {open && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div
@@ -631,7 +721,7 @@ export function Layout({ children }: { children: ReactNode }) {
             >
               <X className="size-4" />
             </button>
-            {sidebar}
+            {sidebarFor(false)}
           </aside>
         </div>
       )}

@@ -361,11 +361,14 @@ export const accessRoutes =
             displayName: optionalText(200),
             email: optionalText(200),
             defaultLibraryId: z.number().int().positive().nullable().optional(),
+            /** Style of the interface (#1116); null: as the system asks. */
+            contrast: z.enum(['standard', 'high']).nullable().optional(),
           }),
         },
       },
       async (req) => {
         const userId = me(req).userId;
+        if (req.body.contrast !== undefined) users.setContrast(userId, req.body.contrast);
         // An empty field means "none" (the user name is shown).
         const clean = (v: string | null | undefined) => (v === undefined ? undefined : v?.trim() || null);
         users.setProfile(userId, { displayName: clean(req.body.displayName), email: clean(req.body.email) });

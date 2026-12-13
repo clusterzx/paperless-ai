@@ -252,7 +252,7 @@ export function PromptRulesCard({ prompts, onChanged }: { prompts: LibraryPrompt
                   <IconButton label={t('Edit rule')} onClick={() => setEditing({ index: i, rule: toConfig(r) })}>
                     <Pencil className="size-3.5" />
                   </IconButton>
-                  <IconButton label={t('Delete rule')} onClick={() => void remove(i)}>
+                  <IconButton danger label={t('Delete rule')} onClick={() => void remove(i)}>
                     <Trash2 className="size-3.5" />
                   </IconButton>
                 </div>

@@ -94,7 +94,7 @@ export function NotesPanel({
                 <p className="mt-1 text-sm whitespace-pre-wrap">{n.text}</p>
               </div>
               {n.canDelete && (
-                <IconButton label={t('Delete note')} onClick={() => void remove(n)}>
+                <IconButton danger label={t('Delete note')} onClick={() => void remove(n)}>
                   <Trash2 className="size-4" />
                 </IconButton>
               )}

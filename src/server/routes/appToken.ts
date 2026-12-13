@@ -8,6 +8,7 @@
  *     → { token, keyId, scopes, user }               signed in
  *     → { twoFactor: true, ticket }                    the account has 2FA and no code was sent
  *   POST /api/auth/token  { ticket, code, deviceName?, scopes? }   second step
+ *   POST /api/auth/token  { code, codeVerifier, deviceName?, scopes? }   after single sign-on (#1117, appSignIn.ts)
  *   DELETE /api/auth/token                             (with the key) → the key is revoked
  */
 import { randomUUID } from 'node:crypto';
@@ -19,7 +20,8 @@ import type { Services } from '../http/app.js';
 import { hashPassword, issueTwoFactorTicket, verifyPassword, verifyTwoFactorTicket } from '../auth.js';
 import { audit, userScope } from '../access/context.js';
 import type { UserRow } from '../db/repos.js';
-import { passwordLoginAllowed } from '../oidc.js';
+import { oidcUsable, passwordLoginAllowed } from '../oidc.js';
+import { appSignIns, PKCE_VERIFIER } from '../appSignIn.js';
 import { checkSecondFactor, secondFactorError } from '../twoFactor.js';
 import { logger } from '../logger.js';
 import { avatarUrl } from '../avatars.js';
@@ -33,10 +35,15 @@ const options = {
   deviceName: z.string().trim().min(1).max(60).optional(),
   scopes: z.array(z.enum(APP_SCOPES)).min(1).max(APP_SCOPES.length).optional(),
 };
-const body = z.union([
-  z.object({ ticket: z.string().min(1).max(2000), code: z.string().trim().min(6).max(40), ...options }),
-  z.object({ username: z.string().min(1).max(200), password: z.string().min(1).max(200), code: z.string().trim().min(6).max(40).optional(), ...options }),
-]);
+const body = z.preprocess(
+  // OAuth spells it code_verifier.
+  (b) => (b && typeof b === 'object' && 'code_verifier' in b && !('codeVerifier' in b) ? { ...b, codeVerifier: (b as { code_verifier: unknown }).code_verifier } : b),
+  z.union([
+    z.object({ ticket: z.string().min(1).max(2000), code: z.string().trim().min(6).max(40), ...options }),
+    z.object({ username: z.string().min(1).max(200), password: z.string().min(1).max(200), code: z.string().trim().min(6).max(40).optional(), ...options }),
+    z.object({ code: z.string().min(20).max(200), codeVerifier: z.string().regex(PKCE_VERIFIER), ...options }),
+  ]),
+);
 
 export const appTokenRoutes =
   ({ ctx }: Services): FastifyPluginAsync =>
@@ -57,15 +64,27 @@ export const appTokenRoutes =
           description:
             'For native apps. `{ username, password, deviceName }` → `{ token }`: a personal API key (`pai_…`) named after the device, shown only this once – send it as `Authorization: Bearer …`. ' +
             'With two-factor authentication: send `code` along, or take the `ticket` of the answer `{ twoFactor: true, ticket }` and send `{ ticket, code }`. ' +
+            'After single sign-on in the system browser (`/api/auth/oidc/login?app=1&redirect_uri=…&code_challenge=…&state=…`): `{ code, codeVerifier }` (also `code_verifier`), also when the password login is off. ' +
             '`scopes` (default all): read, write, delete, metadata, upload, chat. Sign out with `DELETE /api/auth/token`.',
           body,
         },
       },
       async (req, reply) => {
+        const b = req.body;
+        if ('codeVerifier' in b) {
+          // After single sign-on in the system browser (#1117): also when the password login is off.
+          const signIn = oidcUsable(ctx.cfg) ? appSignIns(ctx).redeem(b.code, b.codeVerifier) : null;
+          const user = signIn ? ctx.repos.users.byId(signIn.userId) : undefined;
+          if (!signIn || !user) {
+            log.warn(`Failed app sign-in with single sign-on from ${req.ip}: unknown, used or expired code, or a wrong verifier`);
+            return refuse(reply, 400, 'The sign-in has expired or was already used - sign in again', 'invalid_code');
+          }
+          if (user.disabled_at) return refuse(reply, 403, 'This account is disabled', 'account_disabled');
+          return issue(user, b.deviceName ?? signIn.app.deviceName, b.scopes, 'app sign-in (single sign-on)');
+        }
         if (!passwordLoginAllowed(ctx.cfg)) {
           return refuse(reply, 403, 'Signing in with a password is switched off – create an API key in Paperless-AI (Settings → API keys) and enter it in the app', 'password_login_disabled');
         }
-        const b = req.body;
         let user: UserRow | undefined;
         let code: string | undefined;
         if ('ticket' in b) {
@@ -91,19 +110,23 @@ export const appTokenRoutes =
             return refuse(reply, 401, secondFactorError(second.reason, second.retryAfterMinutes), 'second_factor');
           }
         }
-        const deviceName = b.deviceName ?? 'App';
-        const scopes: ApiScope[] = b.scopes ? [...new Set(b.scopes)] : [...APP_SCOPES];
-        const { id: keyId, key } = ctx.repos.apiKeys.create(user.id, { name: `App: ${deviceName}`, scopes });
-        audit(ctx, userScope(ctx, user.id), 'apikey.created', `apikey:${keyId}`, { name: `App: ${deviceName}`, scopes, via: 'app sign-in' });
-        log.info(`User "${user.username}" signed in the app "${deviceName}" (API key #${keyId})`);
-        return {
-          token: key,
-          keyId,
-          scopes,
-          user: { id: user.id, username: user.username, displayName: user.display_name ?? null, role: user.role, avatarUrl: avatarUrl(user.id, ctx.repos.users.avatarSha256(user.id)) },
-        };
+        return issue(user, b.deviceName ?? 'App', b.scopes, 'app sign-in');
       },
     );
+
+    /** The personal API key of the device, returned only this once. */
+    function issue(user: UserRow, deviceName: string, requested: ApiScope[] | undefined, via: string) {
+      const scopes: ApiScope[] = requested ? [...new Set(requested)] : [...APP_SCOPES];
+      const { id: keyId, key } = ctx.repos.apiKeys.create(user.id, { name: `App: ${deviceName}`, scopes });
+      audit(ctx, userScope(ctx, user.id), 'apikey.created', `apikey:${keyId}`, { name: `App: ${deviceName}`, scopes, via });
+      log.info(`User "${user.username}" signed in the app "${deviceName}" (API key #${keyId}, ${via})`);
+      return {
+        token: key,
+        keyId,
+        scopes,
+        user: { id: user.id, username: user.username, displayName: user.display_name ?? null, role: user.role, avatarUrl: avatarUrl(user.id, ctx.repos.users.avatarSha256(user.id)) },
+      };
+    }
 
     app.delete(
       '/api/auth/token',

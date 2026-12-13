@@ -8,13 +8,15 @@
  * one is decided by the same quality check as for PaddleOCR (models tend to produce clean-looking
  * text with invented or "corrected" numbers; the check keeps a better text that is already there).
  */
+import { createHash } from 'node:crypto';
 import type { AppConfig } from '../config/schema.js';
 import { ollamaContextSize } from '../ai/factory.js';
-import { HttpError, request } from '../util/http.js';
+import { HttpError, request, sleep } from '../util/http.js';
 import { renderPages, type RenderOptions } from './render.js';
 import type { OcrEngine, OcrProgress, OcrResult } from './runner.js';
 import type { RawImage } from './image.js';
 import type { OcrPageSummary } from './worker.js';
+import type { StoredPage, VisionPageStore } from './visionPages.js';
 import { trimEnd } from '../util/trim.js';
 import { logger } from '../logger.js';
 
@@ -283,11 +285,56 @@ export async function readPageImage(
 /** The longest side that worked after the GPU ran out of memory, per server, model and setting (until a restart). */
 const fittingSide = new Map<string, number>();
 
+/**
+ * The service keeps refusing pages for now (rate limit, overloaded, unreachable), also after waiting
+ * and trying again: the document waits in the queue instead of failing, and continues after the pages
+ * it has read (#1118).
+ */
+export class OcrServiceBusyError extends Error {
+  constructor(
+    message: string,
+    /** How long the service asked to wait, if it said. */
+    readonly retryAfterMs: number | undefined,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = 'OcrServiceBusyError';
+  }
+}
+
+/** How a page is tried again and the pages are paced after rate limits (#1118); tests shorten it. */
+export const visionRetry = {
+  /** Tries of a page after the first one, on a rate limit or an error of the service. */
+  retries: 5,
+  /** First wait before trying a page again; doubled each time, at most `maxMs`. */
+  baseMs: 5_000,
+  maxMs: 120_000,
+  /** A longer wait than this is left to the queue: the document waits, its pages read so far are kept. */
+  waitLimitMs: 5 * 60_000,
+  /** The pause between pages learned from rate limits: from, to, and halved after `calmPages` pages without one. */
+  learnedMinMs: 4_000,
+  learnedMaxMs: 60_000,
+  calmPages: 20,
+};
+
+/**
+ * Pacing per server and model, for all documents (also several at once): when the next page request
+ * may start, and the pause learned from rate limits (until a restart).
+ */
+const pacing = new Map<string, { nextAt: number; learnedMs: number; calm: number }>();
+
+/** Forget the learned pacing (tests). */
+export function resetVisionPacing(): void {
+  pacing.clear();
+}
+
 export class VisionOcrEngine implements OcrEngine {
   /** `sharedContext`: the num_ctx of the analysis on the same model and server (see sharedOllamaContext). */
   constructor(
     private readonly settings: VisionSettings,
     private readonly sharedContext = 0,
+    /** Keeps the pages read so far, so that a new attempt continues after them (#1118). */
+    private readonly store: VisionPageStore | null = null,
   ) {}
 
   /** The context of the page requests for pages of at most `side` px. */
@@ -305,16 +352,86 @@ export class VisionOcrEngine implements OcrEngine {
     return `${v.provider}|${base(v.url)}|${v.model.trim()}|${v.maxSide}`;
   }
 
+  /** Rate limits hold per server and model. */
+  private get pace() {
+    const v = this.settings;
+    const key = `${v.provider}|${base(v.url)}|${v.model.trim()}`;
+    let p = pacing.get(key);
+    if (!p) pacing.set(key, (p = { nextAt: 0, learnedMs: 0, calm: 0 }));
+    return p;
+  }
+
+  /**
+   * Wait for the turn of the next page request: at least the time between pages of the settings, or
+   * the pause learned from rate limits, between the starts of two requests.
+   */
+  private async awaitTurn(signal?: AbortSignal): Promise<void> {
+    const p = this.pace;
+    const gap = Math.max(this.settings.pageDelaySeconds * 1000, p.learnedMs);
+    const now = Date.now();
+    const start = Math.max(now, p.nextAt);
+    p.nextAt = start + gap;
+    if (start > now) await sleep(start - now, signal);
+  }
+
+  /** Send one page, again after a rate limit or an error of the service, waiting longer each time (#1118). */
+  private async readWithRetries(png: string, side: number, page: number, signal?: AbortSignal): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+      await this.awaitTurn(signal);
+      try {
+        const text = await readPageImage(this.settings, png, signal, this.contextFor(side));
+        const p = this.pace;
+        if (p.learnedMs && ++p.calm >= visionRetry.calmPages) {
+          p.learnedMs = p.learnedMs / 2 < visionRetry.learnedMinMs ? 0 : p.learnedMs / 2;
+          p.calm = 0;
+        }
+        return text;
+      } catch (err) {
+        // Not the service's state: a refused request, a page too large, our own time limit.
+        if (!(err instanceof HttpError) || !err.retryable || err.timedOut) throw err;
+        if (err.rateLimited) {
+          // The following pages go out slower.
+          const p = this.pace;
+          p.learnedMs = Math.min(Math.max(p.learnedMs * 2, visionRetry.learnedMinMs), visionRetry.learnedMaxMs);
+          p.calm = 0;
+        }
+        const wait = err.retryAfterMs ?? Math.min(visionRetry.baseMs * 2 ** attempt, visionRetry.maxMs);
+        const what = err.rateLimited ? `rate limit (HTTP ${err.status})` : `HTTP ${err.status || 'no answer'}`;
+        if (attempt >= visionRetry.retries || wait > visionRetry.waitLimitMs) {
+          if (err.rateLimited || err.unreachable) {
+            throw new OcrServiceBusyError(
+              `${this.provider}: ${what} on page ${page}, also after waiting - the document waits and continues after the pages read so far`,
+              err.retryAfterMs,
+              { cause: err },
+            );
+          }
+          throw err;
+        }
+        log.warn(`${this.provider}: ${what} on page ${page} - trying again in ${Math.round(wait / 1000)} s (${attempt + 1}/${visionRetry.retries})`);
+        await sleep(wait, signal);
+      }
+    }
+  }
+
+  /** The pages of this file read with these settings (see VisionPageStore). */
+  private storeKey(bytes: Uint8Array, render: RenderOptions): string {
+    const v = this.settings;
+    return createHash('sha256')
+      .update(bytes)
+      .update(JSON.stringify([v.provider, base(v.url), v.model.trim(), v.prompt.trim(), v.temperature, v.maxSide, render.dpi]))
+      .digest('hex');
+  }
+
   /**
    * Read one page; when the model runs out of memory on it (or stops without an answer), again a
    * quarter smaller, and the following pages go out at the size that worked.
    */
-  private async readPage(image: RawImage, signal?: AbortSignal): Promise<{ text: string; width: number; height: number }> {
+  private async readPage(image: RawImage, page: number, signal?: AbortSignal): Promise<{ text: string; width: number; height: number }> {
     let side = Math.min(this.settings.maxSide, fittingSide.get(this.key) ?? Infinity);
     for (;;) {
       const png = await toPng(image, side);
       try {
-        const text = await readPageImage(this.settings, png.data, signal, this.contextFor(side));
+        const text = await this.readWithRetries(png.data, side, page, signal);
         return { text, width: png.width, height: png.height };
       } catch (err) {
         if (!(err instanceof PageTooLargeError)) throw err;
@@ -339,13 +456,22 @@ export class VisionOcrEngine implements OcrEngine {
     const started = Date.now();
     const pages: OcrPageSummary[] = [];
     let total = 0;
+    const key = this.store ? this.storeKey(bytes, render) : null;
+    const before = key ? this.store!.load(key) : new Map<number, StoredPage>();
+    if (this.store) this.store.prune();
+    if (before.size) log.info(`${this.provider}: continuing after ${before.size} page(s) read in an earlier attempt`);
     for await (const page of renderPages(bytes, { ...render, maxSide: this.settings.maxSide })) {
       signal?.throwIfAborted();
       total = page.total;
       const count = render.maxPages > 0 ? Math.min(total, render.maxPages) : total;
       onProgress?.(page.index + 1, count);
       const t0 = Date.now();
-      const { text, width, height } = await this.readPage(page.image, signal);
+      let read = before.get(page.index);
+      if (!read) {
+        read = { ...(await this.readPage(page.image, page.index + 1, signal)), ms: Date.now() - t0 };
+        if (key) this.store!.save(key, page.index, read);
+      }
+      const { text, width, height, ms } = read;
       pages.push({
         text,
         lines: text ? text.split('\n').filter((l) => l.trim()).length : 0,
@@ -355,9 +481,10 @@ export class VisionOcrEngine implements OcrEngine {
         rotation: 0,
         width,
         height,
-        ms: Date.now() - t0,
+        ms,
       });
     }
+    if (key) this.store!.clear(key);
     return {
       text: pages
         .map((p) => p.text)

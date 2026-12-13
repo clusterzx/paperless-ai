@@ -258,6 +258,74 @@ export async function listBackups(dir: string): Promise<BackupFileInfo[]> {
   return out.sort((a, b) => b.name.localeCompare(a.name));
 }
 
+/**
+ * Where the backup folder lies, as seen from the server (#1115):
+ * - `data`: on the same mount as the data folder (the default is inside it); when that volume or
+ *   disk is lost, the backups go with it.
+ * - `container`: in the own file system of a Docker or Podman container, mounted from nowhere; gone when
+ *   the container is recreated.
+ * - `separate`: on another mount (a folder mounted for the backups, a share, another disk).
+ * The mounts come from /proc/self/mountinfo (Linux); without it, from the devices of the folders.
+ */
+export function backupLocation(
+  dir: string,
+  dataDir: string,
+  mounts: string[] | null = readMounts(),
+  inDocker = fs.existsSync('/.dockerenv') || fs.existsSync('/run/.containerenv'),
+): 'separate' | 'data' | 'container' {
+  if (mounts) {
+    const mountOf = (p: string) => {
+      const abs = existingRealPath(p);
+      return mounts.filter((m) => m === '/' || abs === m || abs.startsWith(`${m}/`)).sort((a, b) => b.length - a.length)[0] ?? '/';
+    };
+    const backup = mountOf(dir);
+    if (backup === '/' && inDocker) return 'container';
+    return backup === mountOf(dataDir) ? 'data' : 'separate';
+  }
+  // The device of the folder, or of its nearest existing parent while it is not made yet.
+  const devOf = (p: string) => {
+    for (let cur = path.resolve(p); ; cur = path.dirname(cur)) {
+      try {
+        return fs.statSync(cur).dev;
+      } catch {
+        if (path.dirname(cur) === cur) return null;
+      }
+    }
+  };
+  const backup = devOf(dir);
+  return backup !== null && backup === devOf(dataDir) ? 'data' : 'separate';
+}
+
+/** Mount points of this process, or null where /proc/self/mountinfo does not exist. */
+function readMounts(): string[] | null {
+  try {
+    return fs
+      .readFileSync('/proc/self/mountinfo', 'utf8')
+      .split('\n')
+      .map((line) => line.split(' ')[4])
+      .filter((m): m is string => Boolean(m))
+      .map((m) => m.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8))));
+  } catch {
+    return null;
+  }
+}
+
+/** The real path of a folder that may not exist yet: its nearest existing parent, resolved, plus the rest. */
+function existingRealPath(p: string): string {
+  let cur = path.resolve(p);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(cur), ...rest);
+    } catch {
+      const up = path.dirname(cur);
+      if (up === cur) return path.resolve(p);
+      rest.unshift(path.basename(cur));
+      cur = up;
+    }
+  }
+}
+
 /** Delete the oldest backups so that `keep` remain; also half-written files of crashed runs. */
 export async function pruneBackups(dir: string, keep: number): Promise<string[]> {
   const removed: string[] = [];

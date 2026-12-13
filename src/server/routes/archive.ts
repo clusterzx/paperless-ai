@@ -554,6 +554,15 @@ export const archiveRoutes =
       if (!row) throw notFound('E-mail account not found');
       return row;
     };
+    /**
+     * A stored password or sign-in goes only to the server it was saved for: the same host and port,
+     * and not without encryption when it had some. Otherwise it would reach any server named in a
+     * request (a test, or an account saved with another host and checked).
+     */
+    const sameMailServer = (row: MailAccountRow, next: { host: string; port: number; security: string }) =>
+      row.host.trim().toLowerCase() === next.host.trim().toLowerCase() &&
+      row.port === next.port &&
+      !(next.security === 'none' && row.security !== 'none');
     // Mail servers are hosts on the network: only administrators connect the archive to one.
     const adminOnly = (scope: AccessScope) => {
       if (!isAdmin(scope)) throw new HttpProblem(403, 'Only administrators can set up e-mail accounts');
@@ -656,6 +665,10 @@ export const archiveRoutes =
       if (sameProvider && row.oauth_enc) m.username = row.username;
       if (m.auth === 'password' && !m.password && (row.auth !== 'password' || !row.password_enc))
         throw badRequest('The password is missing');
+      if (m.auth === 'password' && !m.password && !sameMailServer(row, m))
+        throw badRequest('Enter the password again for another server: the stored password is only used for the server it was saved for');
+      if (sameProvider && row.oauth_enc && !sameMailServer(row, m))
+        throw badRequest('Connect the account again for another server: its sign-in is only used for the server it was saved for');
       checkMailAccount(m, row.id);
       ctx.db
         .prepare(
@@ -698,6 +711,8 @@ export const archiveRoutes =
     app.post(
       '/api/intake/mail/test',
       {
+        // From the app only, like the other connection tests: it can use stored credentials.
+        config: { auth: 'session' },
         schema: {
           description: 'Connect with these settings (or the stored password or sign-in of `accountId`) and list the folders.',
           body: mailBody.partial({ name: true }).extend({ accountId: z.number().int().positive().optional() }),
@@ -707,6 +722,14 @@ export const archiveRoutes =
         const b = local('E-mail intake');
         adminOnly(req.access!);
         const stored = req.body.accountId ? mailRow(req.body.accountId) : null;
+        const usesStored = req.body.auth !== 'password' || (!req.body.password && stored?.auth === 'password');
+        if (usesStored && stored && !sameMailServer(stored, req.body)) {
+          throw badRequest(
+            req.body.auth === 'password'
+              ? 'Enter the password to test another server: the stored password is only used for the server it was saved for'
+              : 'Save the account with this server first: its sign-in is only used for the server it was saved for',
+          );
+        }
         try {
           // OAuth: only with the sign-in of a connected account (on its own server).
           if (req.body.auth !== 'password') {

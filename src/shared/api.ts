@@ -385,8 +385,11 @@ export interface ProcessingStatus {
   lastError: string | null;
   /** Processing pauses until this time (rate limit, or a service that cannot be reached) and then continues by itself. */
   rateLimitedUntil: number | null;
-  /** Why processing pauses: the AI provider rate-limited it, or the AI provider or Paperless-ngx cannot be reached (#1091). */
-  pauseReason: 'rate_limit' | 'ai_unavailable' | 'archive_unavailable' | null;
+  /**
+   * Why processing pauses: the AI provider rate-limited it, the AI provider or Paperless-ngx cannot be
+   * reached (#1091), or the vision model for OCR keeps refusing pages (#1118).
+   */
+  pauseReason: 'rate_limit' | 'ai_unavailable' | 'archive_unavailable' | 'ocr_unavailable' | null;
   lastProcessed: { documentId: number; title: string | null; processedAt: number } | null;
   processedToday: number;
   counts: { processed: number; failed: number; skipped: number };
@@ -507,13 +510,24 @@ export interface SessionInfo {
   /** The setup asks for the code from the log (credentials were configured before the first account). */
   setupCode: boolean;
   /** displayName is null when the account has none – show the username then. */
-  user?: { id: number; username: string; role: InstanceRole; displayName: string | null; avatarUrl: string | null };
+  user?: {
+    id: number;
+    username: string;
+    role: InstanceRole;
+    displayName: string | null;
+    avatarUrl: string | null;
+    /** Style of the interface, kept with the account (#1116); null: as the system asks (prefers-contrast). */
+    contrast?: 'standard' | 'high' | null;
+  };
   version: string;
   features: { rag: boolean; calendar: boolean };
   /** The archive backend (null while it is not configured). */
   archive: ArchiveInfo | null;
-  /** How to sign in: with a password, and/or with single sign-on (its button label). */
-  login: { password: boolean; sso: string | null };
+  /**
+   * How to sign in: with a password, and/or with single sign-on (its button label); `appSso`: apps
+   * can sign in with single sign-on too (#1117, an allowed address is set).
+   */
+  login: { password: boolean; sso: string | null; appSso: boolean };
 }
 
 // ---------------------------------------------------------------- calendar
@@ -1042,6 +1056,11 @@ export interface BackupFileInfo {
 export interface BackupStatus {
   enabled: boolean;
   dir: string;
+  /**
+   * Where the folder lies (#1115): on another mount (`separate`), on the mount of the data folder
+   * (`data`: lost with it), or in the container's own file system (`container`: lost when it is recreated).
+   */
+  location: 'separate' | 'data' | 'container';
   running: boolean;
   progress: { done: number; total: number } | null;
   nextRunAt: string | null;
@@ -1078,4 +1097,13 @@ export interface RestoreResult {
   environment: string[];
   /** "now": this server restarts by itself; "manual": restart it (e.g. docker restart). */
   restart: 'now' | 'manual';
+}
+
+/** The sign-in of an app waiting for the user's confirmation (#1117). */
+export interface AppSignInInfo {
+  deviceName: string;
+  username: string;
+  displayName: string | null;
+  /** Where the browser goes back to (the app's address, without its query). */
+  target: string;
 }
