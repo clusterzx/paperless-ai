@@ -470,6 +470,24 @@ test('puts the filters on top as dropdowns and keeps that and the tile size (#11
   await expect(page.locator('aside').getByRole('heading', { name: 'Tags' })).toBeVisible();
 });
 
+test('folds the sidebar to its icons and keeps that', async ({ page }) => {
+  await login(page);
+  await page.goto('/documents');
+  await page.getByRole('button', { name: 'Collapse the sidebar' }).click();
+  const expand = page.getByRole('button', { name: 'Expand the sidebar' });
+  await expect(expand).toBeVisible();
+  // The names stay for screen readers and as tooltips; the links still work.
+  const inbox = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Inbox' });
+  await expect(inbox).toHaveAttribute('title', 'Inbox');
+  await inbox.click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await page.reload();
+  await expect(expand).toBeVisible();
+  await expand.click();
+  await expect(page.getByRole('button', { name: 'Collapse the sidebar' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByText('Inbox', { exact: true })).toBeVisible();
+});
+
 test('sets a profile picture that shows in the account menu and removes it', async ({ page }) => {
   await login(page);
   await page.goto('/settings?tab=account');

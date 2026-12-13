@@ -1028,7 +1028,12 @@ export default function DocumentsPage() {
                           </span>
                         </Link>
                       </td>
-                      <td className="hidden px-2 py-2.5 font-medium text-accent-text md:table-cell">
+                      <td
+                        className={cn(
+                          'hidden px-2 py-2.5 md:table-cell',
+                          d.correspondent != null ? 'font-medium text-accent-text' : 'text-faint',
+                        )}
+                      >
                         {meta.correspondentName(d.correspondent) ?? '–'}
                       </td>
                       <td className="hidden px-2 py-2.5 text-muted xl:table-cell">
@@ -1055,7 +1060,7 @@ export default function DocumentsPage() {
       {/* Bulk bar */}
       <div
         className={cn(
-          'pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-5 transition duration-300 lg:pl-[252px]',
+          'pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-5 transition duration-300 lg:pl-[var(--sidebar-w,252px)]',
           selected.size ? 'translate-y-0 opacity-100' : 'invisible translate-y-4 opacity-0',
         )}
         aria-hidden={!selected.size}
