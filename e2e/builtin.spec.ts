@@ -459,8 +459,9 @@ test('puts the filters on top as dropdowns and keeps that and the tile size (#11
   await page.getByRole('button', { name: 'Small tiles' }).click();
   await expect(page.getByRole('link').filter({ hasText: 'Sortiertest zwei' }).getByText('mmm-sort')).toHaveCount(0);
 
-  // Both kept in this browser after a reload; no side panel meanwhile.
-  await page.reload();
+  // Both kept in this browser after a reload, and the grid also when the documents are opened
+  // again without it in the address (e.g. from the sidebar); no side panel meanwhile.
+  await page.goto('/documents');
   await expect(page.getByRole('toolbar', { name: 'Filters' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Small tiles' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('aside').getByRole('heading', { name: 'Tags' })).toHaveCount(0);

@@ -19,6 +19,7 @@ import {
 } from '../components/ui';
 import { importLegacyPrompts, SavePromptModal, ScoreBadge } from '../components/promptLibrary';
 import { RuleBadge } from '../components/promptRules';
+import { INVERT_THUMB } from '../components/documents';
 import { errorMessage, get, post, put, qs } from '../lib/api';
 import { useAsync, useDebounced } from '../lib/hooks';
 import { cn, duration, formatDate, formatNumber } from '../lib/format';
@@ -381,7 +382,7 @@ export default function PlaygroundPage() {
                         src={`/api/documents/${d.id}/thumb`}
                         alt=""
                         loading="lazy"
-                        className="relative z-10 size-full object-cover object-top"
+                        className={cn('relative z-10 size-full object-cover object-top', INVERT_THUMB)}
                         onError={(e) => {
                           e.currentTarget.style.display = 'none';
                         }}

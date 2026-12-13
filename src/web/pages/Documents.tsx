@@ -590,9 +590,16 @@ export default function DocumentsPage() {
   // Remembered in this browser, like the theme (#1113, #1114).
   const [filterPlace, setFilterPlace] = useLocalStorage<'side' | 'top'>('pai-documents-filters', 'side');
   const [tileSize, setTileSize] = useLocalStorage<TileSize>('pai-documents-tiles', 'm');
+  // The last chosen view, also when the documents are opened again without one in the address; a
+  // view in the address (a saved view, a shared link) comes first.
+  const [lastView, setLastView] = useLocalStorage<'table' | 'grid'>('pai-documents-view', 'table');
   const filtersOnTop = filterPlace === 'top';
   const [stale, setStale] = useState(false);
-  const view = state.view ?? 'table';
+  const view = state.view ?? lastView;
+  const chooseView = (next: 'table' | 'grid') => {
+    setLastView(next);
+    set({ view: next });
+  };
   const generation = useRef(0);
 
   const load = useCallback(
@@ -818,7 +825,7 @@ export default function DocumentsPage() {
               <IconButton
                 label={t('Table')}
                 aria-pressed={view === 'table'}
-                onClick={() => set({ view: undefined })}
+                onClick={() => chooseView('table')}
                 className={cn(view === 'table' && 'bg-surface-2')}
               >
                 <List className="size-4" />
@@ -826,7 +833,7 @@ export default function DocumentsPage() {
               <IconButton
                 label={t('Grid')}
                 aria-pressed={view === 'grid'}
-                onClick={() => set({ view: 'grid' })}
+                onClick={() => chooseView('grid')}
                 className={cn(view === 'grid' && 'bg-surface-2')}
               >
                 <LayoutGrid className="size-4" />

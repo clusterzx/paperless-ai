@@ -16,6 +16,13 @@ export function useArchive() {
   return session?.archive ?? null;
 }
 
+/**
+ * Bold & high contrast, dark (#1116): the white pages of the thumbnails inverted, as Paperless-ngx
+ * does in its dark mode, instead of glaring on the dark page; the hue turned back, so colours (logos,
+ * stamps) keep their tone.
+ */
+export const INVERT_THUMB = 'contrast:dark:invert contrast:dark:hue-rotate-180';
+
 export function DocumentThumb({ id, className, alt = '' }: { id: number; className?: string; alt?: string }) {
   const [failed, setFailed] = useState(false);
   return (
@@ -27,7 +34,7 @@ export function DocumentThumb({ id, className, alt = '' }: { id: number; classNa
           src={`/api/documents/${id}/thumb`}
           alt={alt}
           loading="lazy"
-          className="h-full w-full object-cover object-top"
+          className={cn('h-full w-full object-cover object-top', INVERT_THUMB)}
           onError={() => setFailed(true)}
         />
       )}
