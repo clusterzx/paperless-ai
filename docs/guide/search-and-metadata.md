@@ -27,6 +27,10 @@ rechnung tag:steuer -tag:erledigt from:adac type:vertrag title:"Strom 2024" crea
 
 With Paperless-ngx as the archive, words can only be left out next to words to search for, and leaving out title words (`-title:`) needs the built-in archive.
 
+## Filters and views (Documents)
+
+The filters for tags, correspondent, document type, date and library sit in a panel on the left. The two buttons next to the sorting put them **on top** instead, as a row of dropdowns like in Paperless-ngx, which leaves the full width to the list; a number on a dropdown counts its chosen filters. In the **grid** view, **S / M / L** set the size of the tiles: small ones show more documents at once, large ones also the document type and the tags. Both choices are kept in the browser. On small screens the filters open from the **Filters** button.
+
 ## Several documents at once
 
 Tick documents in the list (or *Select all* of a search) – the bar at the bottom adds or removes tags, sets the correspondent or type, analyses, runs a workflow, deletes or **downloads** them: one ZIP file with the archived PDFs (where there are any) or the original files, at most 1,000 documents. Documents you cannot read are named in `_errors.txt` inside the ZIP.

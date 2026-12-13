@@ -9,7 +9,7 @@ import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
 import { sendMail, smtpConfigured, withRetries } from '../workflows/notify.js';
 import type { BackupStatus } from '../../shared/api.js';
-import { backupDir, createBackup, listBackups, pruneBackups, type BackupResult } from './backup.js';
+import { backupDir, backupLocation, createBackup, listBackups, pruneBackups, type BackupResult } from './backup.js';
 
 const log = logger.child({ module: 'backup' });
 
@@ -62,6 +62,7 @@ export class BackupService {
     return {
       enabled: this.ctx.cfg.backup.enabled,
       dir,
+      location: backupLocation(dir, this.ctx.dataDir),
       running: Boolean(this.running),
       progress: this.progress,
       nextRunAt: this.cron?.nextRun()?.toISOString() ?? null,

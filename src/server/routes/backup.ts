@@ -46,6 +46,25 @@ export const backupRoutes =
       return reply.code(202).send({ started: true });
     });
 
+    // A backup file to keep elsewhere, e.g. on the own computer before an update (#1115). Only a file
+    // the folder lists as a backup: the name is looked up, never used as a path.
+    app.get(
+      '/api/backup/files/:name',
+      { config: { auth: 'session' }, schema: { params: z.object({ name: z.string().max(200) }) } },
+      async (req, reply) => {
+        const dir = backupDir(ctx);
+        const file = (await listBackups(dir)).find((b) => b.name === req.params.name);
+        if (!file) throw new HttpProblem(404, 'Backup not found');
+        audit(ctx, req.access, 'backup.downloaded', file.name);
+        return reply
+          .header('Content-Type', 'application/octet-stream')
+          .header('Content-Length', String(file.bytes))
+          .header('Content-Disposition', `attachment; filename="${file.name}"`)
+          .header('Cache-Control', 'no-store')
+          .send(fs.createReadStream(path.join(dir, file.name)));
+      },
+    );
+
     // ---------------------------------------------------------------- restore (fresh installation)
 
     /** Only an installation nobody has signed in to yet takes a backup. */

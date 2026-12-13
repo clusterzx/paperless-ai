@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import {
   Bookmark,
   CheckSquare,
+  ChevronDown,
   Combine,
   Download,
   FileUp,
   Filter,
   LayoutGrid,
   List,
+  PanelLeft,
+  PanelTop,
   RefreshCw,
   ScanText,
   Search,
@@ -66,7 +69,7 @@ import {
   type ListState,
 } from '../components/documents';
 import { errorMessage, get, post, qs } from '../lib/api';
-import { useAsync, useDebounced } from '../lib/hooks';
+import { useAsync, useDebounced, useLocalStorage } from '../lib/hooks';
 import { cn, formatDate, formatNumber } from '../lib/format';
 import { useMetadata, type MetadataLookup } from '../lib/metadata';
 import { useLiveEvents } from '../lib/live';
@@ -74,6 +77,14 @@ import { useSession } from '../lib/session';
 import { t } from '../lib/i18n';
 
 const PAGE = 50;
+
+/** Sizes of the tiles in the grid (#1114): the smallest width of a tile. */
+const TILE_GRID: Record<TileSize, string> = {
+  s: 'grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3',
+  m: 'grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-4',
+  l: 'grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-5',
+};
+type TileSize = 's' | 'm' | 'l';
 
 // ---------------------------------------------------------------- filters
 
@@ -83,12 +94,15 @@ function FacetList({
   selected,
   onToggle,
   extra,
+  bare = false,
 }: {
   title: string;
   items: { id: number; name: string; count: number }[];
   selected: number[];
   onToggle: (id: number) => void;
   extra?: ReactNode;
+  /** In a dropdown of the filter bar: no heading, the search earlier, every entry (the dropdown scrolls). */
+  bare?: boolean;
 }) {
   const [all, setAll] = useState(false);
   const [find, setFind] = useState('');
@@ -97,12 +111,12 @@ function FacetList({
       Number(selected.includes(b.id)) - Number(selected.includes(a.id)) || b.count - a.count || a.name.localeCompare(b.name),
   );
   const filtered = find ? sorted.filter((i) => i.name.toLowerCase().includes(find.toLowerCase())) : sorted;
-  const shown = all || find ? filtered : filtered.slice(0, 8);
+  const shown = all || find || bare ? filtered : filtered.slice(0, 8);
   if (!items.length && !extra) return null;
   return (
     <section>
-      <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>
-      {items.length > 12 && (
+      {!bare && <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>}
+      {items.length > (bare ? 8 : 12) && (
         <Input
           value={find}
           onChange={(e) => setFind(e.target.value)}
@@ -134,7 +148,7 @@ function FacetList({
         })}
       </ul>
       {extra}
-      {!find && filtered.length > 8 && (
+      {!find && !bare && filtered.length > 8 && (
         <button type="button" className="mt-1 px-2 text-xs text-accent-text hover:underline" onClick={() => setAll((a) => !a)}>
           {all ? t('Show fewer') : t('Show all {n}', { n: filtered.length })}
         </button>
@@ -143,17 +157,26 @@ function FacetList({
   );
 }
 
-function Filters({
-  state,
-  set,
-  facets,
-  meta,
-}: {
+interface FilterSection {
+  key: string;
+  title: string;
+  /** How many choices are active (on the button of the filter bar). */
+  active: number;
+  content: ReactNode;
+}
+
+type FilterProps = {
   state: ListState;
   set: (patch: Partial<ListState>) => void;
   facets: DocumentFacetsResponse | null;
   meta: MetadataLookup;
-}) {
+};
+
+/**
+ * The filters of the documents page, once for both places (#1113): the panel on the left and the
+ * bar of dropdowns above the list. `bare`: the form of the bar (no headings, see FacetList).
+ */
+function useFilterSections({ state, set, facets, meta }: FilterProps, bare: boolean): FilterSection[] {
   const archive = useArchive();
   const count = (list: { id: number; count: number }[] | undefined, id: number) => list?.find((x) => x.id === id)?.count ?? 0;
   const withCounts = (
@@ -178,38 +201,56 @@ function Filters({
       count: l.count,
     }));
   }, [facets, libraryList.data]);
-  return (
-    <div className="space-y-5">
-      {archive?.capabilities.libraries && libraries.length > 1 && (
+  const sections: FilterSection[] = [];
+  if (archive?.capabilities.libraries && libraries.length > 1) {
+    sections.push({
+      key: 'library',
+      title: t('Library'),
+      active: idSet(state.library).length,
+      content: (
         <FacetList
+          bare={bare}
           title={t('Library')}
           items={libraries}
           selected={idSet(state.library)}
           onToggle={(id) => set({ library: toggleId(state.library, id) })}
         />
-      )}
+      ),
+    });
+  }
+  const tags = withCounts(meta.tags, facets?.tags, idSet(state.tags));
+  if (tags.length) {
+    sections.push({
+      key: 'tags',
+      title: t('Tags'),
+      active: idSet(state.tags).length,
+      content: (
+        <FacetList
+          bare={bare}
+          title={t('Tags')}
+          items={tags}
+          selected={idSet(state.tags)}
+          onToggle={(id) => set({ tags: toggleId(state.tags, id) })}
+        />
+      ),
+    });
+  }
+  const correspondents = state.correspondent === 'none' ? [] : idSet(state.correspondent);
+  sections.push({
+    key: 'correspondent',
+    title: t('Correspondent'),
+    active: state.correspondent === 'none' ? 1 : correspondents.length,
+    content: (
       <FacetList
-        title={t('Tags')}
-        items={withCounts(meta.tags, facets?.tags, idSet(state.tags))}
-        selected={idSet(state.tags)}
-        onToggle={(id) => set({ tags: toggleId(state.tags, id) })}
-      />
-      <FacetList
+        bare={bare}
         title={t('Correspondent')}
-        items={withCounts(
-          meta.correspondents,
-          facets?.correspondents,
-          state.correspondent === 'none' ? [] : idSet(state.correspondent),
-        )}
-        selected={state.correspondent === 'none' ? [] : idSet(state.correspondent)}
+        items={withCounts(meta.correspondents, facets?.correspondents, correspondents)}
+        selected={correspondents}
         onToggle={(id) => set({ correspondent: toggleId(state.correspondent === 'none' ? undefined : state.correspondent, id) })}
         extra={
           <button
             type="button"
-            className={cn(
-              'mt-0.5 px-2 text-xs hover:underline',
-              state.correspondent === 'none' ? 'text-accent-text' : 'text-muted',
-            )}
+            className={cn('mt-0.5 px-2 text-xs hover:underline', state.correspondent === 'none' ? 'text-accent-text' : 'text-muted')}
             onClick={() => set({ correspondent: state.correspondent === 'none' ? undefined : 'none' })}
           >
             {state.correspondent === 'none' ? '✓ ' : ''}
@@ -217,18 +258,33 @@ function Filters({
           </button>
         }
       />
-      <FacetList
-        title={t('Document type')}
-        items={withCounts(
-          meta.documentTypes,
-          facets?.documentTypes,
-          state.documentType === 'none' ? [] : idSet(state.documentType),
-        )}
-        selected={state.documentType === 'none' ? [] : idSet(state.documentType)}
-        onToggle={(id) => set({ documentType: toggleId(state.documentType === 'none' ? undefined : state.documentType, id) })}
-      />
+    ),
+  });
+  const documentTypes = state.documentType === 'none' ? [] : idSet(state.documentType);
+  const typeItems = withCounts(meta.documentTypes, facets?.documentTypes, documentTypes);
+  if (typeItems.length) {
+    sections.push({
+      key: 'documentType',
+      title: t('Document type'),
+      active: state.documentType === 'none' ? 1 : documentTypes.length,
+      content: (
+        <FacetList
+          bare={bare}
+          title={t('Document type')}
+          items={typeItems}
+          selected={documentTypes}
+          onToggle={(id) => set({ documentType: toggleId(state.documentType === 'none' ? undefined : state.documentType, id) })}
+        />
+      ),
+    });
+  }
+  sections.push({
+    key: 'date',
+    title: t('Date'),
+    active: state.createdFrom || state.createdTo ? 1 : 0,
+    content: (
       <section>
-        <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{t('Date')}</h3>
+        {!bare && <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{t('Date')}</h3>}
         <div className="grid grid-cols-2 gap-2">
           <Input
             type="date"
@@ -246,6 +302,81 @@ function Filters({
           />
         </div>
       </section>
+    ),
+  });
+  return sections;
+}
+
+/** The filters as a panel: on the left of the list, and in the slide-over on small screens. */
+function Filters(props: FilterProps) {
+  const sections = useFilterSections(props, false);
+  return (
+    <div className="space-y-5">
+      {sections.map((s) => (
+        <div key={s.key}>{s.content}</div>
+      ))}
+    </div>
+  );
+}
+
+/** The filters as a bar of dropdowns above the list, as in Paperless-ngx (#1113). */
+function FilterBar(props: FilterProps) {
+  const sections = useFilterSections(props, true);
+  return (
+    <div className="mb-3 hidden flex-wrap items-center gap-2 lg:flex" role="toolbar" aria-label={t('Filters')}>
+      {sections.map((s) => (
+        <FilterDropdown key={s.key} title={s.title} active={s.active}>
+          {s.content}
+        </FilterDropdown>
+      ))}
+    </div>
+  );
+}
+
+function FilterDropdown({ title, active, children }: { title: string; active: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <Button
+        size="sm"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        className={cn(active > 0 && 'border-accent text-accent-text')}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {title}
+        {active > 0 && (
+          <span className="rounded-full bg-accent px-1.5 text-[11px] leading-4 font-semibold text-white tabular-nums">{active}</span>
+        )}
+        <ChevronDown className={cn('size-3.5 transition', open && 'rotate-180')} />
+      </Button>
+      {open && (
+        <div
+          id={panelId}
+          role="dialog"
+          aria-label={title}
+          className="absolute top-full left-0 z-30 mt-1 max-h-[60vh] w-72 overflow-y-auto rounded-xl border border-border bg-surface p-2 shadow-pop"
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -428,6 +559,10 @@ export default function DocumentsPage() {
   const [bulk, setBulk] = useState<BulkKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // Remembered in this browser, like the theme (#1113, #1114).
+  const [filterPlace, setFilterPlace] = useLocalStorage<'side' | 'top'>('pai-documents-filters', 'side');
+  const [tileSize, setTileSize] = useLocalStorage<TileSize>('pai-documents-tiles', 'm');
+  const filtersOnTop = filterPlace === 'top';
   const [stale, setStale] = useState(false);
   const view = state.view ?? 'table';
   const generation = useRef(0);
@@ -579,12 +714,14 @@ export default function DocumentsPage() {
           ))}
         </div>
       )}
-      <div className="lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-8">
-        <aside className="hidden lg:block">
-          <div className="sticky top-6 max-h-[calc(100vh-3rem)] overflow-y-auto pr-1">
-            <Filters state={state} set={set} facets={facets} meta={meta} />
-          </div>
-        </aside>
+      <div className={cn(!filtersOnTop && 'lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-8')}>
+        {!filtersOnTop && (
+          <aside className="hidden lg:block">
+            <div className="sticky top-6 max-h-[calc(100vh-3rem)] overflow-y-auto pr-1">
+              <Filters state={state} set={set} facets={facets} meta={meta} />
+            </div>
+          </aside>
+        )}
         <div className="min-w-0">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <DocumentSearchBox
@@ -610,6 +747,44 @@ export default function DocumentsPage() {
                 </option>
               ))}
             </Select>
+            <div className="hidden rounded-xl border border-border p-0.5 lg:flex">
+              <IconButton
+                label={t('Filters on the left')}
+                aria-pressed={!filtersOnTop}
+                onClick={() => setFilterPlace('side')}
+                className={cn(!filtersOnTop && 'bg-surface-2')}
+              >
+                <PanelLeft className="size-4" />
+              </IconButton>
+              <IconButton
+                label={t('Filters on top')}
+                aria-pressed={filtersOnTop}
+                onClick={() => setFilterPlace('top')}
+                className={cn(filtersOnTop && 'bg-surface-2')}
+              >
+                <PanelTop className="size-4" />
+              </IconButton>
+            </div>
+            {view === 'grid' && (
+              <div className="flex rounded-xl border border-border p-0.5" role="group" aria-label={t('Tile size')}>
+                {(['s', 'm', 'l'] as const).map((size) => (
+                  <button
+                    key={size}
+                    type="button"
+                    aria-pressed={tileSize === size}
+                    aria-label={{ s: t('Small tiles'), m: t('Medium tiles'), l: t('Large tiles') }[size]}
+                    title={{ s: t('Small tiles'), m: t('Medium tiles'), l: t('Large tiles') }[size]}
+                    onClick={() => setTileSize(size)}
+                    className={cn(
+                      'h-8 min-w-8 rounded-lg px-2 text-xs font-semibold text-muted uppercase transition hover:text-fg',
+                      tileSize === size && 'bg-surface-2 text-fg',
+                    )}
+                  >
+                    {size}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="flex rounded-xl border border-border p-0.5">
               <IconButton
                 label={t('Table')}
@@ -629,6 +804,7 @@ export default function DocumentsPage() {
               </IconButton>
             </div>
           </div>
+          {filtersOnTop && <FilterBar state={state} set={set} facets={facets} meta={meta} />}
           {activeFilters > 0 && (
             <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
               {idSet(state.tags).map((tag) => (
@@ -708,7 +884,7 @@ export default function DocumentsPage() {
                 : t('Upload your first documents in the inbox.')}
             </EmptyState>
           ) : view === 'grid' ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-4">
+            <div className={cn('grid', TILE_GRID[tileSize])}>
               {rows.map((d) => (
                 <div
                   key={d.id}
@@ -731,13 +907,23 @@ export default function DocumentsPage() {
                   </button>
                   <Link href={`/documents/${d.id}`} className="block">
                     <DocumentThumb id={d.id} className="aspect-[3/4] border-b border-border" />
-                    <div className="space-y-1 p-3">
-                      <div className="line-clamp-2 text-sm font-medium">{d.title}</div>
+                    <div className={cn('space-y-1', tileSize === 's' ? 'p-2' : 'p-3')}>
+                      <div className={cn('line-clamp-2 font-medium [overflow-wrap:anywhere]', tileSize === 's' ? 'text-xs' : 'text-sm')}>{d.title}</div>
                       <div className="flex items-center justify-between text-xs text-muted">
                         <span>{formatDate(d.created)}</span>
-                        <StatusIcon status={d.status} />
+                        {tileSize !== 's' && <StatusIcon status={d.status} />}
                       </div>
-                      <div className="truncate text-xs text-muted">{meta.correspondentName(d.correspondent) ?? ''}</div>
+                      {tileSize !== 's' && (
+                        <div className="truncate text-xs text-muted">{meta.correspondentName(d.correspondent) ?? ''}</div>
+                      )}
+                      {tileSize === 'l' && (
+                        <>
+                          {d.document_type != null && (
+                            <div className="truncate text-xs text-muted">{meta.documentTypeName(d.document_type)}</div>
+                          )}
+                          <TagChips ids={d.tags} name={(id) => meta.tagName(id)} max={6} className="pt-0.5" />
+                        </>
+                      )}
                     </div>
                   </Link>
                 </div>

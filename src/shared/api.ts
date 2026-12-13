@@ -1042,6 +1042,11 @@ export interface BackupFileInfo {
 export interface BackupStatus {
   enabled: boolean;
   dir: string;
+  /**
+   * Where the folder lies (#1115): on another mount (`separate`), on the mount of the data folder
+   * (`data`: lost with it), or in the container's own file system (`container`: lost when it is recreated).
+   */
+  location: 'separate' | 'data' | 'container';
   running: boolean;
   progress: { done: number; total: number } | null;
   nextRunAt: string | null;

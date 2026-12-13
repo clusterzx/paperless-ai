@@ -21,7 +21,7 @@ One file per backup, named `paperless-ai-backup-<date>-<time>.tar` (or `.tar.enc
 
 *Settings → Backup* (administrators):
 
-- **Back up now** makes a backup at once; the card shows the last one, the next one and the files in the folder.
+- **Back up now** makes a backup at once; the card shows the last one, the next one and the files in the folder. Each file has a download button, e.g. to keep a backup on your computer before an update, also without a mounted folder. Downloading needs a signed-in administrator (no API key) and is noted in the audit log.
 - **Back up on a schedule:** daily or weekly at a time (server time, `TZ`).
 - **Folder:** default `data/backups/archive` inside the data volume. Better a folder on another disk or a mounted share, so a backup survives the loss of the data volume:
 
@@ -33,7 +33,9 @@ One file per backup, named `paperless-ai-backup-<date>-<time>.tar` (or `.tar.enc
         - /srv/backups/paperless-ai:/backups
   ```
 
-  and set the folder to `/backups` (or `BACKUP_DIR=/backups`, which also lets a fresh installation find the backups there). A NAS or Nextcloud works the same way: [On a NAS or in Nextcloud](#on-a-nas-or-in-nextcloud).
+  and set the folder to `/backups` (or `BACKUP_DIR=/backups`, which also lets a fresh installation find the backups there). On **Docker Desktop for Windows** the left side is a folder of your computer, written with forward slashes, e.g. `- C:/Users/me/Backups/paperless-ai:/backups`; with `docker run` the same is `-v /srv/backups/paperless-ai:/backups`. A NAS or Nextcloud works the same way: [On a NAS or in Nextcloud](#on-a-nas-or-in-nextcloud).
+
+  The folder is a path **inside the container**, not one of your computer: `C:\Users\…` or a OneDrive folder only works mounted like this. The backup page warns when the folder lies on the volume of the data (lost with it) or is not mounted at all (inside the container, lost when the container is recreated, e.g. by an update), and shows the line to add. It reads the mounts of the container from `/proc/self/mountinfo`.
 - **Backups kept:** the newest ones stay (default 7); older backup files in the folder are deleted. Only files named like a backup are ever touched.
 - **Password** (optional): encrypts the backup (AES-256-GCM, key from the password with scrypt). **Without the password a backup cannot be restored**: keep it outside Paperless-AI, e.g. in a password manager. Without a password, anyone who has a backup file can read your documents and the keys of this instance.
 - **Include the search index** (default off): the backup gets larger; after a restore *Ask your archive* works at once instead of embedding the archive again.

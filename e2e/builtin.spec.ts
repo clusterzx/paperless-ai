@@ -440,6 +440,35 @@ test('names the libraries in the filter of the document list', async ({ page }) 
   await expect(filter.getByText(/^Library \d+$/)).toHaveCount(0);
 });
 
+test('puts the filters on top as dropdowns and keeps that and the tile size (#1113, #1114)', async ({ page }) => {
+  await login(page);
+  await page.goto('/documents');
+  await page.getByRole('button', { name: 'Filters on top' }).click();
+  const bar = page.getByRole('toolbar', { name: 'Filters' });
+  await bar.getByRole('button', { name: /^Tags/ }).click();
+  const tags = page.getByRole('dialog', { name: 'Tags' });
+  await tags.getByRole('button', { name: /^zzz-sort/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(tags).toBeHidden();
+  await expect(page.getByText('1 document match')).toBeVisible();
+  await expect(bar.getByRole('button', { name: /^Tags/ })).toContainText('1');
+
+  await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  await page.getByRole('button', { name: 'Large tiles' }).click();
+  await expect(page.getByRole('link').filter({ hasText: 'Sortiertest zwei' }).getByText('mmm-sort')).toBeVisible();
+  await page.getByRole('button', { name: 'Small tiles' }).click();
+  await expect(page.getByRole('link').filter({ hasText: 'Sortiertest zwei' }).getByText('mmm-sort')).toHaveCount(0);
+
+  // Both kept in this browser after a reload; no side panel meanwhile.
+  await page.reload();
+  await expect(page.getByRole('toolbar', { name: 'Filters' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Small tiles' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('aside').getByRole('heading', { name: 'Tags' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Filters on the left' }).click();
+  await expect(page.getByRole('toolbar', { name: 'Filters' })).toBeHidden();
+  await expect(page.locator('aside').getByRole('heading', { name: 'Tags' })).toBeVisible();
+});
+
 test('sets a profile picture that shows in the account menu and removes it', async ({ page }) => {
   await login(page);
   await page.goto('/settings?tab=account');
@@ -705,6 +734,12 @@ test('makes a backup now and lists it under Settings → Backup', async ({ page 
   const status = await (await page.request.get('/api/backup')).json();
   expect(status.lastSuccess).toMatchObject({ missing: 0, encrypted: false });
   expect(status.lastSuccess.files).toBeGreaterThan(0);
+  // A file to keep elsewhere (#1115).
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    files.getByRole('link', { name: /^Download paperless-ai-backup-/ }).first().click(),
+  ]);
+  expect(download.suggestedFilename()).toBe(status.lastSuccess.file);
 });
 
 test('speaks German to a German browser and switches the language in the account menu', async ({ browser }) => {
