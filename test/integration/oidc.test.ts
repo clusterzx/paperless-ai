@@ -381,6 +381,9 @@ describe('single sign-on for apps (#1117)', () => {
     const noPkce = new URL(location((await appSso(hh, { code_challenge: 'short' })).done));
     expect([noPkce.protocol, noPkce.searchParams.get('error'), noPkce.searchParams.get('state')]).toEqual(['paperlessai:', 'invalid_request', 'st-1']);
     expect(() => hh.ctx.config.update({ auth: { oidc: { appRedirectUris: ['javascript:alert(1)'] } } })).toThrow();
+    // A scheme with "_" (an Android package name): browsers would not hand it to the app.
+    expect(() => hh.ctx.config.update({ auth: { oidc: { appRedirectUris: ['io.example.my_app:/oauth/callback'] } } })).toThrow(/scheme of an app address must not contain/);
+    hh.ctx.config.update({ auth: { oidc: { appRedirectUris: [APP, 'io.example.myapp:/oauth/callback'] } } });
 
     // Cancelled on the confirmation page.
     const cancelled = new URL((await confirm(hh, (await appSso(hh)).consent!, false)).json().redirect);

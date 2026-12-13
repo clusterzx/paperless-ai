@@ -580,7 +580,23 @@ export const configSchema = z.object({
            * paperlessai://auth; empty: apps cannot sign in with it.
            */
           appRedirectUris: z
-            .array(z.string().trim().min(1).max(500).refine(isAppRedirectUri, 'An app address like myapp://auth, https://… or http://127.0.0.1:…'))
+            .array(
+              z
+                .string()
+                .trim()
+                .min(1)
+                .max(500)
+                .superRefine((v, ctx) => {
+                  if (isAppRedirectUri(v)) return;
+                  ctx.addIssue({
+                    code: 'custom',
+                    // An Android package name with "_" is a common slip: browsers do not take such a scheme (RFC 3986).
+                    message: /^[a-z][a-z0-9+.-]*_[a-z0-9+._-]*:/i.test(v)
+                      ? 'The scheme of an app address must not contain "_" (RFC 3986), e.g. io.example.myapp:/oauth/callback'
+                      : 'An app address like myapp://auth, io.example.myapp:/oauth/callback, https://… or http://127.0.0.1:…',
+                  });
+                }),
+            )
             .default([])
             .transform((uris) => [...new Set(uris)]),
         })
