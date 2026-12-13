@@ -53,6 +53,7 @@ Environment variables **override** stored settings (the UI shows them as locked)
 | `OIDC_ALLOWED_GROUPS`, `OIDC_GROUPS_CLAIM`, `OIDC_SCOPES` | only members of these groups may sign in (comma-separated, empty = everyone the provider lets through); claim with the groups (default `groups`); scopes (default `openid profile email`) |
 | `OIDC_ADMIN_GROUPS`, `OIDC_SYNC_GROUPS` | members of these groups are administrators, everyone else members – set at every sign-in (comma-separated, empty = the roles are set in Paperless-AI); take over the provider's groups as groups of Paperless-AI (default on) |
 | `OIDC_AUTO_CREATE`, `OIDC_USERNAME_CLAIM`, `OIDC_BUTTON_LABEL`, `OIDC_PROVIDER_LOGOUT` | create accounts on the first sign-in (default on), claim for their names (default `preferred_username`), label of the login button, sign out at the provider too (default on) |
+| `OIDC_APP_REDIRECT_URIS` | addresses of [apps that may sign in with single sign-on](single-sign-on.md#apps), comma-separated, e.g. `paperlessai://auth` (default none) |
 | `PASSWORD_LOGIN` | `false` = sign in with single sign-on only (takes effect only while single sign-on is set up) |
 | `PAPERLESS_AI_SMTP_HOST`, `_PORT`, `_SECURITY`, `_USER`, `_PASSWORD`, `_FROM` | e-mail server for notifications of workflows (both archives) |
 | `PAPERLESS_AI_READERS`, `PAPERLESS_AI_VECTOR_WORKER` | worker threads for database reads (default `min(4, CPUs)`, `0` = none); `0` runs the vector search of *Ask your archive* in the main thread (default: a worker) |

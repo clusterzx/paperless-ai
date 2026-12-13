@@ -7,6 +7,7 @@
  *  2. environment variable overrides (e.g. set in docker-compose), which
  *     always win over values stored in config.json.
  */
+import { isAppRedirectUri } from '../util/appRedirectUri.js';
 import type { AppConfig, CustomFieldConfig, DeepPartial } from './schema.js';
 import { CUSTOM_FIELD_TYPES } from './schema.js';
 import { normalizePaperlessUrl } from './url.js';
@@ -295,6 +296,7 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'OIDC_SYNC_GROUPS', path: 'auth.oidc.syncGroups', parse: b },
   { env: 'OIDC_AUTO_CREATE', path: 'auth.oidc.autoCreate', parse: b },
   { env: 'OIDC_PROVIDER_LOGOUT', path: 'auth.oidc.providerLogout', parse: b },
+  { env: 'OIDC_APP_REDIRECT_URIS', path: 'auth.oidc.appRedirectUris', parse: (v) => parseList(v)?.filter(isAppRedirectUri) },
 
   { env: 'API_KEY', path: 'security.apiKey', parse: s },
   { env: 'JWT_SECRET', path: 'security.jwtSecret', parse: s },

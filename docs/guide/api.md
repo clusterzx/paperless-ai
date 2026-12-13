@@ -12,7 +12,8 @@ The REST API is documented at `/api-docs` (OpenAPI) of your instance.
 - **Permissions:** read, write, delete, metadata, upload and chat by default; `"scopes": [...]` asks for fewer. Never administration, MCP, webhooks or the OCR API – an app key of an administrator does not administer either.
 - **Sign-out:** `DELETE /api/auth/token` with the key revokes it (any key may do this, whatever its permissions).
 - **Display name and role:** `GET /api/session` with the key.
-- Refused when signing in with a password is switched off (`403`, `password_login_disabled`) – then create a key under *Settings → API keys*.
+- **Single sign-on:** the app opens `/api/auth/oidc/login?app=1&redirect_uri=…&code_challenge=…&code_challenge_method=S256&state=…&device_name=…` in the system browser and gets a one-time code back at its address, after the user confirmed in the browser; `POST /api/auth/token` with `{ "code", "codeVerifier", "deviceName" }` returns the key as above. Only for addresses an administrator allowed, see [Single sign-on](single-sign-on.md#apps); `login.appSso` of `GET /api/session` says whether the instance offers it.
+- The password sign-in is refused when signing in with a password is switched off (`403`, `password_login_disabled`): then use single sign-on, or create a key under *Settings → API keys*.
 
 **Permissions of a key:** read, change, delete documents, manage labels, upload, ask & chat, MCP, webhook, OCR API, administration – plus libraries, expiry and requests per minute (`429` with `Retry-After` above it). The table is in [AI agents (MCP)](mcp.md#permissions-of-api-keys).
 

@@ -25,7 +25,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         version: '',
         features: { rag: false, calendar: false },
         archive: null,
-        login: { password: true, sso: null },
+        login: { password: true, sso: null, appSso: false },
         setupCode: false,
       };
       setSession(fallback);

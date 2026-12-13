@@ -173,6 +173,18 @@ const de: Record<string, string> = {
   'Paperless-ngx 2.x and 3.x · fully local with Ollama if you like':
     'Paperless-ngx 2.x und 3.x · auf Wunsch komplett lokal mit Ollama',
   'Your documents,': 'Deine Dokumente,',
+  'Sign in the app?': 'App anmelden?',
+  'This sign-in is no longer valid': 'Diese Anmeldung gilt nicht mehr',
+  'It has expired or was already used. Start the sign-in again in the app.':
+    'Sie ist abgelaufen oder wurde schon verwendet. Starte die Anmeldung in der App neu.',
+  'Back to the app… You can close this page.': 'Zurück zur App … Du kannst diese Seite schließen.',
+  'Cancelled. You can close this page.': 'Abgebrochen. Du kannst diese Seite schließen.',
+  'Signs in as {user} and gets a personal API key, which you can revoke under Settings → API keys.':
+    'Meldet sich als {user} an und bekommt einen persönlichen API-Schlüssel, den du unter Einstellungen → API-Schlüssel widerrufen kannst.',
+  'Returns to {target}': 'Kehrt zurück zu {target}',
+  'Only continue if you have just started this sign-in in the app yourself.':
+    'Fahre nur fort, wenn du diese Anmeldung gerade selbst in der App gestartet hast.',
+  'Sign in the app': 'App anmelden',
   'organised and answerable.': 'geordnet und befragbar.',
   'When does my car insurance renew?': 'Wann verlängert sich meine Kfz-Versicherung?',
   'Your policy with HUK-COBURG renews on {date}{cite1}, the annual premium is 486.20 EUR{cite2}.':

@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LightMyRequestResponse } from 'fastify';
 import { SESSION_COOKIE } from '../../src/server/auth.js';
 import { OIDC_FLOW_COOKIE, OIDC_ID_TOKEN_COOKIE } from '../../src/server/oidc.js';
+import { APP_SIGN_IN_COOKIE } from '../../src/server/appSignIn.js';
+import { APP_SCOPES } from '../../src/server/routes/appToken.js';
 import { createHarness, TEST_PASSWORD, TEST_USER, withSetupCode, type Harness, type HarnessOptions } from '../helpers/appHarness.js';
 import { MockOidc } from '../helpers/mockOidc.js';
 
@@ -44,7 +47,7 @@ const location = (res: LightMyRequestResponse) => res.headers.location as string
 describe('single sign-on (OIDC)', () => {
   it('signs in with PKCE, creates the account once and ends the session at the provider', async () => {
     const { hh, provider } = await setup();
-    expect((await hh.inject({ method: 'GET', url: '/api/session' })).json().login).toEqual({ password: true, sso: 'Sign in with Authentik' });
+    expect((await hh.inject({ method: 'GET', url: '/api/session' })).json().login).toEqual({ password: true, sso: 'Sign in with Authentik', appSso: false });
 
     const { start, done } = await sso(hh, { next: '/calendar' });
     const auth = provider.authorizeRequests[0];
@@ -201,7 +204,7 @@ describe('single sign-on (OIDC)', () => {
 
     await sso(hh, { cookie, link: true });
     expect((await put({ passwordLogin: false })).statusCode).toBe(200);
-    expect((await hh.inject({ method: 'GET', url: '/api/session' })).json().login).toEqual({ password: false, sso: 'Sign in with Authentik' });
+    expect((await hh.inject({ method: 'GET', url: '/api/session' })).json().login).toEqual({ password: false, sso: 'Sign in with Authentik', appSso: false });
     const login = await hh.inject({ method: 'POST', url: '/api/auth/login', payload: { username: TEST_USER, password: TEST_PASSWORD } });
     expect(login.statusCode).toBe(403);
     expect(login.json().code).toBe('password_login_disabled');
@@ -285,8 +288,111 @@ describe('single sign-on (OIDC)', () => {
 
   it('keeps the password login when SSO is not set up, whatever PASSWORD_LOGIN says', async () => {
     h = await createHarness({ env: { PASSWORD_LOGIN: 'false' } });
-    expect((await h.inject({ method: 'GET', url: '/api/session' })).json().login).toEqual({ password: true, sso: null });
+    expect((await h.inject({ method: 'GET', url: '/api/session' })).json().login).toEqual({ password: true, sso: null, appSso: false });
     expect(await h.login()).toContain(SESSION_COOKIE);
     expect(location(await h.inject({ method: 'GET', url: '/api/auth/oidc/login' }))).toBe(`/login?sso_error=${encodeURIComponent('Single sign-on is not set up')}`);
+  });
+});
+
+describe('single sign-on for apps (#1117)', () => {
+  const APP = 'paperlessai://auth';
+  const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+
+  /** The app opens the sign-in in the system browser: Paperless-AI → provider → callback. */
+  async function appSso(hh: Harness, params: Record<string, string> = {}) {
+    const query = new URLSearchParams({ app: '1', redirect_uri: APP, code_challenge: challenge, code_challenge_method: 'S256', state: 'st-1', device_name: 'Pixel 9', ...params });
+    const start = await hh.inject({ method: 'GET', url: `/api/auth/oidc/login?${query}` });
+    if (start.statusCode !== 302 || !location(start).startsWith('http://127.0.0.1')) return { start, done: start, consent: null };
+    const atProvider = await fetch(location(start), { redirect: 'manual' });
+    const back = new URL(atProvider.headers.get('location')!);
+    const done = await hh.inject({ method: 'GET', url: back.pathname + back.search, headers: { cookie: cookieOf(start, OIDC_FLOW_COOKIE)! } });
+    return { start, done, consent: cookieOf(done, APP_SIGN_IN_COOKIE) };
+  }
+  const confirm = (hh: Harness, consent: string, approve = true) =>
+    hh.inject({ method: 'POST', url: '/api/auth/oidc/app', headers: { cookie: consent }, payload: { approve } });
+  const exchange = (hh: Harness, payload: Record<string, unknown>) => hh.inject({ method: 'POST', url: '/api/auth/token', payload });
+
+  it('signs an app in after the confirmation in the browser, with a one-time code and the verifier', async () => {
+    const { hh } = await setup({ oidc: { appRedirectUris: [APP] } });
+    await hh.login(); // an installation in use
+    expect((await hh.inject({ method: 'GET', url: '/api/session' })).json().login).toMatchObject({ appSso: true });
+
+    const { done, consent } = await appSso(hh);
+    expect(location(done)).toBe('/app-sign-in');
+    // No session in the browser: only the app signs in.
+    expect(cookieOf(done, SESSION_COOKIE)).toBeNull();
+    expect(done.cookies.find((c) => c.name === APP_SIGN_IN_COOKIE)).toMatchObject({ httpOnly: true, sameSite: 'Lax', path: '/api/auth/oidc/app' });
+    const info = await hh.inject({ method: 'GET', url: '/api/auth/oidc/app', headers: { cookie: consent! } });
+    expect(info.json()).toMatchObject({ deviceName: 'Pixel 9', username: 'erika', target: APP });
+    // Another browser (without the cookie) cannot confirm it.
+    expect((await hh.inject({ method: 'GET', url: '/api/auth/oidc/app' })).statusCode).toBe(404);
+    expect((await hh.inject({ method: 'POST', url: '/api/auth/oidc/app', payload: { approve: true } })).statusCode).toBe(404);
+
+    const ok = await confirm(hh, consent!);
+    const back = new URL(ok.json().redirect);
+    expect(`${back.protocol}//${back.host}`).toBe(APP);
+    expect(back.searchParams.get('state')).toBe('st-1');
+    const code = back.searchParams.get('code')!;
+    expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect((await confirm(hh, consent!)).statusCode).toBe(404); // used up
+
+    const token = await exchange(hh, { code, code_verifier: verifier });
+    expect(token.statusCode, token.body).toBe(200);
+    expect(token.json()).toMatchObject({ token: expect.stringMatching(/^pai_/), scopes: [...APP_SCOPES], user: { username: 'erika' } });
+    const me = await hh.inject({ method: 'GET', url: '/api/session', headers: { authorization: `Bearer ${token.json().token}` } });
+    expect(me.json().user).toMatchObject({ username: 'erika' });
+    expect(hh.ctx.repos.apiKeys.list().find((k) => k.id === token.json().keyId)?.name).toBe('App: Pixel 9');
+    // Once only.
+    expect((await exchange(hh, { code, codeVerifier: verifier })).json()).toMatchObject({ code: 'invalid_code' });
+  });
+
+  it('also works with the password login off, but never with a wrong verifier', async () => {
+    const { hh } = await setup({ oidc: { appRedirectUris: [APP] } });
+    await hh.login();
+    hh.ctx.config.update({ auth: { passwordLogin: false } });
+    expect((await exchange(hh, { username: 'erika', password: 'whatever-it-is' })).json()).toMatchObject({ code: 'password_login_disabled' });
+
+    const first = new URL((await confirm(hh, (await appSso(hh)).consent!)).json().redirect).searchParams.get('code')!;
+    const wrong = `${verifier.slice(0, -1)}A`;
+    expect((await exchange(hh, { code: first, codeVerifier: wrong })).statusCode).toBe(400);
+    // A wrong verifier used the code up.
+    expect((await exchange(hh, { code: first, codeVerifier: verifier })).statusCode).toBe(400);
+
+    const second = new URL((await confirm(hh, (await appSso(hh, { device_name: 'iPad' })).consent!)).json().redirect).searchParams.get('code')!;
+    const res = await exchange(hh, { code: second, codeVerifier: verifier, deviceName: 'iPad mini', scopes: ['read'] });
+    expect(res.json()).toMatchObject({ scopes: ['read'], user: { username: 'erika' } });
+    expect(hh.ctx.repos.apiKeys.list().find((k) => k.id === res.json().keyId)?.name).toBe('App: iPad mini');
+  });
+
+  it('only for allowed addresses, and tells the app when the sign-in is cancelled or refused', async () => {
+    const { hh, provider } = await setup();
+    await hh.login();
+    expect((await hh.inject({ method: 'GET', url: '/api/session' })).json().login).toMatchObject({ appSso: false });
+    // Not allowed: shown in the browser, the provider is not even asked.
+    const notAllowed = await appSso(hh);
+    expect(location(notAllowed.done)).toMatch(/^\/login\?sso_error=This%20app%20may%20not%20sign%20in/);
+    expect(provider.authorizeRequests).toHaveLength(0);
+    hh.ctx.config.update({ auth: { oidc: { appRedirectUris: [APP] } } });
+    expect(location((await appSso(hh, { redirect_uri: 'evil://steal' })).done)).toMatch(/^\/login\?sso_error=/);
+    expect(location((await appSso(hh, { redirect_uri: `${APP}/other` })).done)).toMatch(/^\/login\?sso_error=/);
+    expect(provider.authorizeRequests).toHaveLength(0);
+    // Allowed address, but no PKCE: the app hears why.
+    const noPkce = new URL(location((await appSso(hh, { code_challenge: 'short' })).done));
+    expect([noPkce.protocol, noPkce.searchParams.get('error'), noPkce.searchParams.get('state')]).toEqual(['paperlessai:', 'invalid_request', 'st-1']);
+    expect(() => hh.ctx.config.update({ auth: { oidc: { appRedirectUris: ['javascript:alert(1)'] } } })).toThrow();
+
+    // Cancelled on the confirmation page.
+    const cancelled = new URL((await confirm(hh, (await appSso(hh)).consent!, false)).json().redirect);
+    expect([cancelled.searchParams.get('error'), cancelled.searchParams.get('state'), cancelled.searchParams.get('code')]).toEqual(['access_denied', 'st-1', null]);
+
+    // Refused after the provider (not in an allowed group): back to the app with the reason.
+    hh.ctx.config.update({ auth: { oidc: { allowedGroups: ['Paperless-Admins'] } } });
+    const refused = await appSso(hh);
+    const answer = new URL(location(refused.done));
+    expect(answer.protocol).toBe('paperlessai:');
+    expect(answer.searchParams.get('error')).toBe('access_denied');
+    expect(answer.searchParams.get('error_description')).toBe('Your account is not in a group that may use Paperless-AI');
+    expect(refused.consent).toBeNull();
   });
 });

@@ -60,4 +60,4 @@ Storage paths (they place files in the [folder view](built-in-archive.md#folder-
 
 ## Building your own app
 
-Apps written for Paperless-AI itself use its own API (`/api/…`, both modes): they sign in with `POST /api/auth/token` (username, password, device name, second factor) and get a personal API key for the device – no key to copy by hand. Checksums, `ETag` and the list of all ids help to keep a local copy in sync. See [API](api.md).
+Apps written for Paperless-AI itself use its own API (`/api/…`, both modes): they sign in with `POST /api/auth/token` (username, password, device name, second factor, or [single sign-on](single-sign-on.md#apps)) and get a personal API key for the device: no key to copy by hand. Checksums, `ETag` and the list of all ids help to keep a local copy in sync. See [API](api.md).

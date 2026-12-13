@@ -1962,6 +1962,21 @@ export function SignInSection({ draft, set, locked, linked }: SectionProps & { l
               onChange={(v) => set('auth.oidc.providerLogout', v)}
             />
           </FormGrid>
+          <Field
+            label={t('Apps that may sign in with single sign-on')}
+            locked={lockedOidc('appRedirectUris')}
+            hint={t('The address the app returns to, as its documentation names it. Empty: apps sign in with a password or an API key.')}
+            help={t(
+              'The app opens the sign-in of your provider in the browser; afterwards you confirm in Paperless-AI that the app may sign in, and it gets a personal API key (Settings → API keys). Only add addresses of apps you trust: the sign-in goes to whatever app waits at the address.',
+            )}
+          >
+            <TagInput
+              value={o.appRedirectUris}
+              onChange={(v) => set('auth.oidc.appRedirectUris', v)}
+              placeholder={t('e.g. paperlessai://auth')}
+              disabled={Boolean(lockedOidc('appRedirectUris'))}
+            />
+          </Field>
         </>
       )}
       <div className="border-t border-border pt-5">

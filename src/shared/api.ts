@@ -515,8 +515,11 @@ export interface SessionInfo {
   features: { rag: boolean; calendar: boolean };
   /** The archive backend (null while it is not configured). */
   archive: ArchiveInfo | null;
-  /** How to sign in: with a password, and/or with single sign-on (its button label). */
-  login: { password: boolean; sso: string | null };
+  /**
+   * How to sign in: with a password, and/or with single sign-on (its button label); `appSso`: apps
+   * can sign in with single sign-on too (#1117, an allowed address is set).
+   */
+  login: { password: boolean; sso: string | null; appSso: boolean };
 }
 
 // ---------------------------------------------------------------- calendar
@@ -1086,4 +1089,13 @@ export interface RestoreResult {
   environment: string[];
   /** "now": this server restarts by itself; "manual": restart it (e.g. docker restart). */
   restart: 'now' | 'manual';
+}
+
+/** The sign-in of an app waiting for the user's confirmation (#1117). */
+export interface AppSignInInfo {
+  deviceName: string;
+  username: string;
+  displayName: string | null;
+  /** Where the browser goes back to (the app's address, without its query). */
+  target: string;
 }

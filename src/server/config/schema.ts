@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isAppRedirectUri } from '../util/appRedirectUri.js';
 import {
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_AZURE_API_VERSION,
@@ -574,6 +575,14 @@ export const configSchema = z.object({
           autoCreate: bool(true),
           /** Signing out also ends the session at the provider (if it supports it). */
           providerLogout: bool(true),
+          /**
+           * Addresses native apps wait at after signing in with single sign-on (#1117), e.g.
+           * paperlessai://auth; empty: apps cannot sign in with it.
+           */
+          appRedirectUris: z
+            .array(z.string().trim().min(1).max(500).refine(isAppRedirectUri, 'An app address like myapp://auth, https://… or http://127.0.0.1:…'))
+            .default([])
+            .transform((uris) => [...new Set(uris)]),
         })
         .prefault({}),
     })

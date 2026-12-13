@@ -389,6 +389,12 @@ const de: Record<string, string> = {
   'For new accounts; falls back to email, name and sub.': 'Für neue Konten; ersatzweise email, name und sub.',
   'Groups claim': 'Gruppen-Claim',
   'Allowed groups': 'Erlaubte Gruppen',
+  'Apps that may sign in with single sign-on': 'Apps, die sich per Single Sign-on anmelden dürfen',
+  'The address the app returns to, as its documentation names it. Empty: apps sign in with a password or an API key.':
+    'Die Adresse, zu der die App zurückkehrt, wie ihre Doku sie nennt. Leer: Apps melden sich mit Passwort oder API-Schlüssel an.',
+  'The app opens the sign-in of your provider in the browser; afterwards you confirm in Paperless-AI that the app may sign in, and it gets a personal API key (Settings → API keys). Only add addresses of apps you trust: the sign-in goes to whatever app waits at the address.':
+    'Die App öffnet die Anmeldung deines Anbieters im Browser; danach bestätigst du in Paperless-AI, dass die App sich anmelden darf, und sie bekommt einen persönlichen API-Schlüssel (Einstellungen → API-Schlüssel). Trage nur Adressen von Apps ein, denen du vertraust: Die Anmeldung geht an die App, die unter der Adresse wartet.',
+  'e.g. paperlessai://auth': 'z. B. paperlessai://auth',
   'Only members of one of these groups may sign in. Empty: everyone your provider lets through.':
     'Nur Mitglieder einer dieser Gruppen dürfen sich anmelden. Leer: alle, die dein Anbieter durchlässt.',
   'e.g. paperless-admins': 'z. B. paperless-admins',
