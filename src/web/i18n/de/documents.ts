@@ -212,6 +212,7 @@ const de: Record<string, string> = {
   Grid: 'Raster',
   'Filters on the left': 'Filter links',
   'Filter by {name}': 'Nach {name} filtern',
+  Preview: 'Vorschau',
   'Filters on top': 'Filter oben',
   'Tile size': 'Kachelgröße',
   'Small tiles': 'Kleine Kacheln',

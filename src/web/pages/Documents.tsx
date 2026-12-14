@@ -5,7 +5,11 @@ import {
   CheckSquare,
   ChevronDown,
   Combine,
+  CalendarDays,
   Download,
+  Eye,
+  Files,
+  FileText,
   FileUp,
   Filter,
   LayoutGrid,
@@ -954,44 +958,94 @@ export default function DocumentsPage() {
                     </button>
                     <DocumentThumb id={d.id} className="aspect-[3/4] border-b border-border" />
                     {/*
-                     * Correspondent, title, date, tags (#1120): one small font in every tile size, the
-                     * title on up to three lines. The title is the link to the document and covers the
-                     * whole tile; the correspondent and the tags lie above it and filter the list.
+                     * As the cards of Paperless-ngx (#1120): "Correspondent: Title" in full, the tags
+                     * under it, then type, date and pages, and the actions. The title is the link to the
+                     * document and covers the whole card; correspondent, tags, type and actions lie above it.
                      */}
-                    <div className={cn('flex flex-1 flex-col gap-1', tileSize === 's' ? 'p-2' : 'p-2.5')}>
-                      {correspondent && (
-                        <button
-                          type="button"
-                          onClick={() => filterBy.correspondent(d.correspondent!)}
-                          title={t('Filter by {name}', { name: correspondent })}
-                          aria-label={t('Filter by {name}', { name: correspondent })}
-                          className="relative z-10 max-w-full self-start truncate text-left text-xs font-semibold text-accent-text hover:underline"
+                    <div className={cn('space-y-2', tileSize === 's' ? 'p-2' : 'px-3 pt-2.5 pb-3')}>
+                      <p className="line-clamp-6 text-[13px] leading-snug text-fg hyphens-auto [overflow-wrap:anywhere]">
+                        {correspondent && (
+                          <>
+                            {/* Inline, so that "Correspondent: Title" flows like text (a <button> wraps as a box). */}
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => filterBy.correspondent(d.correspondent!)}
+                              onKeyDown={(e) => {
+                                if (e.key !== 'Enter' && e.key !== ' ') return;
+                                e.preventDefault();
+                                filterBy.correspondent(d.correspondent!);
+                              }}
+                              title={t('Filter by {name}', { name: correspondent })}
+                              aria-label={t('Filter by {name}', { name: correspondent })}
+                              className="relative z-10 cursor-pointer rounded font-semibold text-accent-text hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                            >
+                              {correspondent}
+                            </span>
+                            <span className="text-muted">: </span>
+                          </>
+                        )}
+                        <Link
+                          id={`tile-${d.id}`}
+                          href={`/documents/${d.id}`}
+                          title={d.title}
+                          className="after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-accent"
                         >
-                          {correspondent}
-                        </button>
+                          {d.title}
+                        </Link>
+                      </p>
+                      {tileSize !== 's' && (
+                        <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} onPick={filterBy.tag} max={tileSize === 'l' ? 8 : 4} />
                       )}
-                      <Link
-                        id={`tile-${d.id}`}
-                        href={`/documents/${d.id}`}
-                        title={d.title}
-                        className="line-clamp-3 text-[12.5px] leading-snug font-medium text-fg hyphens-auto [overflow-wrap:anywhere] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-accent group-hover:underline"
-                      >
-                        {d.title}
-                      </Link>
-                      <div className="mt-auto flex items-center justify-between pt-0.5 text-[11px] text-muted">
+                    </div>
+                    {tileSize === 's' ? (
+                      <div className="mt-auto flex items-center justify-between px-2 pb-2 text-[11px] text-muted">
                         <span>{formatDate(d.created)}</span>
                         <StatusIcon status={d.status} />
                       </div>
-                      {tileSize !== 's' && (
-                        <TagChips
-                          ids={d.tags}
-                          name={meta.tagName}
-                          color={meta.tagColor}
-                          onPick={filterBy.tag}
-                          max={tileSize === 'l' ? 8 : 3}
-                        />
-                      )}
-                    </div>
+                    ) : (
+                      <>
+                        <div className="mt-auto space-y-1 border-t border-border px-3 py-2 text-xs text-muted [&_svg]:size-3.5 [&_svg]:shrink-0">
+                          {d.document_type != null && meta.documentTypeName(d.document_type) && (
+                            <div className="flex items-center gap-2">
+                              <FileText />
+                              <button
+                                type="button"
+                                onClick={() => filterBy.documentType(d.document_type!)}
+                                title={t('Filter by {name}', { name: meta.documentTypeName(d.document_type)! })}
+                                className="relative z-10 truncate text-left hover:text-fg hover:underline"
+                              >
+                                {meta.documentTypeName(d.document_type)}
+                              </button>
+                            </div>
+                          )}
+                          <div className="flex items-center gap-2">
+                            <CalendarDays />
+                            <span className="flex-1">{formatDate(d.created)}</span>
+                            <span className="relative z-10">
+                              <StatusIcon status={d.status} />
+                            </span>
+                          </div>
+                          {d.page_count ? (
+                            <div className="flex items-center gap-2">
+                              <Files />
+                              <span>{d.page_count === 1 ? t('{n} page', { n: d.page_count }) : t('{n} pages', { n: d.page_count })}</span>
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="relative z-10 grid grid-cols-3 divide-x divide-border border-t border-border text-muted [&>*]:flex [&>*]:h-9 [&>*]:items-center [&>*]:justify-center [&>*]:transition [&>*:hover]:bg-surface-2 [&>*:hover]:text-fg contrast:text-accent-text">
+                          <Link href={`/documents/${d.id}`} title={t('Details')} aria-label={t('Details')}>
+                            <FileText className="size-4" />
+                          </Link>
+                          <a href={`/api/documents/${d.id}/file`} target="_blank" rel="noopener" title={t('Preview')} aria-label={t('Preview')}>
+                            <Eye className="size-4" />
+                          </a>
+                          <a href={`/api/documents/${d.id}/file?original=true&inline=false`} download title={t('Download')} aria-label={t('Download')}>
+                            <Download className="size-4" />
+                          </a>
+                        </div>
+                      </>
+                    )}
                   </article>
                 );
               })}
