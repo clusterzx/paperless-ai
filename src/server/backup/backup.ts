@@ -20,6 +20,7 @@ import { PassThrough, Transform, pipeline as pipeStreams, type Readable } from '
 import { pipeline } from 'node:stream/promises';
 import Database from 'better-sqlite3';
 import type { AppContext } from '../context.js';
+import type { BackupKeptFor } from '../../shared/api.js';
 import { LocalBackend } from '../archive/backend.js';
 import { BlobStore } from '../archive/blobs.js';
 import { logger } from '../logger.js';
@@ -326,10 +327,64 @@ function existingRealPath(p: string): string {
   }
 }
 
-/** Delete the oldest backups so that `keep` remain; also half-written files of crashed runs. */
-export async function pruneBackups(dir: string, keep: number): Promise<string[]> {
+/** How many backups to keep per period (#1121); 0 switches a period off. */
+export interface Retention {
+  daily: number;
+  weekly: number;
+  monthly: number;
+  yearly: number;
+}
+
+/** ISO 8601 week of a local date, e.g. "2026-W51" (a week starts on Monday; week 1 holds the year's first Thursday). */
+function isoWeek(d: Date): string {
+  const day = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  day.setUTCDate(day.getUTCDate() + 4 - (day.getUTCDay() || 7));
+  const week = Math.ceil(((day.getTime() - Date.UTC(day.getUTCFullYear(), 0, 1)) / 86_400_000 + 1) / 7);
+  return `${day.getUTCFullYear()}-W${week}`;
+}
+
+/** The period a backup belongs to, by its local time (as in its name). */
+const PERIODS: [Exclude<BackupKeptFor, 'newest'>, (d: Date) => string][] = [
+  ['daily', (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`],
+  ['weekly', isoWeek],
+  ['monthly', (d) => `${d.getFullYear()}-${d.getMonth()}`],
+  ['yearly', (d) => String(d.getFullYear())],
+];
+
+/**
+ * Which backups stay, and why (#1121), as restic and Borg keep snapshots: for each period, the newest
+ * backup of each of the last n periods that have one. A period without a backup (the computer was
+ * off on that day or in that week) is skipped, not counted, so the next older backup stands in for
+ * it. One file can count for several periods; the newest backup always stays. The rest is deleted.
+ */
+export function retention(backups: BackupFileInfo[], keep: Retention): Map<string, BackupKeptFor[]> {
+  const newestFirst = [...backups].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.name.localeCompare(a.name));
+  const kept = new Map<string, BackupKeptFor[]>();
+  const add = (name: string, why: BackupKeptFor) => kept.set(name, [...(kept.get(name) ?? []), why]);
+  if (newestFirst[0]) add(newestFirst[0].name, 'newest');
+  for (const [why, periodOf] of PERIODS) {
+    const n = keep[why];
+    let last: string | null = null;
+    let count = 0;
+    for (const b of newestFirst) {
+      if (count >= n) break;
+      const period = periodOf(new Date(b.createdAt));
+      if (period === last) continue;
+      last = period;
+      add(b.name, why);
+      count++;
+    }
+  }
+  return kept;
+}
+
+/** Delete the backups the retention does not keep; also half-written files of crashed runs. */
+export async function pruneBackups(dir: string, keep: Retention): Promise<string[]> {
   const removed: string[] = [];
-  for (const b of (await listBackups(dir)).slice(keep)) {
+  const backups = await listBackups(dir);
+  const kept = retention(backups, keep);
+  for (const b of backups) {
+    if (kept.has(b.name)) continue;
     await fsp.rm(path.join(dir, b.name), { force: true });
     removed.push(b.name);
   }

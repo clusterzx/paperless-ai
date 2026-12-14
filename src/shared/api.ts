@@ -1045,11 +1045,16 @@ export interface DocumentNote {
 }
 
 /** A backup file in the backup folder (#1076). */
+/** Why a backup file stays (#1121): the newest one, or the newest of a day, week, month or year. */
+export type BackupKeptFor = 'newest' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+
 export interface BackupFileInfo {
   name: string;
   bytes: number;
   createdAt: string;
   encrypted: boolean;
+  /** Why it stays with the settings as they are; empty: it is deleted after the next backup. */
+  keptFor?: BackupKeptFor[];
 }
 
 /** GET /api/backup: the backups of this instance. */

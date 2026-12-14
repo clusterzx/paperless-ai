@@ -9,7 +9,12 @@ import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
 import { sendMail, smtpConfigured, withRetries } from '../workflows/notify.js';
 import type { BackupStatus } from '../../shared/api.js';
-import { backupDir, backupLocation, createBackup, listBackups, pruneBackups, type BackupResult } from './backup.js';
+import { backupDir, backupLocation, createBackup, listBackups, pruneBackups, retention, type BackupResult, type Retention } from './backup.js';
+
+/** The retention of the settings (#1121): `keep` is the number of days. */
+export function retentionOf(b: AppConfig['backup']): Retention {
+  return { daily: b.keep, weekly: b.keepWeekly, monthly: b.keepMonthly, yearly: b.keepYearly };
+}
 
 const log = logger.child({ module: 'backup' });
 
@@ -68,7 +73,12 @@ export class BackupService {
       nextRunAt: this.cron?.nextRun()?.toISOString() ?? null,
       lastSuccess: this.ctx.repos.kv.get<BackupResult & { at: string }>('backup.last') ?? null,
       lastError: this.ctx.repos.kv.get<{ at: string; message: string }>('backup.error') ?? null,
-      backups: await listBackups(dir),
+      // With the reasons they stay for under the settings as they are now (#1121).
+      backups: await (async () => {
+        const files = await listBackups(dir);
+        const kept = retention(files, retentionOf(this.ctx.cfg.backup));
+        return files.map((f) => ({ ...f, keptFor: kept.get(f.name) ?? [] }));
+      })(),
     };
   }
 
@@ -101,7 +111,7 @@ export class BackupService {
       });
       this.ctx.repos.kv.set('backup.last', { ...result, at: new Date().toISOString() });
       this.ctx.repos.kv.delete('backup.error');
-      const removed = await pruneBackups(dir, b.keep);
+      const removed = await pruneBackups(dir, retentionOf(b));
       log.info(
         `Backup ${result.file} written: ${result.documents ?? 0} document(s), ${result.files} file(s), ${(result.bytes / 1024 / 1024).toFixed(1)} MB in ${(result.ms / 1000).toFixed(1)} s${removed.length ? `; ${removed.length} older backup(s) deleted` : ''}`,
       );

@@ -53,6 +53,7 @@ describe('backups over the API', () => {
     expect(s.lastError).toBeNull();
     expect(s.lastSuccess).toMatchObject({ documents: 1, files: 1, missing: 0, encrypted: false });
     expect(s.backups.map((b) => b.name)).toEqual([s.lastSuccess!.file]);
+    expect(s.backups[0].keptFor).toEqual(['newest', 'daily']);
     expect(fs.existsSync(path.join(dir, s.lastSuccess!.file))).toBe(true);
 
     // Both at once, so that the second arrives while the first runs (a small backup is done quickly).
