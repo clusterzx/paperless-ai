@@ -454,10 +454,16 @@ test('puts the filters on top as dropdowns and keeps that and the tile size (#11
   await expect(bar.getByRole('button', { name: /^Tags/ })).toContainText('1');
 
   await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  const tile = page.getByRole('article', { name: 'Sortiertest zwei' });
   await page.getByRole('button', { name: 'Large tiles' }).click();
-  await expect(page.getByRole('link').filter({ hasText: 'Sortiertest zwei' }).getByText('mmm-sort')).toBeVisible();
+  await expect(tile.getByText('mmm-sort')).toBeVisible();
+  // A click on a tag of a tile filters by it (#1120); the title still opens the document.
+  await page.getByRole('button', { name: 'Clear all' }).click();
+  await tile.getByRole('button', { name: 'Filter by mmm-sort' }).click();
+  await expect(page.getByText('2 documents match')).toBeVisible();
+  await expect(tile.getByRole('link', { name: 'Sortiertest zwei' })).toHaveAttribute('href', /^\/documents\/\d+$/);
   await page.getByRole('button', { name: 'Small tiles' }).click();
-  await expect(page.getByRole('link').filter({ hasText: 'Sortiertest zwei' }).getByText('mmm-sort')).toHaveCount(0);
+  await expect(tile.getByText('mmm-sort')).toHaveCount(0);
 
   // Both kept in this browser after a reload, and the grid also when the documents are opened
   // again without it in the address (e.g. from the sidebar); no side panel meanwhile.

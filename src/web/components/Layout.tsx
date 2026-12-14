@@ -22,8 +22,8 @@ import {
   LogOut,
   Menu,
   Monitor,
-  PanelLeftClose,
-  PanelLeftOpen,
+  ChevronLeft,
+  ChevronRight,
   Moon,
   ScanText,
   Search,
@@ -643,18 +643,8 @@ export function Layout({ children }: { children: ReactNode }) {
   /** The sidebar; `rail`: folded to its icons (only on wide screens, the menu of small ones is always whole). */
   const sidebarFor = (rail: boolean) => (
     <div className="flex h-full flex-col">
-      <div className={cn('flex items-center gap-2 pt-5 pb-4', rail ? 'flex-col px-2' : 'px-4')}>
-        {rail ? <Logo /> : <Wordmark version={session?.version} className="min-w-0 flex-1" />}
-        <button
-          type="button"
-          onClick={() => setFolded(!rail)}
-          aria-label={rail ? t('Expand the sidebar') : t('Collapse the sidebar')}
-          title={rail ? t('Expand the sidebar') : t('Collapse the sidebar')}
-          aria-expanded={!rail}
-          className="hidden rounded-lg p-1.5 text-faint transition hover:bg-surface hover:text-fg lg:block"
-        >
-          {rail ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-        </button>
+      <div className={cn('pt-5 pb-4', rail ? 'flex justify-center px-2' : 'px-4')}>
+        {rail ? <Logo /> : <Wordmark version={session?.version} />}
       </div>
       <div className={cn('pb-4', rail ? 'px-2' : 'px-3')}>
         <button
@@ -666,7 +656,7 @@ export function Layout({ children }: { children: ReactNode }) {
             rail ? 'justify-center' : 'px-3',
           )}
         >
-          <Search className="size-4" />
+          <Search className="size-4 shrink-0" />
           {!rail && (
             <>
               <span className="flex-1 text-left">{t('Search or jump to…')}</span>
@@ -699,7 +689,20 @@ export function Layout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-full" style={{ '--sidebar-w': folded ? '68px' : '252px' } as CSSProperties}>
-      <aside className="hidden w-[var(--sidebar-w)] shrink-0 transition-[width] duration-200 lg:block">{sidebarFor(folded)}</aside>
+      <aside className="relative hidden w-[var(--sidebar-w)] shrink-0 transition-[width] duration-200 lg:block">
+        {sidebarFor(folded)}
+        {/* On the edge to the page, so that neither the name nor the search lose room (wide screens only). */}
+        <button
+          type="button"
+          onClick={() => setFolded(!folded)}
+          aria-label={folded ? t('Expand the sidebar') : t('Collapse the sidebar')}
+          title={folded ? t('Expand the sidebar') : t('Collapse the sidebar')}
+          aria-expanded={!folded}
+          className="absolute top-[26px] -right-3 z-30 flex size-6 items-center justify-center rounded-full border border-border bg-surface text-faint shadow-xs transition hover:border-border-strong hover:text-fg"
+        >
+          {folded ? <ChevronRight className="size-3.5" /> : <ChevronLeft className="size-3.5" />}
+        </button>
+      </aside>
       {open && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div

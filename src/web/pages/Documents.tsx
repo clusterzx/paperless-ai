@@ -596,6 +596,13 @@ export default function DocumentsPage() {
   const filtersOnTop = filterPlace === 'top';
   const [stale, setStale] = useState(false);
   const view = state.view ?? lastView;
+  // A click on a correspondent, type or tag of a document filters the list by it, or takes it out of
+  // the filter again; as in the filter panel, several of one kind show documents with any of them (#1120).
+  const filterBy = {
+    correspondent: (id: number) => set({ correspondent: toggleId(state.correspondent === 'none' ? undefined : state.correspondent, id) }),
+    documentType: (id: number) => set({ documentType: toggleId(state.documentType === 'none' ? undefined : state.documentType, id) }),
+    tag: (id: number) => set({ tags: toggleId(state.tags, id) }),
+  };
   const chooseView = (next: 'table' | 'grid') => {
     setLastView(next);
     set({ view: next });
@@ -921,49 +928,73 @@ export default function DocumentsPage() {
             </EmptyState>
           ) : view === 'grid' ? (
             <div className={cn('grid', TILE_GRID[tileSize])}>
-              {rows.map((d) => (
-                <div
-                  key={d.id}
-                  className={cn(
-                    'group relative overflow-hidden rounded-2xl border bg-surface shadow-card transition hover:shadow-pop',
-                    // A selected document stands out before a bulk action (#1116).
-                    selected.has(d.id) ? 'border-accent ring-2 ring-accent/45' : 'border-border',
-                  )}
-                >
-                  <button
-                    type="button"
-                    className="absolute top-2 left-2 z-10 rounded bg-surface/90 p-0.5"
-                    aria-label={t('Select')}
-                    onClick={() => toggle(d.id)}
-                  >
-                    {selected.has(d.id) ? (
-                      <CheckSquare className="size-4 text-accent" />
-                    ) : (
-                      <Square className="size-4 text-muted" />
+              {rows.map((d) => {
+                const correspondent = meta.correspondentName(d.correspondent);
+                return (
+                  <article
+                    key={d.id}
+                    aria-labelledby={`tile-${d.id}`}
+                    className={cn(
+                      'group relative flex flex-col overflow-hidden rounded-2xl border bg-surface shadow-card transition hover:shadow-pop',
+                      // A selected document stands out before a bulk action (#1116).
+                      selected.has(d.id) ? 'border-accent ring-2 ring-accent/45' : 'border-border',
                     )}
-                  </button>
-                  <Link href={`/documents/${d.id}`} className="block">
+                  >
+                    <button
+                      type="button"
+                      className="absolute top-2 left-2 z-20 rounded bg-surface/90 p-0.5"
+                      aria-label={t('Select')}
+                      onClick={() => toggle(d.id)}
+                    >
+                      {selected.has(d.id) ? (
+                        <CheckSquare className="size-4 text-accent" />
+                      ) : (
+                        <Square className="size-4 text-muted" />
+                      )}
+                    </button>
                     <DocumentThumb id={d.id} className="aspect-[3/4] border-b border-border" />
-                    <div className={cn('space-y-1', tileSize === 's' ? 'p-2' : 'p-3')}>
-                      <div className={cn('line-clamp-2 font-medium [overflow-wrap:anywhere]', tileSize === 's' ? 'text-xs' : 'text-sm')}>
-                        <TitleWithCorrespondent title={d.title} correspondent={meta.correspondentName(d.correspondent)} />
-                      </div>
-                      <div className="flex items-center justify-between text-xs text-muted">
+                    {/*
+                     * Correspondent, title, date, tags (#1120): one small font in every tile size, the
+                     * title on up to three lines. The title is the link to the document and covers the
+                     * whole tile; the correspondent and the tags lie above it and filter the list.
+                     */}
+                    <div className={cn('flex flex-1 flex-col gap-1', tileSize === 's' ? 'p-2' : 'p-2.5')}>
+                      {correspondent && (
+                        <button
+                          type="button"
+                          onClick={() => filterBy.correspondent(d.correspondent!)}
+                          title={t('Filter by {name}', { name: correspondent })}
+                          aria-label={t('Filter by {name}', { name: correspondent })}
+                          className="relative z-10 max-w-full self-start truncate text-left text-xs font-semibold text-accent-text hover:underline"
+                        >
+                          {correspondent}
+                        </button>
+                      )}
+                      <Link
+                        id={`tile-${d.id}`}
+                        href={`/documents/${d.id}`}
+                        title={d.title}
+                        className="line-clamp-3 text-[12.5px] leading-snug font-medium text-fg hyphens-auto [overflow-wrap:anywhere] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-accent group-hover:underline"
+                      >
+                        {d.title}
+                      </Link>
+                      <div className="mt-auto flex items-center justify-between pt-0.5 text-[11px] text-muted">
                         <span>{formatDate(d.created)}</span>
-                        {tileSize !== 's' && <StatusIcon status={d.status} />}
+                        <StatusIcon status={d.status} />
                       </div>
-                      {tileSize === 'l' && (
-                        <>
-                          {d.document_type != null && (
-                            <div className="truncate text-xs text-muted">{meta.documentTypeName(d.document_type)}</div>
-                          )}
-                          <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} max={6} className="pt-0.5" />
-                        </>
+                      {tileSize !== 's' && (
+                        <TagChips
+                          ids={d.tags}
+                          name={meta.tagName}
+                          color={meta.tagColor}
+                          onPick={filterBy.tag}
+                          max={tileSize === 'l' ? 8 : 3}
+                        />
                       )}
                     </div>
-                  </Link>
-                </div>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-border bg-surface shadow-card">
@@ -1028,19 +1059,36 @@ export default function DocumentsPage() {
                           </span>
                         </Link>
                       </td>
-                      <td
-                        className={cn(
-                          'hidden px-2 py-2.5 md:table-cell',
-                          d.correspondent != null ? 'font-medium text-accent-text' : 'text-faint',
+                      <td className="hidden px-2 py-2.5 md:table-cell">
+                        {d.correspondent != null && meta.correspondentName(d.correspondent) ? (
+                          <button
+                            type="button"
+                            onClick={() => filterBy.correspondent(d.correspondent!)}
+                            title={t('Filter by {name}', { name: meta.correspondentName(d.correspondent)! })}
+                            className="text-left font-medium text-accent-text hover:underline"
+                          >
+                            {meta.correspondentName(d.correspondent)}
+                          </button>
+                        ) : (
+                          <span className="text-faint">-</span>
                         )}
-                      >
-                        {meta.correspondentName(d.correspondent) ?? '–'}
                       </td>
                       <td className="hidden px-2 py-2.5 text-muted xl:table-cell">
-                        {meta.documentTypeName(d.document_type) ?? '–'}
+                        {d.document_type != null && meta.documentTypeName(d.document_type) ? (
+                          <button
+                            type="button"
+                            onClick={() => filterBy.documentType(d.document_type!)}
+                            title={t('Filter by {name}', { name: meta.documentTypeName(d.document_type)! })}
+                            className="text-left hover:text-fg hover:underline"
+                          >
+                            {meta.documentTypeName(d.document_type)}
+                          </button>
+                        ) : (
+                          '-'
+                        )}
                       </td>
                       <td className="hidden px-2 py-2.5 lg:table-cell">
-                        <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} max={3} />
+                        <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} onPick={filterBy.tag} max={3} />
                       </td>
                       <td className="px-2 py-2.5 whitespace-nowrap text-muted">{formatDate(d.created)}</td>
                       <td className="px-3 py-2.5">

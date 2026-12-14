@@ -211,6 +211,7 @@ const de: Record<string, string> = {
   Table: 'Tabelle',
   Grid: 'Raster',
   'Filters on the left': 'Filter links',
+  'Filter by {name}': 'Nach {name} filtern',
   'Filters on top': 'Filter oben',
   'Tile size': 'Kachelgröße',
   'Small tiles': 'Kleine Kacheln',

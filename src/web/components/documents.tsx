@@ -67,6 +67,7 @@ export function TagChips({
   ids,
   name,
   color,
+  onPick,
   max = 4,
   className,
 }: {
@@ -74,6 +75,8 @@ export function TagChips({
   name: (id: number) => string;
   /** The colour of a tag as stored (none: one picked by its name). */
   color?: (id: number) => string | null | undefined;
+  /** A click on a tag filters by it (#1120). */
+  onPick?: (id: number) => void;
   max?: number;
   className?: string;
 }) {
@@ -81,9 +84,22 @@ export function TagChips({
   const shown = ids.slice(0, max);
   return (
     <div className={cn('flex flex-wrap gap-1', className)}>
-      {shown.map((tag) => (
-        <TagChip key={tag} name={name(tag)} color={color?.(tag)} />
-      ))}
+      {shown.map((tag) =>
+        onPick ? (
+          <button
+            key={tag}
+            type="button"
+            onClick={() => onPick(tag)}
+            title={t('Filter by {name}', { name: name(tag) })}
+            aria-label={t('Filter by {name}', { name: name(tag) })}
+            className="relative z-10 max-w-full rounded-full transition hover:brightness-110 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+          >
+            <TagChip name={name(tag)} color={color?.(tag)} />
+          </button>
+        ) : (
+          <TagChip key={tag} name={name(tag)} color={color?.(tag)} />
+        ),
+      )}
       {ids.length > max && <Badge title={ids.slice(max).map(name).join(', ')}>+{ids.length - max}</Badge>}
     </div>
   );
