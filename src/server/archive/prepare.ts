@@ -9,6 +9,7 @@ import type { OfficeService } from '../office/service.js';
 import { inspectFile } from './files.js';
 import { kindOf, OFFICE_EXTENSIONS } from './formats.js';
 import { readTextFile } from './textFormats.js';
+import { chooseDocxIndexText, readSimpleDocx } from './docxText.mjs';
 
 const log = logger.child({ module: 'intake' });
 
@@ -30,7 +31,8 @@ export async function prepareFile(bytes: Uint8Array, mime: string, office: Conve
     if (!office) throw new Error('No Office converter');
     const pdf = await office.toPdf(bytes, OFFICE_EXTENSIONS[mime] ?? 'docx');
     const info = await inspectFile(pdf, 'application/pdf');
-    return { text: info.text, pages: info.pages, archive: pdf };
+    const text = OFFICE_EXTENSIONS[mime] === 'docx' ? await readSimpleDocx(bytes) : null;
+    return { text: chooseDocxIndexText(info.text, text), pages: info.pages, archive: pdf };
   }
   if (kind === 'text' || kind === 'html' || kind === 'mail') {
     const content = await readTextFile(bytes, mime);

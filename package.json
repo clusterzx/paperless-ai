@@ -26,7 +26,7 @@
     "dev:server": "tsx watch --clear-screen=false src/server/index.ts",
     "dev:web": "vite",
     "build": "npm run build:web && npm run build:server",
-    "build:server": "tsc -p tsconfig.server.json && node -e \"const fs=require('node:fs');fs.copyFileSync('src/server/mcp/bridge.mjs','dist/server/mcp/bridge.mjs');fs.copyFileSync('src/server/office/host.mjs','dist/server/office/host.mjs')\"",
+    "build:server": "tsc -p tsconfig.server.json && node -e \"const fs=require('node:fs');fs.copyFileSync('src/server/mcp/bridge.mjs','dist/server/mcp/bridge.mjs');fs.copyFileSync('src/server/office/host.mjs','dist/server/office/host.mjs');fs.copyFileSync('src/server/archive/docxText.mjs','dist/server/archive/docxText.mjs')\"",
     "build:web": "vite build",
     "fixture:archive": "tsx e2e/perf/fixture.ts",
     "perf": "tsx e2e/perf/run.ts",
@@ -68,7 +68,9 @@
     "quickjs-emscripten-core": "^0.32.0",
     "uqr": "^0.1.3",
     "zod": "^4.6.7",
-    "zxing-wasm": "^3.1.8"
+    "zxing-wasm": "^3.1.8",
+    "yauzl": "3.4.0",
+    "saxes": "6.0.0"
   },
   "optionalDependencies": {
     "@huggingface/transformers": "^4.3.0",
