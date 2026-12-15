@@ -1,14 +1,13 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'wouter';
 import {
   ArrowDown,
-  ArrowDownWideNarrow,
   ArrowUp,
   ArrowUpDown,
-  ArrowUpNarrowWide,
   ExternalLink,
   Eye,
-  FilterX,
+  Filter,
   Gauge,
   RefreshCw,
   Save,
@@ -17,6 +16,7 @@ import {
   Settings2,
   Undo2,
   Wand2,
+  X,
 } from 'lucide-react';
 import { OCR_RESULTS, OCR_SORT_ORDER, OCR_SORTS } from '@shared/api';
 import type {
@@ -38,7 +38,6 @@ import {
   Button,
   Card,
   EmptyState,
-  IconButton,
   Input,
   LinkButton,
   Modal,
@@ -83,7 +82,7 @@ const FILTER_TABS: { id: OcrFilter; label: string }[] = [
   { id: 'all', label: t('All') },
 ];
 
-/** Sort keys of the list (#1124): the column headers and the sort selection. */
+/** Sort keys of the list (#1124), offered by the column headers. */
 const SORT_LABEL: Record<OcrSort, string> = {
   score: t('Text quality'),
   id: 'ID',
@@ -128,8 +127,6 @@ function validView(v: Partial<OcrView> | null | undefined): OcrView {
     filters: view.filters && typeof view.filters === 'object' ? view.filters : {},
   };
 }
-
-const activeFilters = (f: OcrListFilters) => Object.values(f).filter((v) => v !== undefined && v !== '').length;
 
 /** Device names in capitals (CPU, CUDA); a vision model as it is called. */
 const deviceLabel = (p: string) => (/^(cpu|cuda|dml)$/i.test(p) ? p.toUpperCase() : p);
@@ -320,213 +317,395 @@ function TextModal({
   );
 }
 
-/** A column header that sorts the list; a second click turns the order round (#1124). */
-function SortHeader({
-  sortKey,
-  view,
-  onSort,
-  className,
-  children,
-}: {
-  sortKey: OcrSort;
-  view: OcrView;
-  onSort: (key: OcrSort) => void;
-  className?: string;
-  children: ReactNode;
-}) {
-  const active = view.sort === sortKey;
-  return (
-    <th className={cn('px-3 py-2.5 font-medium', className)} aria-sort={active ? (view.order === 'asc' ? 'ascending' : 'descending') : undefined}>
-      <button
-        type="button"
-        className={cn('inline-flex items-center gap-1 uppercase transition hover:text-fg', active && 'text-fg')}
-        onClick={() => onSort(sortKey)}
-        title={t('Sort by {name}', { name: SORT_LABEL[sortKey] })}
-      >
-        {children}
-        {active ? (
-          view.order === 'asc' ? (
-            <ArrowUp className="size-3" />
-          ) : (
-            <ArrowDown className="size-3" />
-          )
-        ) : (
-          <ArrowUpDown className="size-3 opacity-40" />
-        )}
-      </button>
-    </th>
-  );
-}
+/** The columns of the list and what each one sorts and filters by (#1124, as the request lists them). */
+type Column = 'id' | 'title' | 'score' | 'ocr';
+const COLUMN_SORTS: Record<Column, OcrSort[]> = {
+  id: ['id'],
+  title: ['title', 'created', 'pages'],
+  score: ['score'],
+  ocr: ['ocr', 'improvement', 'confidence', 'chars', 'duration'],
+};
+const COLUMN_FILTERS: Record<Column, (keyof OcrListFilters)[]> = {
+  id: [],
+  title: ['correspondent', 'documentType', 'tag'],
+  score: ['scoreMin', 'scoreMax'],
+  ocr: ['result', 'confidenceBelow', 'model', 'provider', 'pdf'],
+};
 
-/** Sort and filters of the list (#1124): only what occurs is offered. */
-function FilterBar({
-  view,
-  facets,
-  meta,
-  onSort,
-  onOrder,
-  onFilters,
-}: {
+interface ColumnProps {
+  column: Column;
+  label: string;
   view: OcrView;
   facets: OcrListResponse['facets'] | undefined;
   meta: MetadataLookup;
   onSort: (key: OcrSort) => void;
-  onOrder: () => void;
   onFilters: (patch: Partial<OcrListFilters>) => void;
+  className?: string;
+}
+
+/**
+ * A column header (#1124): a click opens what the column sorts and filters by; a column with one
+ * sort key and no filters (ID) sorts at once. The arrow shows the sort, the funnel active filters.
+ */
+function ColumnHeader({ column, label, view, facets, meta, onSort, onFilters, className }: ColumnProps) {
+  const sorts = COLUMN_SORTS[column];
+  const filters = COLUMN_FILTERS[column];
+  const sorted = sorts.includes(view.sort);
+  const filtered = filters.filter((k) => view.filters[k] !== undefined).length;
+  const arrow = sorted ? (
+    view.order === 'asc' ? (
+      <ArrowUp className="size-3" />
+    ) : (
+      <ArrowDown className="size-3" />
+    )
+  ) : (
+    <ArrowUpDown className="size-3 opacity-40" />
+  );
+  const content = (
+    <>
+      {label}
+      {sorted && view.sort !== sorts[0] && <span className="normal-case">· {SORT_LABEL[view.sort]}</span>}
+      {arrow}
+      {filtered > 0 && <Filter className="size-3 fill-current text-accent-text" aria-label={t('{n} filter(s)', { n: filtered })} />}
+    </>
+  );
+  const buttonClass = cn('inline-flex items-center gap-1 uppercase transition hover:text-fg', (sorted || filtered > 0) && 'text-fg');
+  return (
+    <th
+      className={cn('px-3 py-2.5 font-medium', className)}
+      aria-sort={sorted && view.sort === sorts[0] ? (view.order === 'asc' ? 'ascending' : 'descending') : undefined}
+    >
+      {sorts.length === 1 && !filters.length ? (
+        <button type="button" className={buttonClass} onClick={() => onSort(sorts[0])} title={t('Sort by {name}', { name: SORT_LABEL[sorts[0]] })}>
+          {content}
+        </button>
+      ) : (
+        <HeaderMenu label={label} buttonClass={buttonClass} button={content}>
+          {(close) => (
+            <ColumnMenu
+              column={column}
+              view={view}
+              facets={facets}
+              meta={meta}
+              onSort={(key) => {
+                onSort(key);
+                close();
+              }}
+              onFilters={onFilters}
+            />
+          )}
+        </HeaderMenu>
+      )}
+    </th>
+  );
+}
+
+/** The menu of a header, in a layer above the page (the table scrolls sideways and would cut it off). */
+function HeaderMenu({
+  label,
+  button,
+  buttonClass,
+  children,
+}: {
+  label: string;
+  button: ReactNode;
+  buttonClass: string;
+  children: (close: () => void) => ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const close = () => {
+    setOpen(false);
+    btn.current?.focus();
+  };
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const r = btn.current?.getBoundingClientRect();
+      if (!r) return;
+      const width = Math.min(288, window.innerWidth - 16);
+      // As high as the window leaves below the header; the menu scrolls inside.
+      setPos({
+        top: r.bottom + 6,
+        left: Math.max(8, Math.min(r.left - 8, window.innerWidth - width - 8)),
+        maxHeight: Math.max(200, window.innerHeight - r.bottom - 18),
+      });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (!btn.current?.contains(target) && !panel.current?.contains(target)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        className={buttonClass}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {button}
+      </button>
+      {open &&
+        pos &&
+        createPortal(
+          <div
+            ref={panel}
+            id={panelId}
+            role="dialog"
+            aria-label={label}
+            style={{ top: pos.top, left: pos.left, maxHeight: pos.maxHeight }}
+            className="fixed z-50 w-72 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-border bg-surface p-2 text-sm font-normal tracking-normal text-fg normal-case shadow-pop"
+          >
+            {children(close)}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/** Sort keys and filters of one column; only values that occur are offered. */
+function ColumnMenu({ column, view, facets, meta, onSort, onFilters }: Omit<ColumnProps, 'label' | 'className'>) {
   const f = view.filters;
-  const small = 'h-8 w-auto max-w-[14rem] py-0 text-xs';
+  const field = 'h-8 w-full py-0 text-xs';
   const byName = <T extends { id: number }>(list: T[], name: (id: number) => string | null) =>
     [...list].map((x) => ({ ...x, name: name(x.id) ?? `#${x.id}` })).sort((a, b) => a.name.localeCompare(b.name));
   const score = (key: 'scoreMin' | 'scoreMax', value: string) => {
     const n = value === '' ? undefined : Math.min(100, Math.max(0, Math.round(Number(value))));
     onFilters({ [key]: n === undefined || Number.isNaN(n) ? undefined : n });
   };
+  const labelled = (label: string, control: ReactNode) => (
+    <label className="block space-y-1">
+      <span className="text-xs text-muted">{label}</span>
+      {control}
+    </label>
+  );
+  const filters: ReactNode[] = [];
+  if (column === 'title') {
+    if (facets?.correspondents.length)
+      filters.push(
+        labelled(
+          t('Correspondent'),
+          <Select className={field} value={f.correspondent ?? ''} onChange={(e) => onFilters({ correspondent: e.target.value || undefined })}>
+            <option value="">{t('All')}</option>
+            {byName(facets.correspondents, meta.correspondentName).map((c) => (
+              <option key={c.id} value={c.id}>{`${c.name} (${formatNumber(c.count)})`}</option>
+            ))}
+          </Select>,
+        ),
+      );
+    if (facets?.documentTypes.length)
+      filters.push(
+        labelled(
+          t('Document type'),
+          <Select className={field} value={f.documentType ?? ''} onChange={(e) => onFilters({ documentType: e.target.value || undefined })}>
+            <option value="">{t('All')}</option>
+            {byName(facets.documentTypes, meta.documentTypeName).map((d) => (
+              <option key={d.id} value={d.id}>{`${d.name} (${formatNumber(d.count)})`}</option>
+            ))}
+          </Select>,
+        ),
+      );
+    if (facets?.tags.length)
+      filters.push(
+        labelled(
+          t('Tag'),
+          <Select className={field} value={f.tag ?? ''} onChange={(e) => onFilters({ tag: e.target.value || undefined })}>
+            <option value="">{t('All')}</option>
+            {byName(facets.tags, meta.tagName).map((tag) => (
+              <option key={tag.id} value={tag.id}>{`${tag.name} (${formatNumber(tag.count)})`}</option>
+            ))}
+          </Select>,
+        ),
+      );
+  }
+  if (column === 'score')
+    filters.push(
+      <div className="space-y-1">
+        <span className="text-xs text-muted">{t('Score')}</span>
+        <div className="flex items-center gap-2">
+          <Input type="number" min={0} max={100} className="h-8 py-0 text-xs" aria-label={t('Score from')} placeholder="0" value={f.scoreMin ?? ''} onChange={(e) => score('scoreMin', e.target.value)} />
+          -
+          <Input type="number" min={0} max={100} className="h-8 py-0 text-xs" aria-label={t('Score to')} placeholder="100" value={f.scoreMax ?? ''} onChange={(e) => score('scoreMax', e.target.value)} />
+        </div>
+      </div>,
+    );
+  if (column === 'ocr') {
+    filters.push(
+      labelled(
+        t('OCR result'),
+        <Select className={field} value={f.result ?? ''} onChange={(e) => onFilters({ result: (e.target.value || undefined) as OcrResultFilter | undefined })}>
+          <option value="">{t('All')}</option>
+          {OCR_RESULTS.map((r) => (
+            <option key={r} value={r}>
+              {RESULT_LABEL[r]}
+            </option>
+          ))}
+        </Select>,
+      ),
+      labelled(
+        t('Confidence'),
+        <Select className={field} value={f.confidenceBelow ?? ''} onChange={(e) => onFilters({ confidenceBelow: e.target.value ? Number(e.target.value) : undefined })}>
+          <option value="">{t('All')}</option>
+          {CONFIDENCE_STEPS.map((n) => (
+            <option key={n} value={n}>
+              {t('below {n} %', { n })}
+            </option>
+          ))}
+        </Select>,
+      ),
+    );
+    if (facets?.models.length)
+      filters.push(
+        labelled(
+          t('OCR model'),
+          <Select className={field} value={f.model ?? ''} onChange={(e) => onFilters({ model: e.target.value || undefined })}>
+            <option value="">{t('All')}</option>
+            {facets.models.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </Select>,
+        ),
+      );
+    if (facets?.providers.length)
+      filters.push(
+        labelled(
+          t('Device'),
+          <Select className={field} value={f.provider ?? ''} onChange={(e) => onFilters({ provider: e.target.value || undefined })}>
+            <option value="">{t('All')}</option>
+            {facets.providers.map((p) => (
+              <option key={p} value={p}>
+                {deviceLabel(p)}
+              </option>
+            ))}
+          </Select>,
+        ),
+      );
+    filters.push(
+      labelled(
+        t('Searchable PDF'),
+        <Select className={field} value={f.pdf ?? ''} onChange={(e) => onFilters({ pdf: (e.target.value || undefined) as 'yes' | 'no' | undefined })}>
+          <option value="">{t('All')}</option>
+          <option value="yes">{t('yes')}</option>
+          <option value="no">{t('no')}</option>
+        </Select>,
+      ),
+    );
+  }
   return (
-    <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
-      <Select className={small} aria-label={t('Sort by')} value={view.sort} onChange={(e) => onSort(e.target.value as OcrSort)}>
-        {OCR_SORTS.map((key) => (
-          <option key={key} value={key}>
-            {t('Sort: {name}', { name: SORT_LABEL[key] })}
-          </option>
-        ))}
-      </Select>
-      <IconButton label={view.order === 'asc' ? t('Ascending, click for descending') : t('Descending, click for ascending')} onClick={onOrder}>
-        {view.order === 'asc' ? <ArrowUpNarrowWide className="size-4" /> : <ArrowDownWideNarrow className="size-4" />}
-      </IconButton>
-      <span className="mx-1 h-5 w-px bg-border" />
-      <Select
-        className={small}
-        aria-label={t('OCR result')}
-        value={f.result ?? ''}
-        onChange={(e) => onFilters({ result: (e.target.value || undefined) as OcrResultFilter | undefined })}
-      >
-        <option value="">{t('Any OCR result')}</option>
-        {OCR_RESULTS.map((r) => (
-          <option key={r} value={r}>
-            {RESULT_LABEL[r]}
-          </option>
-        ))}
-      </Select>
-      <Select
-        className={small}
-        aria-label={t('Confidence')}
-        value={f.confidenceBelow ?? ''}
-        onChange={(e) => onFilters({ confidenceBelow: e.target.value ? Number(e.target.value) : undefined })}
-      >
-        <option value="">{t('Any confidence')}</option>
-        {CONFIDENCE_STEPS.map((n) => (
-          <option key={n} value={n}>
-            {t('Confidence below {n} %', { n })}
-          </option>
-        ))}
-      </Select>
-      <span className="flex items-center gap-1 text-xs text-muted">
-        {t('Score')}
-        <Input
-          type="number"
-          min={0}
-          max={100}
-          className="h-8 w-16 px-2 py-0 text-xs"
-          aria-label={t('Score from')}
-          placeholder="0"
-          value={f.scoreMin ?? ''}
-          onChange={(e) => score('scoreMin', e.target.value)}
-        />
-        -
-        <Input
-          type="number"
-          min={0}
-          max={100}
-          className="h-8 w-16 px-2 py-0 text-xs"
-          aria-label={t('Score to')}
-          placeholder="100"
-          value={f.scoreMax ?? ''}
-          onChange={(e) => score('scoreMax', e.target.value)}
-        />
-      </span>
-      {Boolean(facets?.correspondents.length) && (
-        <Select className={small} aria-label={t('Correspondent')} value={f.correspondent ?? ''} onChange={(e) => onFilters({ correspondent: e.target.value || undefined })}>
-          <option value="">{t('Any correspondent')}</option>
-          {byName(facets!.correspondents, meta.correspondentName).map((c) => (
-            <option key={c.id} value={c.id}>
-              {`${c.name} (${formatNumber(c.count)})`}
-            </option>
-          ))}
-        </Select>
+    <div>
+      <div className="px-2 pt-1 pb-1 text-[11px] font-semibold tracking-wide text-faint uppercase">{t('Sort by')}</div>
+      <ul>
+        {COLUMN_SORTS[column].map((key) => {
+          const active = view.sort === key;
+          return (
+            <li key={key}>
+              <button
+                type="button"
+                aria-pressed={active}
+                className={cn('flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-surface-2', active && 'font-medium text-accent-text')}
+                onClick={() => onSort(key)}
+              >
+                {SORT_LABEL[key]}
+                {active && (view.order === 'asc' ? <ArrowUp className="size-3.5" /> : <ArrowDown className="size-3.5" />)}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {filters.length > 0 && (
+        <>
+          <div className="mt-1 border-t border-border px-2 pt-2.5 pb-1 text-[11px] font-semibold tracking-wide text-faint uppercase">{t('Filter')}</div>
+          <div className="space-y-2.5 px-2 pb-1.5">
+            {filters.map((node, i) => (
+              <div key={i}>{node}</div>
+            ))}
+          </div>
+        </>
       )}
-      {Boolean(facets?.documentTypes.length) && (
-        <Select className={small} aria-label={t('Document type')} value={f.documentType ?? ''} onChange={(e) => onFilters({ documentType: e.target.value || undefined })}>
-          <option value="">{t('Any document type')}</option>
-          {byName(facets!.documentTypes, meta.documentTypeName).map((d) => (
-            <option key={d.id} value={d.id}>
-              {`${d.name} (${formatNumber(d.count)})`}
-            </option>
-          ))}
-        </Select>
-      )}
-      {Boolean(facets?.tags.length) && (
-        <Select className={small} aria-label={t('Tag')} value={f.tag ?? ''} onChange={(e) => onFilters({ tag: e.target.value || undefined })}>
-          <option value="">{t('Any tag')}</option>
-          {byName(facets!.tags, meta.tagName).map((tag) => (
-            <option key={tag.id} value={tag.id}>
-              {`${tag.name} (${formatNumber(tag.count)})`}
-            </option>
-          ))}
-        </Select>
-      )}
-      {Boolean(facets?.models.length) && (
-        <Select className={small} aria-label={t('OCR model')} value={f.model ?? ''} onChange={(e) => onFilters({ model: e.target.value || undefined })}>
-          <option value="">{t('Any OCR model')}</option>
-          {facets!.models.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </Select>
-      )}
-      {Boolean(facets?.providers.length) && (
-        <Select className={small} aria-label={t('Device')} value={f.provider ?? ''} onChange={(e) => onFilters({ provider: e.target.value || undefined })}>
-          <option value="">{t('Any device')}</option>
-          {facets!.providers.map((p) => (
-            <option key={p} value={p}>
-              {deviceLabel(p)}
-            </option>
-          ))}
-        </Select>
-      )}
-      <Select
-        className={small}
-        aria-label={t('Searchable PDF')}
-        value={f.pdf ?? ''}
-        onChange={(e) => onFilters({ pdf: (e.target.value || undefined) as 'yes' | 'no' | undefined })}
-      >
-        <option value="">{t('Searchable PDF: any')}</option>
-        <option value="yes">{t('Searchable PDF')}</option>
-        <option value="no">{t('No searchable PDF')}</option>
-      </Select>
-      {activeFilters(f) > 0 && (
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={<FilterX className="size-3.5" />}
-          onClick={() =>
-            onFilters({
-              result: undefined,
-              confidenceBelow: undefined,
-              scoreMin: undefined,
-              scoreMax: undefined,
-              provider: undefined,
-              model: undefined,
-              pdf: undefined,
-              correspondent: undefined,
-              documentType: undefined,
-              tag: undefined,
-            })
-          }
-        >
+    </div>
+  );
+}
+
+/** The active filters as chips (#1124): what the list is narrowed to, each one removable. */
+function FilterChips({
+  filters,
+  meta,
+  onFilters,
+}: {
+  filters: OcrListFilters;
+  meta: MetadataLookup;
+  onFilters: (patch: Partial<OcrListFilters>) => void;
+}) {
+  const chips: { key: string; label: string; clear: Partial<OcrListFilters> }[] = [];
+  const name = (ids: string | undefined, lookup: (id: number) => string | null) =>
+    (ids ?? '')
+      .split(',')
+      .filter(Boolean)
+      .map((id) => lookup(Number(id)) ?? `#${id}`)
+      .join(', ');
+  if (filters.correspondent)
+    chips.push({ key: 'correspondent', label: `${t('Correspondent')}: ${name(filters.correspondent, meta.correspondentName)}`, clear: { correspondent: undefined } });
+  if (filters.documentType)
+    chips.push({ key: 'documentType', label: `${t('Document type')}: ${name(filters.documentType, meta.documentTypeName)}`, clear: { documentType: undefined } });
+  if (filters.tag) chips.push({ key: 'tag', label: `${t('Tag')}: ${name(filters.tag, meta.tagName)}`, clear: { tag: undefined } });
+  if (filters.scoreMin !== undefined || filters.scoreMax !== undefined)
+    chips.push({ key: 'score', label: `${t('Score')}: ${filters.scoreMin ?? 0}-${filters.scoreMax ?? 100}`, clear: { scoreMin: undefined, scoreMax: undefined } });
+  if (filters.result) chips.push({ key: 'result', label: `${t('OCR result')}: ${RESULT_LABEL[filters.result]}`, clear: { result: undefined } });
+  if (filters.confidenceBelow !== undefined)
+    chips.push({ key: 'confidence', label: `${t('Confidence')}: ${t('below {n} %', { n: filters.confidenceBelow })}`, clear: { confidenceBelow: undefined } });
+  if (filters.model) chips.push({ key: 'model', label: `${t('OCR model')}: ${filters.model}`, clear: { model: undefined } });
+  if (filters.provider) chips.push({ key: 'provider', label: `${t('Device')}: ${deviceLabel(filters.provider)}`, clear: { provider: undefined } });
+  if (filters.pdf) chips.push({ key: 'pdf', label: `${t('Searchable PDF')}: ${filters.pdf === 'yes' ? t('yes') : t('no')}`, clear: { pdf: undefined } });
+  if (!chips.length) return null;
+  const all = Object.assign({}, ...chips.map((c) => c.clear)) as Partial<OcrListFilters>;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 border-t border-border px-4 py-2.5">
+      {chips.map((c) => (
+        <span key={c.key} className="inline-flex items-center gap-1 rounded-full bg-accent-soft py-0.5 pr-1 pl-2.5 text-xs text-accent-text">
+          {c.label}
+          <button
+            type="button"
+            className="rounded-full p-0.5 hover:bg-accent/15"
+            aria-label={t('Remove filter {name}', { name: c.label })}
+            onClick={() => onFilters(c.clear)}
+          >
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+      {chips.length > 1 && (
+        <button type="button" className="ml-1 text-xs text-muted hover:text-fg hover:underline" onClick={() => onFilters(all)}>
           {t('Reset filters')}
-        </Button>
+        </button>
       )}
     </div>
   );
@@ -576,6 +755,7 @@ export default function OcrPage() {
     setView({ filters: next });
     setPage(1);
   };
+  const columnProps = { view, facets: list.data?.facets, meta, onSort: sortBy, onFilters: setFilters };
 
   const s = status.data;
   // What reads the documents, for the texts "… with {engine}".
@@ -816,14 +996,7 @@ export default function OcrPage() {
             />
           </div>
         </div>
-        <FilterBar
-          view={view}
-          facets={list.data?.facets}
-          meta={meta}
-          onSort={sortBy}
-          onOrder={() => (setView({ order: order === 'asc' ? 'desc' : 'asc' }), setPage(1))}
-          onFilters={setFilters}
-        />
+        <FilterChips filters={filters} meta={meta} onFilters={setFilters} />
 
         {selected.size > 0 && (
           <div className="animate-pop fixed inset-x-0 bottom-5 z-30 mx-auto flex w-fit max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-full border border-border bg-surface/90 py-2 pr-2 pl-5 text-sm shadow-pop backdrop-blur-xl lg:ml-[calc(50%+126px)] lg:-translate-x-1/2">
@@ -870,18 +1043,10 @@ export default function OcrPage() {
                     }}
                   />
                 </th>
-                <SortHeader sortKey="id" view={view} onSort={sortBy} className="w-20">
-                  ID
-                </SortHeader>
-                <SortHeader sortKey="title" view={view} onSort={sortBy}>
-                  {t('Title')}
-                </SortHeader>
-                <SortHeader sortKey="score" view={view} onSort={sortBy}>
-                  {t('Text quality')}
-                </SortHeader>
-                <SortHeader sortKey="ocr" view={view} onSort={sortBy}>
-                  OCR
-                </SortHeader>
+                <ColumnHeader column="id" label="ID" className="w-20" {...columnProps} />
+                <ColumnHeader column="title" label={t('Title')} {...columnProps} />
+                <ColumnHeader column="score" label={t('Text quality')} {...columnProps} />
+                <ColumnHeader column="ocr" label="OCR" {...columnProps} />
                 <th className="w-36 px-3 py-2.5 text-right font-medium">{t('Actions')}</th>
               </tr>
             </thead>

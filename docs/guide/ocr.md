@@ -20,8 +20,12 @@ The OCR text replaces the text in Paperless only when its text-quality score is 
 
 *OCR* lists every document with the quality of its text. The tabs (*Needs OCR*, *No text*, *Poor*, *Fair*, *Good*, *OCR done*, *Failed*, *All*) split the list; inside a tab:
 
-- **Sort:** a click on a column header (ID, title, text quality, OCR) sorts by it, a second click turns the order round. The sort selection has more: document date, pages, date of the OCR run, improvement by OCR (score after minus score before), confidence, characters found and duration. Each starts with what needs a look first: the worst text, the oldest document, the biggest gain, the least confidence. Documents without the value (not read yet) come last.
-- **Filter:** by OCR result (*Text replaced*, *Original kept*, *Failed*, *Reverted*, *Not read yet*), confidence below a value, a score range, correspondent, document type, tag, OCR model, device (CPU, CUDA …) and searchable PDF. A click on a correspondent, type or tag in the list filters by it. With filters, the tabs count only the documents that match them.
+- **The column headers sort and filter**, as a spreadsheet does. *ID* sorts at once (a second click turns the order round); *Title*, *Text quality* and *OCR* open a small menu with what the column sorts and filters by:
+  - *Title*: sort by title, document date or pages; filter by correspondent, document type and tag.
+  - *Text quality*: sort by score; filter by a score range.
+  - *OCR*: sort by the date of the OCR run, improvement by OCR (score after minus score before), confidence, characters found or duration; filter by OCR result (*Text replaced*, *Original kept*, *Failed*, *Reverted*, *Not read yet*), confidence below a value, OCR model, device (CPU, CUDA …) and searchable PDF.
+- Each sort starts with what needs a look first: the worst text, the oldest document, the biggest gain, the least confidence. Documents without the value (not read yet) come last. The arrow in a header shows the sort, the funnel a filter of that column.
+- Active filters are shown as chips above the list, each with × to remove it. A click on a correspondent, type or tag in the list filters by it. With filters, the tabs count only the documents that match them.
 - Tab, sort, filters and page size are remembered in the browser.
 - **All at once:** tick all documents on the page, then *Select all N* to run OCR for everything the list shows with its filters, for example all *Original kept* again after switching to another model (at most 5,000 per run).
 - The OCR model (e.g. *PP-OCRv6 small*, or the vision model) is stored with each new result; older results show none.
