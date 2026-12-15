@@ -22,6 +22,9 @@ export interface WiredServices {
   engine?: ProcessingEngine;
 }
 
+/** Fields of a change that the OCR page shows and filters by (a move to another library changes the ids). */
+const META_FIELDS = new Set(['tags', 'correspondent', 'document_type', 'library_id']);
+
 /** Subscribe the services to document events. Returns the unsubscribe function. */
 export function wireDocumentEvents(ctx: AppContext, { rag, ocr, engine }: WiredServices): () => void {
   ocr.onTextChanged = (id) => rag.invalidate(id);
@@ -71,6 +74,8 @@ export function wireDocumentEvents(ctx: AppContext, { rag, ocr, engine }: WiredS
       case 'document.updated':
         // AI changes are indexed when the queue is idle; user and workflow changes right away.
         if (e.origin.actor !== 'ai') rag.requestSync();
+        // The OCR page filters by correspondent, type and tags (#1124).
+        if (e.fields.some((f) => META_FIELDS.has(f))) ocr.refreshMetadata(e.id);
         break;
       default:
         break;

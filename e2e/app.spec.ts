@@ -396,6 +396,25 @@ test('OCR page finds documents with poor text, reads them and the AI renames the
   await page.getByRole('tab', { name: /OCR done/ }).click();
   await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 
+  // Sort by a column and filter by the OCR result (#1124); tab, sort and filter are remembered.
+  const titleHeader = page.getByRole('columnheader', { name: /Title/ });
+  await titleHeader.getByRole('button').click();
+  await expect(titleHeader).toHaveAttribute('aria-sort', 'ascending');
+  await titleHeader.getByRole('button').click();
+  await expect(titleHeader).toHaveAttribute('aria-sort', 'descending');
+  const result = page.getByLabel('OCR result', { exact: true });
+  await result.selectOption('replaced');
+  await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
+  await result.selectOption('kept');
+  await expect(page.getByText('No documents in this view')).toBeVisible();
+  await expect(page.getByRole('tab', { name: /OCR done 0/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('OCR result', { exact: true })).toHaveValue('kept');
+  await expect(page.getByRole('tab', { name: /OCR done/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('columnheader', { name: /Title/ })).toHaveAttribute('aria-sort', 'descending');
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
+
   await page.getByRole('button', { name: 'Show text' }).first().click();
   const dialog = page.getByRole('dialog');
   // Side by side: the text before the OCR and the OCR result that is in Paperless now.

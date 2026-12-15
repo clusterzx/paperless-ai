@@ -9,7 +9,7 @@ import type { OcrStatus } from '../../shared/api.js';
 import { effectiveOcrModel, OCR_QUALITY_PRESETS, type OcrModelChoice, type OcrRelease } from '../../shared/ocr.js';
 import type { AppConfig } from '../config/schema.js';
 import type { AppContext } from '../context.js';
-import type { OcrAssessment } from '../db/ocrRepo.js';
+import type { OcrAssessment, OcrDocumentMeta } from '../db/ocrRepo.js';
 import { logger } from '../logger.js';
 import type { ArchiveDocument } from '../backend/types.js';
 import { describeError } from '../util/http.js';
@@ -25,6 +25,11 @@ import { sharedOllamaContext, VisionOcrEngine } from './vision.js';
 import { VisionPageStore } from './visionPages.js';
 
 const log = logger.child({ module: 'ocr' });
+
+/** Correspondent, type and tags of a document for the OCR page. */
+function metaOf(doc: Pick<ArchiveDocument, 'correspondent' | 'document_type' | 'tags'>): Omit<OcrDocumentMeta, 'id'> {
+  return { correspondent: doc.correspondent ?? null, documentType: doc.document_type ?? null, tags: doc.tags ?? [] };
+}
 
 /** Text written by the OCR. */
 const OCR_ORIGIN = { actor: 'system', ref: 'ocr' } as const;
@@ -58,6 +63,9 @@ export class OcrService {
   private active: { documentId: number | null; title: string | null; page: number; pages: number } | null = null;
   private assessing: Promise<void> | null = null;
   private assessProgress = { done: 0, total: 0 };
+  /** Documents whose correspondent, type or tags Paperless-AI changed: read again in one request (#1124). */
+  private metaPending = new Set<number>();
+  private metaTimer: NodeJS.Timeout | null = null;
   private assessError: string | null = null;
   /** Called when a document's text changed (the search index has to be updated). */
   onTextChanged: ((documentId: number) => void) | null = null;
@@ -160,6 +168,8 @@ export class OcrService {
   }
 
   async stop(): Promise<void> {
+    if (this.metaTimer) clearTimeout(this.metaTimer);
+    this.metaTimer = null;
     for (const w of this.watching) w.abort();
     await this.disposeEngine();
   }
@@ -176,9 +186,43 @@ export class OcrService {
       created: (doc.created_date ?? doc.created ?? null)?.slice(0, 10) ?? null,
       pages: doc.page_count ?? null,
       quality,
+      ...metaOf(doc),
     };
     this.ctx.repos.ocr.saveAssessments([a]);
     return a;
+  }
+
+  /**
+   * Paperless-AI changed the correspondent, type or tags of a document (bulk edit, document page,
+   * review): the OCR page shows and filters by the new ones. Collected for a moment and read in one
+   * request (#1124). Changes made in Paperless-ngx itself come with the next assessment.
+   */
+  refreshMetadata(id: number): void {
+    this.metaPending.add(id);
+    this.metaTimer ??= setTimeout(() => void this.flushMetadata(), 1500);
+    this.metaTimer.unref?.();
+  }
+
+  async flushMetadata(): Promise<void> {
+    if (this.metaTimer) clearTimeout(this.metaTimer);
+    this.metaTimer = null;
+    const pending = [...this.metaPending];
+    this.metaPending.clear();
+    try {
+      // Only documents the OCR page lists; the others get theirs with their first assessment.
+      const known = this.ctx.repos.ocr.assessedVersions();
+      const ids = pending.filter((id) => known.has(id));
+      for (let i = 0; i < ids.length; i += ASSESS_BATCH) {
+        const docs = await this.ctx.backend().listDocuments({
+          ids: ids.slice(i, i + ASSESS_BATCH),
+          fields: ['id', 'correspondent', 'document_type', 'tags'],
+          pageSize: ASSESS_BATCH,
+        });
+        this.ctx.repos.ocr.updateMeta(docs.map((d) => ({ id: d.id, ...metaOf(d) })));
+      }
+    } catch (err) {
+      log.debug(`Could not read the metadata of ${pending.length} document(s) for the OCR page: ${describeError(err)}`);
+    }
   }
 
   /** OCR text stored for exactly this version of the document (not written back, not reverted). */
@@ -255,6 +299,8 @@ export class OcrService {
         totalPages: result.totalPages,
         meanScore: result.meanScore,
         provider: result.provider,
+        // What read it (#1124): the vision model, or the PaddleOCR model really used.
+        model: this.cfg.engine === 'vision' ? this.cfg.vision.model.trim() || null : this.model().label,
         durationMs: result.durationMs,
         sourceModified: doc.modified ?? null,
         scoreBefore: before.score,
@@ -512,12 +558,16 @@ export class OcrService {
     const client = this.ctx.backend();
     const repo = this.ctx.repos.ocr;
     const docs = await client.listDocuments({
-      fields: ['id', 'title', 'modified', 'created', 'page_count'],
+      fields: ['id', 'title', 'modified', 'created', 'page_count', 'correspondent', 'document_type', 'tags'],
       ordering: '-added',
       pageSize: 1000,
     });
     const known = repo.assessedVersions();
     const todo = docs.filter((d) => full || !known.has(d.id) || known.get(d.id) !== (d.modified ?? null));
+    // Correspondent, type and tags come with the list anyway: kept up to date for every document,
+    // also those whose text is not read again (#1124).
+    const todoIds = new Set(todo.map((d) => d.id));
+    repo.updateMeta(docs.filter((d) => !todoIds.has(d.id) && known.has(d.id)).map((d) => ({ id: d.id, ...metaOf(d) })));
     this.assessProgress = { done: 0, total: todo.length };
     for (let i = 0; i < todo.length; i += ASSESS_BATCH) {
       const batch = todo.slice(i, i + ASSESS_BATCH);
@@ -535,6 +585,7 @@ export class OcrService {
           created: (d.created_date ?? d.created ?? null)?.slice(0, 10) ?? null,
           pages: d.page_count ?? null,
           quality: assessText(byId.get(d.id), d.page_count, this.cfg.poorBelow),
+          ...metaOf(d),
         })),
       );
       this.assessProgress.done = Math.min(todo.length, i + batch.length);

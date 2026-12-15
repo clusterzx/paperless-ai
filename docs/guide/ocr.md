@@ -16,6 +16,18 @@ The OCR text replaces the text in Paperless only when its text-quality score is 
 - **GPU memory:** on the GPU the OCR models are unloaded after each document (*Unload the OCR models: Automatic*), so a local model (Ollama, llama.cpp …) on the same GPU gets all of the memory back. Without such a model choose *After 10 idle minutes*.
 - **Models** are stored in `data/models/paddleocr` and downloaded once, pinned to a fixed version; behind a proxy or offline set `HF_ENDPOINT` to a Hugging Face mirror. ONNX Runtime telemetry is switched off.
 
+## The OCR page
+
+*OCR* lists every document with the quality of its text. The tabs (*Needs OCR*, *No text*, *Poor*, *Fair*, *Good*, *OCR done*, *Failed*, *All*) split the list; inside a tab:
+
+- **Sort:** a click on a column header (ID, title, text quality, OCR) sorts by it, a second click turns the order round. The sort selection has more: document date, pages, date of the OCR run, improvement by OCR (score after minus score before), confidence, characters found and duration. Each starts with what needs a look first: the worst text, the oldest document, the biggest gain, the least confidence. Documents without the value (not read yet) come last.
+- **Filter:** by OCR result (*Text replaced*, *Original kept*, *Failed*, *Reverted*, *Not read yet*), confidence below a value, a score range, correspondent, document type, tag, OCR model, device (CPU, CUDA …) and searchable PDF. A click on a correspondent, type or tag in the list filters by it. With filters, the tabs count only the documents that match them.
+- Tab, sort, filters and page size are remembered in the browser.
+- **All at once:** tick all documents on the page, then *Select all N* to run OCR for everything the list shows with its filters, for example all *Original kept* again after switching to another model (at most 5,000 per run).
+- The OCR model (e.g. *PP-OCRv6 small*, or the vision model) is stored with each new result; older results show none.
+- Correspondent, type and tags come from the archive with the check of the text quality: when the page is opened and the last check is older than 6 hours, or with *Re-check text quality*. Changes made in Paperless-AI (analysis, bulk edit, document page) show at once, changes made in Paperless-ngx with the next check.
+- **API:** `GET /api/ocr/documents` takes `sort` (`score`, `id`, `title`, `created`, `pages`, `ocr`, `improvement`, `confidence`, `chars`, `duration`), `order` (`asc`, `desc`) and the filters `result` (`replaced`, `kept`, `failed`, `reverted`, `none`), `confidenceBelow` (percent), `scoreMin`, `scoreMax`, `provider`, `model`, `pdf` (`yes`, `no`), `correspondent`, `documentType` and `tag` (ids, comma-separated). The answer has `facets` (the values that occur) and, with filters, `filteredCounts` per tab. `POST /api/ocr/run` with `{"query": {…}}` reads all documents that match the same tab, search and filters.
+
 ## Vision models (Ollama, OpenAI-compatible)
 
 Instead of PaddleOCR, a vision language model on another server can read the documents: *Settings → OCR → Engine → Vision model*. That helps when Paperless-AI runs on a small machine and a stronger one serves models, and with scans PaddleOCR reads poorly (old fonts, bad copies).

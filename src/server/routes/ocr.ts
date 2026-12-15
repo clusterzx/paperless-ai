@@ -2,10 +2,11 @@ import { canEdit, readableLibraries, type AccessScope } from '../access/scope.js
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { OCR_RESULTS, OCR_SORTS } from '../../shared/api.js';
 import type { OcrDocumentItem, OcrDocumentText, OcrFilter, OcrListResponse, OcrStatus } from '../../shared/api.js';
 import type { Services } from '../http/app.js';
 import { HttpProblem } from '../http/helpers.js';
-import { resultInfo } from '../db/ocrRepo.js';
+import { hasOcrFilters, resultInfo } from '../db/ocrRepo.js';
 import { assessText } from '../ocr/quality.js';
 import { logger } from '../logger.js';
 
@@ -14,6 +15,28 @@ const log = logger.child({ module: 'ocr' });
 const FILTERS = ['all', 'needs', 'missing', 'poor', 'fair', 'good', 'done', 'failed'] as const satisfies readonly OcrFilter[];
 /** Upper limit of documents queued by one request. */
 const MAX_BATCH = 5000;
+
+/** Ids, comma-separated. */
+const idsParam = z
+  .string()
+  .max(2000)
+  .regex(/^\d+(,\d+)*$/, 'Comma-separated ids')
+  .optional();
+/** The filters of the list (#1124), also for "OCR all N that match". */
+const listFilters = z.object({
+  filter: z.enum(FILTERS).default('all'),
+  search: z.string().max(200).optional(),
+  result: z.enum(OCR_RESULTS).optional(),
+  confidenceBelow: z.coerce.number().min(0).max(100).optional(),
+  scoreMin: z.coerce.number().int().min(0).max(100).optional(),
+  scoreMax: z.coerce.number().int().min(0).max(100).optional(),
+  provider: z.string().max(200).optional(),
+  model: z.string().max(200).optional(),
+  pdf: z.enum(['yes', 'no']).optional(),
+  correspondent: idsParam,
+  documentType: idsParam,
+  tag: idsParam,
+});
 
 export const ocrRoutes =
   ({ ctx, engine, ocr }: Services): FastifyPluginAsync =>
@@ -66,12 +89,10 @@ export const ocrRoutes =
       '/api/ocr/documents',
       {
         schema: {
-          querystring: z.object({
-            filter: z.enum(FILTERS).default('all'),
-            search: z.string().max(200).optional(),
+          querystring: listFilters.extend({
             page: z.coerce.number().int().min(1).default(1),
             pageSize: z.coerce.number().int().min(1).max(200).default(50),
-            sort: z.enum(['score', 'id', 'title', 'ocr']).default('score'),
+            sort: z.enum(OCR_SORTS).default('score'),
             order: z.enum(['asc', 'desc']).optional(),
           }),
         },
@@ -88,6 +109,9 @@ export const ocrRoutes =
           url: ctx.documentLink(a.id),
           created: a.created,
           pages: a.pages,
+          correspondent: a.correspondent ?? null,
+          documentType: a.documentType ?? null,
+          tags: a.tags ?? [],
           quality: a.quality,
           ocr: resultInfo(a.result),
           job:
@@ -99,7 +123,16 @@ export const ocrRoutes =
                   ? { state: 'queued' }
                   : null,
         }));
-        return { items, total: list.total, page: list.page, pageSize: list.pageSize, counts: ctx.repos.ocr.counts(libs) };
+        const filtered = hasOcrFilters(req.query);
+        return {
+          items,
+          total: list.total,
+          page: list.page,
+          pageSize: list.pageSize,
+          counts: ctx.repos.ocr.counts(libs),
+          filteredCounts: filtered ? ctx.repos.ocr.counts(libs, req.query) : null,
+          facets: ctx.repos.ocr.facets(libs),
+        };
       },
     );
 
@@ -122,13 +155,21 @@ export const ocrRoutes =
           body: z.object({
             ids: z.array(z.number().int().positive()).max(MAX_BATCH).optional(),
             filter: z.enum(FILTERS).optional(),
+            /** All documents of the list with these filters (tab, search and filters as in GET /api/ocr/documents). */
+            query: listFilters.partial({ filter: true }).optional(),
             analyze: z.boolean().optional(),
           }),
         },
       },
       async (req) => {
         await requireOcr();
-        const ids = req.body.ids ?? (req.body.filter ? ctx.repos.ocr.ids(req.body.filter, MAX_BATCH) : []);
+        const ids =
+          req.body.ids ??
+          (req.body.query
+            ? ctx.repos.ocr.ids(req.body.query, MAX_BATCH, readableLibraries(req.access!))
+            : req.body.filter
+              ? ctx.repos.ocr.ids(req.body.filter, MAX_BATCH, readableLibraries(req.access!))
+              : []);
         let queued = 0;
         for (const id of ids) {
           engine.enqueue(id, { source: 'ocr', force: true, ocr: true, ...(req.body.analyze === false && { analyze: false }) });

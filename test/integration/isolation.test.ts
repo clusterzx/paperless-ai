@@ -10,6 +10,7 @@ import { makePdf } from '../helpers/pdf.js';
 import { hashPassword, issueSession, SESSION_COOKIE } from '../../src/server/auth.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
+import type { OcrListResponse } from '../../src/shared/api.js';
 
 /** Appears only in the documents of the library the member cannot read. */
 const MARKER = 'quokka';
@@ -63,6 +64,27 @@ describe('library isolation', () => {
     expect(leaks(search.body)).toBe(true);
     expect((await h.inject({ method: 'GET', url: '/api/history', headers: { cookie: admin } })).body.toLowerCase()).toContain(MARKER);
     expect((await h.inject({ method: 'GET', url: '/api/calendar', headers: { cookie: admin } })).body.toLowerCase()).toContain(MARKER);
+  });
+
+  it('the OCR page shows and offers the member only documents and metadata of its library (#1124)', async () => {
+    await h.ocr.assessArchive({ full: true });
+    const list = async (cookie: string, query = '') =>
+      (await h.inject({ method: 'GET', url: `/api/ocr/documents?filter=all${query}`, headers: { cookie } })).json() as OcrListResponse;
+    const forAdmin = await list(admin);
+    const theirs = forAdmin.items.find((i) => i.id === foreign)!;
+    // Not vacuous: the foreign document has a correspondent and tags.
+    expect(theirs.correspondent).not.toBeNull();
+    expect(theirs.tags.length).toBeGreaterThan(0);
+    const forMember = await list(member);
+    expect(forMember.items.map((i) => i.id)).toEqual([own]);
+    expect(forMember.facets.correspondents.map((c) => c.id)).not.toContain(theirs.correspondent);
+    expect(forMember.facets.tags.map((t) => t.id)).not.toEqual(expect.arrayContaining(theirs.tags));
+    expect(forMember.facets.tags.length).toBeGreaterThan(0);
+    // Filtering by the foreign tag finds nothing for the member, also in the counts.
+    const filtered = await list(member, `&tag=${theirs.tags[0]}`);
+    expect(filtered.items).toEqual([]);
+    expect(filtered.filteredCounts?.all).toBe(0);
+    expect(filtered.counts.all).toBe(1);
   });
 
   it('no GET route shows the member anything of the other library', async () => {
