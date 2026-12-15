@@ -70,6 +70,29 @@ describe('history', () => {
     expect(filters.tags.map((t: { name: string }) => t.name)).toContain('Energy');
   });
 
+  it('filters by a correspondent name of several hundred characters (#1125)', async () => {
+    // As 3.x wrote them for one PDF with invoices of many shops (kept in entries imported from 3.x).
+    const long = Array.from({ length: 14 }, (_, i) => `Musterladen Nummer ${i + 1} Gesellschaft für Bürobedarf GmbH & Co. KG`).join(', ');
+    const tooLong = 'x'.repeat(2001);
+    const entry = (documentId: number, correspondent: string) =>
+      h.ctx.repos.history.add({ documentId, source: 'legacy', title: `Legacy ${documentId}`, correspondent, documentType: null, tags: [], before: {}, after: {} });
+    entry(50, long);
+    entry(51, tooLong);
+    try {
+      expect(long.length).toBeGreaterThan(800);
+      const filtered = await h.inject({ method: 'GET', url: `/api/history?correspondent=${encodeURIComponent(long)}`, headers: auth });
+      expect(filtered.statusCode, filtered.body).toBe(200);
+      expect(filtered.json().items.map((i: { documentId: number }) => i.documentId)).toEqual([50]);
+      // The filters offer only names the filter takes.
+      const filters = (await h.inject({ method: 'GET', url: '/api/history/filters', headers: auth })).json();
+      expect(filters.correspondents).toContain(long);
+      expect(filters.correspondents).not.toContain(tooLong);
+      expect((await h.inject({ method: 'GET', url: `/api/history?correspondent=${tooLong}`, headers: auth })).statusCode).toBe(400);
+    } finally {
+      h.ctx.repos.history.deleteForDocuments([50, 51]);
+    }
+  });
+
   it('reverts the AI changes and does not process the document again', async () => {
     const res = await h.inject({ method: 'POST', url: '/api/history/revert', headers: auth, payload: { documentIds: [1, 999] } });
     expect(res.json().results).toEqual([

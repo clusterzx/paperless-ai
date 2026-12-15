@@ -6,6 +6,7 @@ import type { ArchiveStatus, DashboardData, HistoryPage, UsageStats } from '../.
 import type { Services } from '../http/app.js';
 import { badRequest, documentIdFrom, HttpProblem } from '../http/helpers.js';
 import { revertDocument } from '../processing/applier.js';
+import { HISTORY_CORRESPONDENT_MAX } from '../db/repos.js';
 import { describeError } from '../util/http.js';
 import { logger } from '../logger.js';
 
@@ -248,7 +249,8 @@ export const processingRoutes =
       pageSize: z.coerce.number().int().min(1).max(500).default(25),
       search: z.string().max(200).optional(),
       tag: z.coerce.number().int().optional(),
-      correspondent: z.string().max(200).optional(),
+      // As long as the names the filter offers (#1125): compared as a whole, as a query parameter.
+      correspondent: z.string().max(HISTORY_CORRESPONDENT_MAX).optional(),
       source: z.string().max(50).optional(),
       documentId: z.coerce.number().int().optional(),
       sort: z.enum(['createdAt', 'documentId', 'title', 'correspondent']).default('createdAt'),

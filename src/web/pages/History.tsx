@@ -293,8 +293,11 @@ export default function HistoryPage() {
             aria-label={t('Correspondent')}
           >
             <option value="">{t('All correspondents')}</option>
+            {/* Long names (several shops in one 3.x entry, #1125) shortened; the whole name is filtered by. */}
             {filters.data?.correspondents.map((c) => (
-              <option key={c}>{c}</option>
+              <option key={c} value={c} title={c.length > 80 ? c : undefined}>
+                {c.length > 80 ? `${c.slice(0, 79).trimEnd()}…` : c}
+              </option>
             ))}
           </Select>
           <div className="px-2">

@@ -426,6 +426,13 @@ interface HistoryRow {
   prompt_name: string | null;
 }
 
+/**
+ * Longest correspondent name the history can be filtered by (#1125). Entries imported from 3.x can
+ * hold names of several hundred characters. Kept well below Node's 16 KB header limit, also when
+ * every character is percent-encoded in the URL (up to 6 bytes for a German umlaut).
+ */
+export const HISTORY_CORRESPONDENT_MAX = 2000;
+
 const HISTORY_SORT: Record<string, string> = {
   createdAt: 'created_at',
   documentId: 'document_id',
@@ -576,7 +583,10 @@ export class HistoryRepo {
     const l = libsCond('document_id', libs);
     return (
       this.db
-        .prepare(`SELECT DISTINCT correspondent FROM history WHERE correspondent IS NOT NULL AND correspondent != ''${l.sql} ORDER BY correspondent COLLATE NOCASE`)
+        // Only names the filter takes (#1125).
+        .prepare(
+          `SELECT DISTINCT correspondent FROM history WHERE correspondent IS NOT NULL AND correspondent != '' AND length(correspondent) <= ${HISTORY_CORRESPONDENT_MAX}${l.sql} ORDER BY correspondent COLLATE NOCASE`,
+        )
         .all(...l.params) as { correspondent: string }[]
     ).map((r) => r.correspondent);
   }
