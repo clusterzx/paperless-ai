@@ -130,14 +130,15 @@ export function FolderViewCard({
               label={t('Template')}
               hint={
                 <>
-                  {t('As Paperless-ngx (PAPERLESS_FILENAME_FORMAT): “/” makes folders, the extension is added. Placeholders:')}{' '}
-                  {VARIABLES.map((v, i) => (
-                    <span key={v}>
-                      {i > 0 && ', '}
-                      <code>{`{{ ${v} }}`}</code>
-                    </span>
-                  ))}
-                  , <code>{"{{ custom_fields | get_cf_value('Name') }}"}</code>.
+                  {t('As Paperless-ngx (PAPERLESS_FILENAME_FORMAT): “/” makes folders, the extension is added. Placeholders:')}
+                  {/* One chip per placeholder: never broken inside the braces. */}
+                  <span className="mt-1.5 flex flex-wrap gap-1">
+                    {[...VARIABLES.map((v) => `{{ ${v} }}`), "{{ custom_fields | get_cf_value('Name') }}"].map((p) => (
+                      <code key={p} className="rounded-md bg-surface-3 px-1.5 py-0.5 font-mono text-[11.5px] leading-snug whitespace-nowrap">
+                        {p}
+                      </code>
+                    ))}
+                  </span>
                 </>
               }
               locked={locked['archive.builtin.folderView.template']}
@@ -216,7 +217,7 @@ function StoragePaths() {
           <div className="text-sm font-medium">{t('Storage paths')}</div>
           <div className="text-xs text-muted">
             {t(
-              'A template of their own for some documents – e.g. “Taxes/{year}/{title}”. Set them on the document page or with a workflow.',
+              'Optional: a template of their own for some documents, e.g. “Taxes/{year}/{title}”. All others follow the template above. Set them on the document page, for several documents in the document list (selection bar) or with a workflow.',
               {
                 year: '{{ created_year }}',
                 title: '{{ title }}',

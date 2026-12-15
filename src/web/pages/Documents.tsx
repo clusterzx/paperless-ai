@@ -601,7 +601,8 @@ function StoragePathModal({
       >
         <Alert tone="info">
           {t(
-            'There are no storage paths yet. They belong to the folder view: switch it on in Settings → Archive & connection → Folder view and add storage paths there. Each one puts the files of its documents into folders of its own.',
+            'There are no storage paths yet. Add them in Settings → Archive & connection → Folder view, under “Storage paths” (“Add”; shown while the folder view is switched on). A storage path is an optional template of its own for some documents, e.g. “Taxes/{year}/{title}”; all others follow the template of the folder view.',
+            { year: '{{ created_year }}', title: '{{ title }}' },
           )}
         </Alert>
       </Modal>
