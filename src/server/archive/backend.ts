@@ -976,7 +976,10 @@ export class LocalBackend implements DocumentBackend {
       if (!target || target.deleted_at || !canEdit(scope, p.library_id))
         throw forbidden('You cannot move documents into this library');
       const current = this.toDocuments([row], scope, false)[0];
+      const wantedPath = p.storage_path;
       p = { ...p, ...(await this.remap({ ...current, ...pick(p) }, row.library_id, p.library_id)) };
+      // A storage path given with the move (one of the new library, checked below) is kept; without one, none.
+      if (wantedPath !== undefined) p.storage_path = wantedPath;
       lib = p.library_id!;
     }
     // References must belong to the library of the document.
@@ -1033,13 +1036,14 @@ export class LocalBackend implements DocumentBackend {
           this.names('documentType', [row.document_type_id])[0] ?? null,
           this.names('documentType', [p.document_type])[0] ?? null,
         );
-      if (p.storage_path !== undefined && p.storage_path !== row.storage_path_id) {
+      // Checked again on a move: the same storage path is then one of the old library.
+      if (p.storage_path !== undefined && (p.storage_path !== row.storage_path_id || lib !== row.library_id)) {
         if (
           p.storage_path !== null &&
           !this.db.prepare('SELECT 1 FROM lib_storage_paths WHERE id = ? AND library_id = ?').get(p.storage_path, lib)
         )
           throw new ArchiveError('The storage path belongs to another library', 400, 'invalid_storage_path');
-        set('storage_path_id', p.storage_path, 'storage_path', row.storage_path_id);
+        if (p.storage_path !== row.storage_path_id) set('storage_path_id', p.storage_path, 'storage_path', row.storage_path_id);
       }
       if (p.archive_serial_number !== undefined && p.archive_serial_number !== row.archive_serial_number)
         set('archive_serial_number', p.archive_serial_number, 'archive_serial_number', row.archive_serial_number);
@@ -1436,6 +1440,11 @@ export class LocalBackend implements DocumentBackend {
     }[];
     const users = new Map(this.ctx.repos.users.list().map((u) => [u.id, u.display_name ?? u.username]));
     const libName = (v: unknown) => (typeof v === 'number' ? (this.ctx.repos.libraries.get(v)?.name ?? `#${v}`) : v);
+    // Storage paths are kept by id in the change log (for the undo) and shown by name.
+    const pathNames = new Map(
+      (this.db.prepare('SELECT id, name FROM lib_storage_paths').all() as { id: number; name: string }[]).map((p) => [p.id, p.name]),
+    );
+    const pathName = (v: unknown) => (typeof v === 'number' ? (pathNames.get(v) ?? `#${v}`) : v);
     const titles: Record<string, string> = {
       created: 'Added to the archive',
       updated: 'Changed',
@@ -1488,7 +1497,9 @@ export class LocalBackend implements DocumentBackend {
           details: Object.entries(changes).map(([field, [before, after]]) =>
             field === 'library_id'
               ? { field: 'Library', before: libName(before), after: libName(after) }
-              : { field: FIELD_LABELS[field] ?? field, before, after },
+              : field === 'storage_path'
+                ? { field: FIELD_LABELS[field], before: pathName(before), after: pathName(after) }
+                : { field: FIELD_LABELS[field] ?? field, before, after },
           ),
           // Metadata changes need a field that can be set back; version and trash events always can.
           undo:
@@ -1600,6 +1611,14 @@ export class LocalBackend implements DocumentBackend {
         if (res.id != null) out.push({ field: res.id, value });
       }
       patch.custom_fields = out;
+    }
+    // A storage path that was deleted since then: back to none, the template of the folder view.
+    if (changes.storage_path) {
+      const was = before('storage_path');
+      patch.storage_path =
+        typeof was === 'number' && this.db.prepare('SELECT 1 FROM lib_storage_paths WHERE id = ? AND library_id = ?').get(was, targetLib)
+          ? was
+          : null;
     }
     await this.updateDocument(scope, id, patch, origin);
     markReverted();
@@ -1851,6 +1870,7 @@ const UNDOABLE = new Set([
   'custom_fields',
   'archive_serial_number',
   'library_id',
+  'storage_path',
 ]);
 
 const FIELD_LABELS: Record<string, string> = {

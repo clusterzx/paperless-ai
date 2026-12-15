@@ -11,7 +11,7 @@ import { makePdf } from '../helpers/pdf.js';
 import { hashPassword, issueSession, SESSION_COOKIE } from '../../src/server/auth.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
-import type { FolderViewPreview, FolderViewStatus, StoragePathInfo } from '../../src/shared/api.js';
+import type { ActivityItem, BulkEditResult, FolderViewPreview, FolderViewStatus, StoragePathInfo } from '../../src/shared/api.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -149,5 +149,61 @@ describe('folder view', () => {
     // Moved to another library, the document leaves its storage path behind.
     await h.inject({ method: 'PATCH', url: `/api/documents/${doc}`, headers: { cookie: admin }, payload: { libraryId: other } });
     expect((h.ctx.db.prepare('SELECT storage_path_id FROM lib_documents WHERE id = ?').get(doc) as { storage_path_id: number | null }).storage_path_id).toBeNull();
+  });
+
+  it('sets the storage path of several documents at once, and undoes it (#1122)', async () => {
+    h = await createHarness({ archive: 'builtin' });
+    const cookie = await h.login();
+    const local = h.ctx.archive() as LocalBackend;
+    const main = local.ensureDefaultLibrary();
+    const other = h.ctx.repos.libraries.create('Andere', h.ctx.repos.users.byUsername('admin')!.id, {});
+    const sp = (await h.inject({ method: 'POST', url: '/api/storage-paths', headers: { cookie }, payload: { libraryId: main, name: 'Steuer' } })).json() as StoragePathInfo;
+    const add = async (title: string, libraryId: number) =>
+      (await local.ingest(SYSTEM_SCOPE, { data: makePdf([[title]]), filename: `${title}.pdf` }, 'api', { skipAnalysis: true, title, libraryId })).documentId!;
+    const a = await add('Steuerbescheid', main);
+    const b = await add('Lohnsteuer', main);
+    const c = await add('Vereinsbeitrag', other);
+    const pathOf = (id: number) => (h.ctx.db.prepare('SELECT storage_path_id FROM lib_documents WHERE id = ?').get(id) as { storage_path_id: number | null }).storage_path_id;
+    const bulk = (payload: object) => h.inject({ method: 'POST', url: '/api/documents/bulk', headers: { cookie }, payload });
+
+    // The documents of the storage path's library get it; the one of another library is listed as failed.
+    const res = (await bulk({ ids: [a, b, c], action: 'edit', edit: { storagePath: sp.id } })).json() as BulkEditResult;
+    expect(res).toMatchObject({ ok: 2, failed: [{ id: c, error: expect.stringMatching(/another library/) }] });
+    expect(res.ref).toMatch(/^bulk:/);
+    expect([pathOf(a), pathOf(b), pathOf(c)]).toEqual([sp.id, sp.id, null]);
+    // One reference for the whole bulk edit.
+    const refs = h.ctx.db.prepare(`SELECT DISTINCT ref FROM lib_document_events WHERE document_id IN (?, ?) AND changes LIKE '%"storage_path"%'`).all(a, b) as { ref: string }[];
+    expect(refs).toEqual([{ ref: res.ref }]);
+
+    // The change log names the storage path, and the change can be undone.
+    const activity = (await h.inject({ method: 'GET', url: `/api/documents/${a}/activity`, headers: { cookie } })).json() as ActivityItem[];
+    const change = activity.find((x) => x.kind === 'change' && x.details?.some((d) => d.field === 'Storage path'))!;
+    expect(change.details).toEqual([{ field: 'Storage path', before: null, after: 'Steuer' }]);
+    expect(change.undo).toEqual({ kind: 'event', id: expect.any(Number) });
+    const undo = await h.inject({ method: 'POST', url: `/api/documents/${a}/events/${change.undo!.id}/undo`, headers: { cookie }, payload: {} });
+    expect(undo.statusCode, undo.body).toBe(200);
+    expect(pathOf(a)).toBeNull();
+
+    // null takes it away; an invalid id is refused before anything changes.
+    expect(((await bulk({ ids: [b], action: 'edit', edit: { storagePath: null } })).json() as BulkEditResult).ok).toBe(1);
+    expect(pathOf(b)).toBeNull();
+    expect((await bulk({ ids: [b], action: 'edit', edit: { storagePath: 0 } })).statusCode).toBe(400);
+
+    // Undoing a move to another library brings the storage path back with it.
+    await bulk({ ids: [b], action: 'edit', edit: { storagePath: sp.id } });
+    await bulk({ ids: [b], action: 'edit', edit: { libraryId: other } });
+    expect(pathOf(b)).toBeNull();
+    const moved = ((await h.inject({ method: 'GET', url: `/api/documents/${b}/activity`, headers: { cookie } })).json() as ActivityItem[]).find((x) => x.kind === 'moved')!;
+    expect(moved.details).toContainEqual({ field: 'Storage path', before: 'Steuer', after: null });
+    expect((await h.inject({ method: 'POST', url: `/api/documents/${b}/events/${moved.undo!.id}/undo`, headers: { cookie }, payload: {} })).statusCode).toBe(200);
+    expect(pathOf(b)).toBe(sp.id);
+
+    // Moved together with a storage path of the new library, the document keeps that one.
+    const theirs = (await h.inject({ method: 'POST', url: '/api/storage-paths', headers: { cookie }, payload: { libraryId: other, name: 'Verein' } })).json() as StoragePathInfo;
+    expect(((await bulk({ ids: [a], action: 'edit', edit: { libraryId: other, storagePath: theirs.id } })).json() as BulkEditResult).ok).toBe(1);
+    expect(pathOf(a)).toBe(theirs.id);
+    // A storage path of the old library with the move is refused.
+    expect(((await bulk({ ids: [b], action: 'edit', edit: { libraryId: other, storagePath: sp.id } })).json() as BulkEditResult).failed).toHaveLength(1);
+    expect(pathOf(b)).toBe(sp.id);
   });
 });

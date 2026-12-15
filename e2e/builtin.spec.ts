@@ -602,6 +602,34 @@ test('keeps a folder view of the archive with a template', async ({ page }) => {
   await expect(page.getByText(/[1-9]\d* file\(s\)/)).toBeVisible({ timeout: 15_000 });
 });
 
+test('sets the storage path of the selected documents (#1122)', async ({ page }) => {
+  await login(page);
+  // The first two documents of the list, as the page shows them.
+  const list = (await (await page.request.get('/api/documents')).json()) as { results: { id: number; library_id: number }[] };
+  const [first, second] = list.results;
+  const created = await appRequest(page).post('/api/storage-paths', { data: { libraryId: first.library_id, name: 'Sammelordner' } });
+  expect(created.ok(), await created.text()).toBe(true);
+  const sp = (await created.json()) as { id: number };
+  await page.goto('/documents?view=list');
+  const select = page.getByRole('button', { name: 'Select', exact: true });
+  await expect(select.first()).toBeVisible();
+  await select.nth(0).click();
+  await select.nth(1).click();
+  await expect(page.getByText('2 selected')).toBeVisible();
+  await page.getByRole('button', { name: 'Storage path', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Set the storage path' });
+  await expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  await dialog.getByLabel('Storage path').selectOption({ label: 'Sammelordner' });
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  // A document of another library keeps its storage path and is named in the message.
+  await expect(page.getByText(first.library_id === second.library_id ? 'Changed: 2 document(s)' : /^Changed: 1 failed/)).toBeVisible();
+  const doc = (await (await page.request.get(`/api/documents/${first.id}`)).json()) as { storage_path: number | null };
+  expect(doc.storage_path).toBe(sp.id);
+  // The document page shows it.
+  await page.goto(`/documents/${first.id}`);
+  await expect(page.getByLabel('Storage path')).toHaveValue(String(sp.id));
+});
+
 test('turns a page of a PDF as a new version', async ({ page }) => {
   await login(page);
   const res = await appRequest(page).post('/api/documents/upload', {

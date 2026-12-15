@@ -279,7 +279,8 @@ export const documentRoutes =
           if (!backend.capabilities.libraries) throw badRequest('This archive has no libraries');
           plan.patch.library_id = req.body.libraryId;
         }
-        if (req.body.storagePath !== undefined && req.body.storagePath !== (doc.storage_path ?? null)) {
+        // With a move, also the same id: it must then belong to the new library.
+        if (req.body.storagePath !== undefined && (req.body.storagePath !== (doc.storage_path ?? null) || plan.patch.library_id !== undefined)) {
           if (!backend.capabilities.libraries) throw badRequest('Storage paths are set in Paperless-ngx');
           plan.patch.storage_path = req.body.storagePath;
         }
@@ -317,6 +318,8 @@ export const documentRoutes =
                 documentType: z.string().max(256).nullable().optional(),
                 customField: z.object({ name: z.string().max(128), value: z.string().max(10_000) }).optional(),
                 libraryId: z.number().int().positive().optional(),
+                /** Built-in archive: id of a storage path of the documents' library, null = none. */
+                storagePath: z.number().int().positive().nullable().optional(),
               })
               .optional(),
           }),

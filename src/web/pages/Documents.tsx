@@ -34,6 +34,7 @@ import type {
   LibraryInfo,
   SavedView,
   SearchInterpretation,
+  StoragePathInfo,
 } from '@shared/api';
 import { DocumentSearchBox } from '../components/searchBox';
 import { parseSearch } from '@shared/searchSyntax';
@@ -543,6 +544,88 @@ function BulkEditModal({
   );
 }
 
+/**
+ * Storage path of the selected documents (built-in archive, folder view, #1122). A storage path
+ * belongs to one library: documents of another library are not changed (the server lists them as
+ * failed). `libraryIds`: the libraries of the selection, null when not known (all matching).
+ */
+function StoragePathModal({
+  paths,
+  libraryIds,
+  onClose,
+  onApply,
+}: {
+  paths: StoragePathInfo[];
+  libraryIds: number[] | null;
+  onClose: () => void;
+  onApply: (edit: BulkEditInput['edit']) => void;
+}) {
+  const [choice, setChoice] = useState('');
+  const oneLibrary = libraryIds?.length === 1 ? libraryIds[0] : null;
+  const shown = oneLibrary === null ? paths : paths.filter((p) => p.libraryId === oneLibrary);
+  const pathLibraries = [...new Set(shown.map((p) => p.libraryId))];
+  // Names of the libraries only when the paths of several are shown.
+  const libraries = useAsync(
+    (signal) => (pathLibraries.length > 1 ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
+    [pathLibraries.length > 1],
+  );
+  const libraryName = (id: number) => libraries.data?.find((l) => l.id === id)?.name ?? t('Library {id}', { id });
+  const option = (p: StoragePathInfo) => (
+    <option key={p.id} value={p.id}>
+      {p.name}
+    </option>
+  );
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t('Set the storage path')}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!choice}
+            onClick={() => onApply({ storagePath: choice === 'none' ? null : Number(choice) })}
+          >
+            {t('Apply')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {oneLibrary !== null && !shown.length && (
+          <Alert tone="info">{t('The library of these documents has no storage paths. Owners of a library add them in Settings → Archive & connection → Folder view.')}</Alert>
+        )}
+        <Field
+          label={t('Storage path')}
+          hint={
+            oneLibrary === null
+              ? t('Where the files go in the folder view. A storage path belongs to one library: documents of other libraries are not changed.')
+              : t('Where the files go in the folder view.')
+          }
+        >
+          <Select value={choice} onChange={(e) => setChoice(e.target.value)} autoFocus>
+            <option value="" disabled>
+              {t('Choose a storage path')}
+            </option>
+            <option value="none">{t('None (the template of the folder view)')}</option>
+            {pathLibraries.length > 1
+              ? pathLibraries.map((lib) => (
+                  <optgroup key={lib} label={libraryName(lib)}>
+                    {shown.filter((p) => p.libraryId === lib).map(option)}
+                  </optgroup>
+                ))
+              : shown.map(option)}
+          </Select>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
 // ---------------------------------------------------------------- page
 
 export default function DocumentsPage() {
@@ -589,6 +672,7 @@ export default function DocumentsPage() {
   const [merge, setMerge] = useState(false);
   const [allMatching, setAllMatching] = useState(false);
   const [bulk, setBulk] = useState<BulkKind | null>(null);
+  const [pathModal, setPathModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   // Remembered in this browser, like the theme (#1113, #1114).
@@ -714,6 +798,19 @@ export default function DocumentsPage() {
 
   const activeFilters = Object.keys(params).filter((k) => k !== 'sort' && k !== 'q').length;
   const admin = session?.user?.role === 'admin';
+  // Storage paths of the folder view (built-in archive): the bulk bar offers them when there are any (#1122).
+  const builtin = Boolean(archive?.capabilities.libraries);
+  const storagePaths = useAsync(
+    (signal) => (builtin ? get<StoragePathInfo[]>('/api/storage-paths', signal) : Promise.resolve([] as StoragePathInfo[])),
+    [builtin],
+  );
+  /** Libraries of the selected documents, null when not all of them are on screen. */
+  const selectedLibraries = (): number[] | null => {
+    if (allMatching) return null;
+    const picked = rows.filter((r) => selected.has(r.id));
+    if (picked.length !== selected.size || picked.some((r) => r.library_id == null)) return null;
+    return [...new Set(picked.map((r) => r.library_id!))];
+  };
 
   return (
     <Page wide>
@@ -1187,6 +1284,11 @@ export default function DocumentsPage() {
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBulk('documentType')}>
             {t('Type')}
           </Button>
+          {builtin && Boolean(storagePaths.data?.length) && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPathModal(true)}>
+              {t('Storage path')}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -1298,6 +1400,17 @@ export default function DocumentsPage() {
           onClose={() => setBulk(null)}
           onApply={(edit) => {
             setBulk(null);
+            void runBulk({ action: 'edit', edit }, t('Changed'));
+          }}
+        />
+      )}
+      {pathModal && (
+        <StoragePathModal
+          paths={storagePaths.data ?? []}
+          libraryIds={selectedLibraries()}
+          onClose={() => setPathModal(false)}
+          onApply={(edit) => {
+            setPathModal(false);
             void runBulk({ action: 'edit', edit }, t('Changed'));
           }}
         />

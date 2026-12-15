@@ -94,6 +94,9 @@ async function editPatch(ctx: AppContext, doc: ArchiveDocument, edit: NonNullabl
     patch.custom_fields = fields;
   }
   if (edit.libraryId !== undefined && edit.libraryId !== doc.library_id) patch.library_id = edit.libraryId;
+  // The archive checks that the storage path belongs to the document's (new) library (#1122).
+  if (edit.storagePath !== undefined && (edit.storagePath !== (doc.storage_path ?? null) || patch.library_id !== undefined))
+    patch.storage_path = edit.storagePath;
   return patch;
 }
 
@@ -104,6 +107,8 @@ export async function bulkEdit(ctx: AppContext, engine: ProcessingEngine, scope:
   const origin: ChangeOrigin = { actor: 'user', actorId: userIdOf(scope), ref };
   const result: BulkEditResult = { ok: 0, failed: [], ref };
   if (input.action === 'edit' && !input.edit) throw badRequest('Nothing to change');
+  if (input.action === 'edit' && input.edit?.storagePath !== undefined && !backend.capabilities.libraries)
+    throw badRequest('Storage paths are set in Paperless-ngx');
   if (input.action === 'delete' && !hasScope(scope, 'delete')) throw new HttpProblem(403, 'The API key does not have the "delete" scope');
   if (input.action === 'restore' && !backend.backend.restoreDocument) throw notSupported('Restoring documents');
   for (const id of ids) {

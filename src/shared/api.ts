@@ -272,6 +272,8 @@ export interface BulkEditInput {
     documentType?: string | null;
     customField?: { name: string; value: string };
     libraryId?: number;
+    /** Built-in archive: id of a storage path of the documents' library (folder view), null = none (#1122). */
+    storagePath?: number | null;
   };
 }
 

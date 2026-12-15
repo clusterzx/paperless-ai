@@ -39,7 +39,9 @@ The account menu (bottom left, *Account & appearance*) has the style **Bold & hi
 
 ## Several documents at once
 
-Tick documents in the list (or *Select all* of a search) – the bar at the bottom adds or removes tags, sets the correspondent or type, analyses, runs a workflow, deletes or **downloads** them: one ZIP file with the archived PDFs (where there are any) or the original files, at most 1,000 documents. Documents you cannot read are named in `_errors.txt` inside the ZIP.
+Tick documents in the list (or *Select all* of a search). The bar at the bottom adds or removes tags, sets the correspondent, type or **storage path**, analyses, runs a workflow, deletes or **downloads** them: one ZIP file with the archived PDFs (where there are any) or the original files, at most 1,000 documents. Documents you cannot read are named in `_errors.txt` inside the ZIP.
+
+The storage path (built-in archive, shown once a library has storage paths) decides where the files go in the [folder view](built-in-archive.md). A storage path belongs to one library: documents of another library are not changed and are named in the message. *None* gives the documents the template of the folder view again. Each change is in the activity of its document and can be undone there.
 
 ## Find duplicates
 

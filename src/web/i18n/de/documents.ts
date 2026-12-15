@@ -192,6 +192,13 @@ const de: Record<string, string> = {
   'Remove tags': 'Tags entfernen',
   'Set the correspondent': 'Korrespondent festlegen',
   'Set the document type': 'Dokumenttyp festlegen',
+  'Set the storage path': 'Speicherpfad festlegen',
+  'Choose a storage path': 'Speicherpfad wählen',
+  'Where the files go in the folder view.': 'Wo die Dateien in der Ordneransicht abgelegt werden.',
+  'Where the files go in the folder view. A storage path belongs to one library: documents of other libraries are not changed.':
+    'Wo die Dateien in der Ordneransicht abgelegt werden. Ein Speicherpfad gehört zu einer Bibliothek: Dokumente anderer Bibliotheken werden nicht geändert.',
+  'The library of these documents has no storage paths. Owners of a library add them in Settings → Archive & connection → Folder view.':
+    'Die Bibliothek dieser Dokumente hat keine Speicherpfade. Besitzer einer Bibliothek legen sie unter Einstellungen → Archiv & Verbindung → Ordneransicht an.',
   Apply: 'Anwenden',
   'New tags are created.': 'Neue Tags werden angelegt.',
   'Empty removes it. A new name is created.': 'Leer entfernt ihn. Ein neuer Name wird angelegt.',
@@ -257,7 +264,7 @@ const de: Record<string, string> = {
     'Du kannst dieses Dokument ansehen; zum Ändern brauchst du die Rolle Bearbeiter in seiner Bibliothek.',
   'Storage path': 'Speicherpfad',
   'Where the file goes in the folder view.': 'Wo die Datei in der Ordneransicht abgelegt wird.',
-  'None – the template of the folder view': 'Keiner – die Vorlage der Ordneransicht',
+  'None (the template of the folder view)': 'Keiner (die Vorlage der Ordneransicht)',
   'Add custom field': 'Benutzerdefiniertes Feld hinzufügen',
   'Add a custom field…': 'Benutzerdefiniertes Feld hinzufügen …',
   Discard: 'Verwerfen',
