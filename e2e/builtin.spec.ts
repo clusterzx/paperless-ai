@@ -454,10 +454,16 @@ test('puts the filters on top as dropdowns and keeps that and the tile size (#11
   await expect(bar.getByRole('button', { name: /^Tags/ })).toContainText('1');
 
   await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  const tile = page.getByRole('article', { name: 'Sortiertest zwei' });
   await page.getByRole('button', { name: 'Large tiles' }).click();
-  await expect(page.getByRole('link').filter({ hasText: 'Sortiertest zwei' }).getByText('mmm-sort')).toBeVisible();
+  await expect(tile.getByText('mmm-sort')).toBeVisible();
+  // A click on a tag of a tile filters by it (#1120); the title still opens the document.
+  await page.getByRole('button', { name: 'Clear all' }).click();
+  await tile.getByRole('button', { name: 'Filter by mmm-sort' }).click();
+  await expect(page.getByText('2 documents match')).toBeVisible();
+  await expect(tile.getByRole('link', { name: 'Sortiertest zwei' })).toHaveAttribute('href', /^\/documents\/\d+$/);
   await page.getByRole('button', { name: 'Small tiles' }).click();
-  await expect(page.getByRole('link').filter({ hasText: 'Sortiertest zwei' }).getByText('mmm-sort')).toHaveCount(0);
+  await expect(tile.getByText('mmm-sort')).toHaveCount(0);
 
   // Both kept in this browser after a reload, and the grid also when the documents are opened
   // again without it in the address (e.g. from the sidebar); no side panel meanwhile.
@@ -594,6 +600,43 @@ test('keeps a folder view of the archive with a template', async ({ page }) => {
     .toBeGreaterThan(0);
   expect((await (await page.request.get('/api/archive/folder-view')).json()).problem).toBeNull();
   await expect(page.getByText(/[1-9]\d* file\(s\)/)).toBeVisible({ timeout: 15_000 });
+});
+
+test('sets the storage path of the selected documents (#1122)', async ({ page }) => {
+  await login(page);
+  // The first two documents of the list, as the page shows them.
+  const list = (await (await page.request.get('/api/documents')).json()) as { results: { id: number; library_id: number }[] };
+  const [first, second] = list.results;
+  const select = page.getByRole('button', { name: 'Select', exact: true });
+  const openDialog = async () => {
+    await page.goto('/documents?view=list');
+    await expect(select.first()).toBeVisible();
+    await select.nth(0).click();
+    await select.nth(1).click();
+    await expect(page.getByText('2 selected')).toBeVisible();
+    await page.getByRole('button', { name: 'Storage path', exact: true }).click();
+    return page.getByRole('dialog', { name: 'Set the storage path' });
+  };
+  // Without storage paths the button is there all the same, and the dialog says where they are added.
+  const empty = await openDialog();
+  await expect(empty.getByText(/There are no storage paths yet/)).toBeVisible();
+  await expect(empty.getByRole('link', { name: 'Open the folder view settings' })).toHaveAttribute('href', '/settings?tab=archive');
+  await empty.getByText('Close', { exact: true }).click();
+
+  const created = await appRequest(page).post('/api/storage-paths', { data: { libraryId: first.library_id, name: 'Sammelordner' } });
+  expect(created.ok(), await created.text()).toBe(true);
+  const sp = (await created.json()) as { id: number };
+  const dialog = await openDialog();
+  await expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled();
+  await dialog.getByLabel('Storage path').selectOption({ label: 'Sammelordner' });
+  await dialog.getByRole('button', { name: 'Apply' }).click();
+  // A document of another library keeps its storage path and is named in the message.
+  await expect(page.getByText(first.library_id === second.library_id ? 'Changed: 2 document(s)' : /^Changed: 1 failed/)).toBeVisible();
+  const doc = (await (await page.request.get(`/api/documents/${first.id}`)).json()) as { storage_path: number | null };
+  expect(doc.storage_path).toBe(sp.id);
+  // The document page shows it.
+  await page.goto(`/documents/${first.id}`);
+  await expect(page.getByLabel('Storage path')).toHaveValue(String(sp.id));
 });
 
 test('turns a page of a PDF as a new version', async ({ page }) => {

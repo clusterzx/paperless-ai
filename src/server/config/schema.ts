@@ -295,8 +295,15 @@ export const configSchema = z.object({
         .default('03:00'),
       /** Day of a weekly backup: 0 = Sunday … 6 = Saturday. */
       weekday: z.coerce.number().int().min(0).max(6).default(0),
-      /** Backups kept; older ones are deleted after a successful backup. */
-      keep: z.coerce.number().int().min(1).max(365).default(7),
+      /**
+       * Backups kept per period (#1121): the newest of each of the last n days (`keep`), weeks, months
+       * and years that have one; 0 switches a period off, the newest backup always stays. The others
+       * are deleted after a successful backup.
+       */
+      keep: z.coerce.number().int().min(0).max(365).default(7),
+      keepWeekly: z.coerce.number().int().min(0).max(520).default(0),
+      keepMonthly: z.coerce.number().int().min(0).max(600).default(0),
+      keepYearly: z.coerce.number().int().min(0).max(100).default(0),
       /** Encrypt the files with this password; empty = not encrypted. */
       password: str(),
       /** Also the search index of "Ask your archive" (saves embedding the archive again after a restore). */

@@ -25,6 +25,8 @@ The REST API is documented at `/api-docs` (OpenAPI) of your instance.
 
 **Paperless-ngx compatible API:** `/ngx/api/…` (built-in archive) – for the apps and scripts made for Paperless-ngx, see [Mobile apps](mobile-apps.md).
 
+**Several documents at once:** `POST /api/documents/bulk` with `ids` (or `filter`, the filters of the list) and `action`: `edit`, `delete`, `analyze`, `ocr` or `restore`. `edit` takes `addTags`, `removeTags`, `correspondent`, `documentType`, `customField`, `libraryId` and, in the built-in archive, `storagePath`: the id of a storage path of the documents' library (`GET /api/storage-paths`), `null` for none. In companion mode `storagePath` is refused, because storage paths are set in Paperless-ngx. The answer is `{ "ok": 2, "failed": [{ "id": 7, "error": "…" }], "ref": "bulk:…" }`: a document that cannot be changed (for example with a storage path of another library) is listed in `failed`, the others are changed. In the built-in archive every change is in the change log of its document with that `ref` and can be undone there (`GET /api/documents/:id/activity`, `POST /api/documents/:id/events/:eventId/undo`).
+
 ## Sync clients
 
 For clients that mirror the archive (one-way sync, backups) or check before an upload whether a file is already there:

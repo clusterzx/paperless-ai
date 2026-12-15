@@ -114,6 +114,8 @@ export class MockPaperless {
   checksums: 'sha256' | 'md5' = 'sha256';
 
   readonly docs = new Map<number, MockDoc>();
+  /** Makes this user the owner of every created tag, correspondent and type, also when `owner: null` is sent (#1123). */
+  ownerOnCreate: number | null = null;
   readonly tags = new Map<number, MockNamed>();
   readonly correspondents = new Map<number, MockNamed>();
   readonly documentTypes = new Map<number, MockNamed>();
@@ -515,6 +517,7 @@ export class MockPaperless {
           item.name = b.name;
         }
         if (typeof b.color === 'string') (item as MockNamed).color = b.color;
+        if ('owner' in b) (item as MockNamed).owner = b.owner as number | null;
         return send(200, { ...item, document_count: this.documentCount(collection, item.id) });
       }
       if (record.method === 'DELETE') {
@@ -723,7 +726,7 @@ export class MockPaperless {
       id: this.nextId++,
       name,
       matching_algorithm: Number(body.matching_algorithm ?? 1),
-      owner: 'owner' in body ? (body.owner as number | null) : this.user.id,
+      owner: this.ownerOnCreate ?? ('owner' in body ? (body.owner as number | null) : this.user.id),
     };
     map.set(item.id, item);
     return send(201, { ...item, document_count: 0 });

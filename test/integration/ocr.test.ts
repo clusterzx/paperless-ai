@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { analysisJson, createHarness, type Harness, type HarnessOptions } from '../helpers/appHarness.js';
 import type { ChatRequestInfo } from '../helpers/mockLlm.js';
 import { OCR_ONLY_REASON } from '../../src/server/processing/engine.js';
+import type { OcrListResponse } from '../../src/shared/api.js';
 
 let h: Harness | null = null;
 afterEach(async () => {
@@ -177,6 +178,94 @@ describe('OCR page API', () => {
 
     const needs = await hh.inject({ method: 'GET', url: '/api/ocr/documents?filter=needs&search=garb', headers: { cookie } });
     expect(needs.json().items.map((i: { id: number }) => i.id)).toEqual([2]);
+  });
+
+  it('sorts and filters the list by quality, OCR result, confidence, model and metadata (#1124)', async () => {
+    const hh = await harness({ config: { ocr: { enabled: true, mode: 'manual' } } });
+    const steuer = hh.paperless.addTag('Steuer').id;
+    const archiv = hh.paperless.addTag('Archiv').id;
+    const finanzamt = hh.paperless.addCorrespondent('Finanzamt').id;
+    const bescheid = hh.paperless.addDocumentType('Bescheid').id;
+    hh.paperless.addDocument({ id: 1, title: 'Alpha', content: GOOD, created: '2024-05-01', page_count: 2, tags: [archiv] });
+    hh.paperless.addDocument({ id: 2, title: 'Beta', content: GARBAGE, created: '1998-03-01', page_count: 9, correspondent: finanzamt, document_type: bescheid, tags: [steuer, archiv] });
+    hh.paperless.addDocument({ id: 3, title: 'Gamma', content: '', created: '2010-01-01', page_count: 1, correspondent: finanzamt });
+    // Partly garbled: quality score 27 (poor).
+    hh.paperless.addDocument({ id: 4, title: 'Delta', content: 'Rechnung Nr 4711 Stadtwerke Betrag 412,80 EUR ~ | ; Mlrmstr Kpp', created: '2020-01-01', page_count: 4 });
+    await hh.ocr.assessArchive();
+    // Results as OCR runs leave them: replaced (big and small gain), original kept, failed.
+    const result = (meanScore: number, scoreBefore: number, scoreAfter: number, keptOriginal: boolean, provider: string, model: string, durationMs: number) => ({
+      text: OCR_TEXT, chars: 60, pages: 1, totalPages: 1, meanScore, provider, model, durationMs, sourceModified: null, scoreBefore, scoreAfter, keptOriginal,
+    });
+    hh.ctx.repos.ocr.saveResult(2, result(0.84, 20, 90, false, 'cuda', 'PP-OCRv6 small', 9000));
+    hh.ctx.repos.ocr.saveResult(3, result(0.99, 0, 40, false, 'cpu', 'PP-OCRv5', 2000));
+    hh.ctx.repos.ocr.saveResult(1, result(0.98, 82, 72, true, 'cuda', 'PP-OCRv6 small', 4000));
+    hh.ctx.repos.ocr.saveFailure(4, 'Could not read the file', null);
+    hh.ctx.repos.ocr.markPdf(2, 'version', 'task-1');
+    const cookie = await hh.login();
+    const get = async (query: string) => {
+      const res = await hh.inject({ method: 'GET', url: `/api/ocr/documents?${query}`, headers: { cookie } });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json() as OcrListResponse;
+    };
+    const ids = async (query: string) => (await get(query)).items.map((i) => i.id);
+
+    // Metadata of the documents come with the assessment.
+    const all = await get('sort=id&order=asc');
+    expect(all.items[1]).toMatchObject({ id: 2, correspondent: finanzamt, documentType: bescheid, tags: [steuer, archiv], ocr: { model: 'PP-OCRv6 small', provider: 'cuda' } });
+    expect(all.filteredCounts).toBeNull();
+    expect(all.facets).toEqual({
+      correspondents: [{ id: finanzamt, count: 2 }],
+      documentTypes: [{ id: bescheid, count: 1 }],
+      tags: expect.arrayContaining([{ id: archiv, count: 2 }, { id: steuer, count: 1 }]),
+      providers: ['cpu', 'cuda'],
+      models: ['PP-OCRv5', 'PP-OCRv6 small'],
+    });
+
+    // Sorting: each key with its own first order; documents without the value come last.
+    expect(await ids('sort=score')).toEqual([3, 2, 4, 1]);
+    expect(await ids('sort=title')).toEqual([1, 2, 4, 3]);
+    expect(await ids('sort=title&order=desc')).toEqual([3, 4, 2, 1]);
+    expect(await ids('sort=created')).toEqual([2, 3, 4, 1]);
+    expect(await ids('sort=pages')).toEqual([2, 4, 1, 3]);
+    expect(await ids('sort=improvement')).toEqual([2, 3, 1, 4]);
+    expect(await ids('sort=confidence')).toEqual([2, 1, 3, 4]);
+    expect(await ids('sort=duration')).toEqual([2, 1, 3, 4]);
+    expect(await ids('sort=duration&order=asc')).toEqual([3, 1, 2, 4]);
+
+    // Filters: OCR result, confidence, score range, device, model, searchable PDF and metadata.
+    expect(await ids('result=replaced&sort=id&order=asc')).toEqual([2, 3]);
+    expect(await ids('result=kept')).toEqual([1]);
+    expect(await ids('result=failed')).toEqual([4]);
+    expect(await ids('confidenceBelow=90')).toEqual([2]);
+    expect(await ids('scoreMin=1&scoreMax=50')).toEqual([4]);
+    expect(await ids('scoreMax=30&sort=id&order=asc')).toEqual([2, 3, 4]);
+    expect(await ids('provider=CUDA&sort=id&order=asc')).toEqual([1, 2]);
+    expect(await ids('model=PP-OCRv5')).toEqual([3]);
+    expect(await ids('pdf=yes')).toEqual([2]);
+    expect(await ids('pdf=no&sort=id&order=asc')).toEqual([1, 3]);
+    expect(await ids(`correspondent=${finanzamt}&sort=id&order=asc`)).toEqual([2, 3]);
+    expect(await ids(`documentType=${bescheid}`)).toEqual([2]);
+    expect(await ids(`tag=${steuer},999`)).toEqual([2]);
+    expect(await ids(`tag=${archiv}&result=replaced`)).toEqual([2]);
+    // The tab counts follow the filters, the plain counts stay.
+    const filtered = await get(`filter=done&tag=${archiv}`);
+    expect(filtered.counts).toMatchObject({ all: 4, done: 3 });
+    expect(filtered.filteredCounts).toMatchObject({ all: 2, done: 2, failed: 0 });
+    expect((await hh.inject({ method: 'GET', url: '/api/ocr/documents?tag=abc', headers: { cookie } })).statusCode).toBe(400);
+    expect((await hh.inject({ method: 'GET', url: '/api/ocr/documents?sort=nope', headers: { cookie } })).statusCode).toBe(400);
+
+    // "Run OCR" for everything the list shows with its filters, e.g. all kept originals again.
+    const run = await hh.inject({ method: 'POST', url: '/api/ocr/run', headers: { cookie }, payload: { query: { filter: 'done', result: 'kept' }, analyze: false } });
+    expect(run.json().queued).toBe(1);
+    await hh.engine.drain(10_000);
+    expect(hh.ocrEngine.calls).toHaveLength(1);
+    // A new result stores the model that read it.
+    expect(hh.ctx.repos.ocr.result(1)!.model).toMatch(/^PP-OCRv/);
+
+    // A change made by Paperless-AI (bulk edit) shows up on the OCR page without a new assessment.
+    await hh.inject({ method: 'POST', url: '/api/documents/bulk', headers: { cookie }, payload: { ids: [4], action: 'edit', edit: { addTags: ['Steuer'] } } });
+    await hh.ocr.flushMetadata();
+    expect(await ids(`tag=${steuer}&sort=id&order=asc`)).toEqual([2, 4]);
   });
 
   it('runs OCR on request, then the AI pipeline, and can revert the text', async () => {

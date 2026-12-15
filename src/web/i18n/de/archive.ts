@@ -169,8 +169,8 @@ const de: Record<string, string> = {
   '{n} document(s) use it – they go back to the template of the folder view.':
     '{n} Dokument(e) nutzen ihn – sie bekommen wieder die Vorlage der Ordneransicht.',
   'Storage paths': 'Speicherpfade',
-  'A template of their own for some documents – e.g. “Taxes/{year}/{title}”. Set them on the document page or with a workflow.':
-    'Eine eigene Vorlage für einzelne Dokumente – z. B. „Steuern/{year}/{title}“. Setze sie auf der Dokumentseite oder mit einem Workflow.',
+  'Optional: a template of their own for some documents, e.g. “Taxes/{year}/{title}”. All others follow the template above. Set them on the document page, for several documents in the document list (selection bar) or with a workflow.':
+    'Optional: eine eigene Vorlage für einzelne Dokumente, z. B. „Steuern/{year}/{title}“. Alle anderen folgen der Vorlage oben. Setze sie auf der Dokumentseite, für mehrere Dokumente in der Dokumentliste (Leiste der Auswahl) oder mit einem Workflow.',
   '{n} document(s)': '{n} Dokument(e)',
   '(the template of the folder view)': '(die Vorlage der Ordneransicht)',
   'Edit {name}': '{name} bearbeiten',

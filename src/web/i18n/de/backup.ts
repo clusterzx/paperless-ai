@@ -68,6 +68,19 @@ const de: Record<string, string> = {
   'Restart Paperless-AI (e.g. docker restart paperless-ai) to put the backup in place.':
     'Starte Paperless-AI neu (z. B. docker restart paperless-ai), um das Backup einzuspielen.',
   'Download {name}': '{name} herunterladen',
+  newest: 'neuestes',
+  daily: 'täglich',
+  weekly: 'wöchentlich',
+  monthly: 'monatlich',
+  yearly: 'jährlich',
+  'deleted after the next backup': 'wird beim nächsten Backup gelöscht',
+  '{n} backup, together {size}': '{n} Backup, zusammen {size}',
+  '{n} backups, together {size}': '{n} Backups, zusammen {size}',
+  Monthly: 'Monatlich',
+  Yearly: 'Jährlich',
+  'The newest backup of each of the last days, weeks, months and years that have one; 0: none. One file counts for several periods, the newest backup always stays.':
+    'Das neueste Backup aus jedem der letzten Tage, Wochen, Monate und Jahre, in denen es eins gibt; 0: keins. Eine Datei zählt für mehrere Zeiträume, das neueste Backup bleibt immer.',
+  'At most {n} files, about {size} with the size of the last backup.': 'Höchstens {n} Dateien, etwa {size} bei der Größe des letzten Backups.',
   'This is a path on your computer: the server only sees the folders mounted into its container, e.g. /backups.':
     'Das ist ein Pfad auf deinem Computer: Der Server sieht nur die Ordner, die in seinen Container eingebunden sind, z. B. /backups.',
   'The backup folder is not mounted': 'Der Backup-Ordner ist nicht eingebunden',

@@ -272,6 +272,8 @@ export interface BulkEditInput {
     documentType?: string | null;
     customField?: { name: string; value: string };
     libraryId?: number;
+    /** Built-in archive: id of a storage path of the documents' library (folder view), null = none (#1122). */
+    storagePath?: number | null;
   };
 }
 
@@ -747,6 +749,47 @@ export interface TextQuality {
 
 export type OcrFilter = 'all' | 'needs' | 'missing' | 'poor' | 'fair' | 'good' | 'done' | 'failed';
 
+/** Sort keys of the OCR page (#1124). */
+export const OCR_SORTS = ['score', 'id', 'title', 'created', 'pages', 'ocr', 'improvement', 'confidence', 'chars', 'duration'] as const;
+export type OcrSort = (typeof OCR_SORTS)[number];
+/** The order a sort key starts with: worst text, oldest document, biggest gain, least confidence first. */
+export const OCR_SORT_ORDER: Record<OcrSort, 'asc' | 'desc'> = {
+  score: 'asc',
+  id: 'desc',
+  title: 'asc',
+  created: 'asc',
+  pages: 'desc',
+  ocr: 'desc',
+  improvement: 'desc',
+  confidence: 'asc',
+  chars: 'desc',
+  duration: 'desc',
+};
+
+/** What came of the OCR: the text replaced the old one, the original was kept, the run failed, it was reverted, or no OCR yet. */
+export const OCR_RESULTS = ['replaced', 'kept', 'failed', 'reverted', 'none'] as const;
+export type OcrResultFilter = (typeof OCR_RESULTS)[number];
+
+/** Filters of the OCR list, on top of the tab (`filter`) and the search (#1124). */
+export interface OcrListFilters {
+  result?: OcrResultFilter;
+  /** Recognition confidence below this many percent. */
+  confidenceBelow?: number;
+  /** Text-quality score range (0…100). */
+  scoreMin?: number;
+  scoreMax?: number;
+  /** Device (cpu, cuda, dml) or vision model that read the document. */
+  provider?: string;
+  /** OCR model, e.g. "PP-OCRv6 small" or the vision model. */
+  model?: string;
+  /** A searchable PDF was made (yes) or not (no, among the read documents). */
+  pdf?: 'yes' | 'no';
+  /** Ids, comma-separated (any of them). */
+  correspondent?: string;
+  documentType?: string;
+  tag?: string;
+}
+
 export interface OcrResultInfo {
   status: 'done' | 'failed';
   at: number;
@@ -756,6 +799,8 @@ export interface OcrResultInfo {
   pages: number | null;
   totalPages: number | null;
   provider: string | null;
+  /** The OCR model that read it, e.g. "PP-OCRv6 small" or the vision model (null: read before it was stored). */
+  model: string | null;
   durationMs: number | null;
   writtenBack: boolean;
   revertedAt: number | null;
@@ -777,6 +822,9 @@ export interface OcrDocumentItem {
   url: string;
   created: string | null;
   pages: number | null;
+  correspondent: number | null;
+  documentType: number | null;
+  tags: number[];
   quality: TextQuality;
   ocr: OcrResultInfo | null;
   /** An OCR run requested for this document: `reading` while OCR reads it, afterwards the AI analysis runs. */
@@ -788,7 +836,18 @@ export interface OcrListResponse {
   total: number;
   page: number;
   pageSize: number;
+  /** Documents per tab, without the filters. */
   counts: Record<OcrFilter, number>;
+  /** Documents per tab with the filters (only when any is set). */
+  filteredCounts: Record<OcrFilter, number> | null;
+  /** What the filters can offer: the values that occur (correspondents, types and tags with the number of documents). */
+  facets: {
+    correspondents: { id: number; count: number }[];
+    documentTypes: { id: number; count: number }[];
+    tags: { id: number; count: number }[];
+    providers: string[];
+    models: string[];
+  };
 }
 
 export interface OcrStatus {
@@ -1045,11 +1104,16 @@ export interface DocumentNote {
 }
 
 /** A backup file in the backup folder (#1076). */
+/** Why a backup file stays (#1121): the newest one, or the newest of a day, week, month or year. */
+export type BackupKeptFor = 'newest' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+
 export interface BackupFileInfo {
   name: string;
   bytes: number;
   createdAt: string;
   encrypted: boolean;
+  /** Why it stays with the settings as they are; empty: it is deleted after the next backup. */
+  keptFor?: BackupKeptFor[];
 }
 
 /** GET /api/backup: the backups of this instance. */

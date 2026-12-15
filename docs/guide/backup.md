@@ -36,7 +36,7 @@ One file per backup, named `paperless-ai-backup-<date>-<time>.tar` (or `.tar.enc
   and set the folder to `/backups` (or `BACKUP_DIR=/backups`, which also lets a fresh installation find the backups there). On **Docker Desktop for Windows** the left side is a folder of your computer, written with forward slashes, e.g. `- C:/Users/me/Backups/paperless-ai:/backups`; with `docker run` the same is `-v /srv/backups/paperless-ai:/backups`. A NAS or Nextcloud works the same way: [On a NAS or in Nextcloud](#on-a-nas-or-in-nextcloud).
 
   The folder is a path **inside the container**, not one of your computer: `C:\Users\…` or a OneDrive folder only works mounted like this. The backup page warns when the folder lies on the volume of the data (lost with it) or is not mounted at all (inside the container, lost when the container is recreated, e.g. by an update), and shows the line to add. It reads the mounts of the container from `/proc/self/mountinfo`.
-- **Backups kept:** the newest ones stay (default 7); older backup files in the folder are deleted. Only files named like a backup are ever touched.
+- **Backups kept**, per period: *Daily*, *Weekly*, *Monthly* and *Yearly* keep the newest backup of each of the last days, weeks, months and years that have a backup (default 7 / 0 / 0 / 0). A period without a backup, e.g. a week the computer was off, is skipped and does not count, so an older backup stands in for it. One file counts for several periods (the newest backup of a month is also the one of its week and day), and the newest backup always stays. With daily backups, 7 / 4 / 12 / 2 keeps about two years of history in about 20 files. The others are deleted after a successful backup; several backups of one day leave the newest of that day. The list shows why each file stays (*newest*, *daily*, *weekly* …) and the total size, and the settings an estimate of the space from the size of the last backup. Only files named like a backup are ever touched.
 - **Password** (optional): encrypts the backup (AES-256-GCM, key from the password with scrypt). **Without the password a backup cannot be restored**: keep it outside Paperless-AI, e.g. in a password manager. Without a password, anyone who has a backup file can read your documents and the keys of this instance.
 - **Include the search index** (default off): the backup gets larger; after a restore *Ask your archive* works at once instead of embedding the archive again.
 - **Webhook when a backup fails** (optional): a `POST` with `{"event": "backup.failed", "at": "…", "message": "…"}`, e.g. to [ntfy](https://ntfy.sh) or Home Assistant. Administrators are also told in the app and, when an [e-mail server](configuration.md) is set up, by e-mail.
@@ -131,7 +131,7 @@ The password comes from `BACKUP_PASSWORD` or from a file (`--password-file /run/
 | `BACKUP_ENABLED` | back up on a schedule (default off) |
 | `BACKUP_SCHEDULE` (`daily`, `weekly`), `BACKUP_TIME` (`HH:MM`, default `03:00`), `BACKUP_WEEKDAY` (`0` = Sunday … `6` = Saturday) | when |
 | `BACKUP_DIR` | folder of the backups (default `data/backups/archive`) |
-| `BACKUP_KEEP` | backups kept (default `7`) |
+| `BACKUP_KEEP` (or `BACKUP_KEEP_DAILY`), `BACKUP_KEEP_WEEKLY`, `BACKUP_KEEP_MONTHLY`, `BACKUP_KEEP_YEARLY` | backups kept per day, week, month and year (default `7`, `0`, `0`, `0`) |
 | `BACKUP_PASSWORD` | encrypts the backups; also the password for `cli.js restore` |
 | `BACKUP_INCLUDE_INDEX` | include the search index of *Ask your archive* (default off) |
 | `BACKUP_WEBHOOK_URL` | called when a backup fails |

@@ -644,6 +644,21 @@ const MIGRATIONS: Migration[] = [
         ALTER TABLE users ADD COLUMN ui_contrast TEXT;
       `),
   },
+  {
+    version: 29,
+    name: 'OCR page: metadata of the documents, model of the result',
+    up: (db) =>
+      db.exec(`
+        -- For the filters of the OCR page (#1124): ids as in the archive, tags as a JSON array
+        ALTER TABLE ocr_documents ADD COLUMN correspondent INTEGER;
+        ALTER TABLE ocr_documents ADD COLUMN document_type INTEGER;
+        ALTER TABLE ocr_documents ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+        -- What read the document: the PaddleOCR model (e.g. "PP-OCRv6 small") or the vision model
+        ALTER TABLE ocr_results ADD COLUMN model TEXT;
+        -- Assessed again when the OCR page is opened next, which fills in the metadata
+        DELETE FROM kv WHERE key = 'ocr_assessed_at';
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

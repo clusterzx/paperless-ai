@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { DatabaseBackup, Download, Lock } from 'lucide-react';
-import type { BackupStatus } from '@shared/api';
+import type { BackupKeptFor, BackupStatus } from '@shared/api';
 import { Alert, Badge, Button, Card, Field, Input, NumberInput, Select, Skeleton, Switch, useToast } from './ui';
 import { SecretInput, type Config, type Locked } from './settingsForms';
 import { errorMessage, get, post } from '../lib/api';
@@ -48,6 +48,28 @@ function UnmountedFolder({ location }: { location: 'data' | 'container' }) {
       </pre>
       <p className="mt-1 text-xs">{t('With docker run: -v /srv/backups/paperless-ai:/backups')}</p>
     </Alert>
+  );
+}
+
+/** Why a backup stays (#1121); none: it goes with the next backup. */
+function KeptFor({ reasons }: { reasons?: BackupKeptFor[] }) {
+  if (!reasons) return null;
+  const label: Record<BackupKeptFor, string> = {
+    newest: t('newest'),
+    daily: t('daily'),
+    weekly: t('weekly'),
+    monthly: t('monthly'),
+    yearly: t('yearly'),
+  };
+  if (!reasons.length) return <Badge tone="warn">{t('deleted after the next backup')}</Badge>;
+  return (
+    <span className="flex flex-wrap gap-1">
+      {reasons.map((r) => (
+        <Badge key={r} tone={r === 'newest' ? 'accent' : 'neutral'}>
+          {label[r]}
+        </Badge>
+      ))}
+    </span>
   );
 }
 
@@ -149,10 +171,19 @@ export function BackupSection({
             </dl>
             {s.location !== 'separate' && <UnmountedFolder location={s.location} />}
             {s.backups.length > 0 && (
+              <p className="text-xs text-muted">
+                {(() => {
+                  const v = { n: formatNumber(s.backups.length), size: bytes(s.backups.reduce((sum, f) => sum + f.bytes, 0)) };
+                  return s.backups.length === 1 ? t('{n} backup, together {size}', v) : t('{n} backups, together {size}', v);
+                })()}
+              </p>
+            )}
+            {s.backups.length > 0 && (
               <ul className="divide-y divide-border rounded-xl border border-border" aria-label={t('Backup files')}>
                 {s.backups.map((f) => (
                   <li key={f.name} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
                     <span className="min-w-0 flex-1 truncate font-mono text-xs">{f.name}</span>
+                    <KeptFor reasons={f.keptFor} />
                     {f.encrypted && (
                       <Badge tone="neutral">
                         <Lock className="mr-1 inline size-3" />
@@ -220,7 +251,7 @@ export function BackupSection({
               />
             </Field>
           </div>
-          <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
+          <div>
             <Field
               label={t('Folder')}
               locked={locked[path('dir')]}
@@ -238,15 +269,44 @@ export function BackupSection({
                 onChange={(e) => set(path('dir'), e.target.value)}
               />
             </Field>
-            <Field label={t('Backups kept')} locked={locked[path('keep')]}>
-              <NumberInput
-                value={b.keep}
-                min={1}
-                max={365}
-                disabled={Boolean(locked[path('keep')])}
-                onChange={(v) => set(path('keep'), v)}
-              />
-            </Field>
+          </div>
+          {/* Retention per period (#1121): the newest backup of each of the last days, weeks, months and years. */}
+          <div>
+            <div className="label">{t('Backups kept')}</div>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+              {(
+                [
+                  ['keep', t('Daily'), 365],
+                  ['keepWeekly', t('Weekly'), 520],
+                  ['keepMonthly', t('Monthly'), 600],
+                  ['keepYearly', t('Yearly'), 100],
+                ] as const
+              ).map(([key, label, max]) => (
+                <Field key={key} label={label} locked={locked[path(key)]}>
+                  <NumberInput
+                    value={b[key]}
+                    min={0}
+                    max={max}
+                    disabled={Boolean(locked[path(key)])}
+                    onChange={(v) => set(path(key), v)}
+                  />
+                </Field>
+              ))}
+            </div>
+            <p className="hint">
+              {t(
+                'The newest backup of each of the last days, weeks, months and years that have one; 0: none. One file counts for several periods, the newest backup always stays.',
+              )}
+              {s?.lastSuccess && (
+                <>
+                  {' '}
+                  {t('At most {n} files, about {size} with the size of the last backup.', {
+                    n: formatNumber(Math.max(1, b.keep + b.keepWeekly + b.keepMonthly + b.keepYearly)),
+                    size: bytes(s.lastSuccess.bytes * Math.max(1, b.keep + b.keepWeekly + b.keepMonthly + b.keepYearly)),
+                  })}
+                </>
+              )}
+            </p>
           </div>
           <Field
             label={t('Password')}

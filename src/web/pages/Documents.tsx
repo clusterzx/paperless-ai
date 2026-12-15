@@ -5,7 +5,11 @@ import {
   CheckSquare,
   ChevronDown,
   Combine,
+  CalendarDays,
   Download,
+  Eye,
+  Files,
+  FileText,
   FileUp,
   Filter,
   LayoutGrid,
@@ -30,6 +34,7 @@ import type {
   LibraryInfo,
   SavedView,
   SearchInterpretation,
+  StoragePathInfo,
 } from '@shared/api';
 import { DocumentSearchBox } from '../components/searchBox';
 import { parseSearch } from '@shared/searchSyntax';
@@ -40,6 +45,7 @@ import {
   Alert,
   Badge,
   Button,
+  buttonClass,
   EmptyState,
   Field,
   IconButton,
@@ -539,6 +545,119 @@ function BulkEditModal({
   );
 }
 
+/**
+ * Storage path of the selected documents (built-in archive, folder view, #1122). A storage path
+ * belongs to one library: documents of another library are not changed (the server lists them as
+ * failed). `libraryIds`: the libraries of the selection, null when not known (all matching).
+ */
+function StoragePathModal({
+  paths,
+  libraryIds,
+  admin,
+  onClose,
+  onApply,
+}: {
+  paths: StoragePathInfo[];
+  libraryIds: number[] | null;
+  /** May open the settings where storage paths are added. */
+  admin: boolean;
+  onClose: () => void;
+  onApply: (edit: BulkEditInput['edit']) => void;
+}) {
+  const [choice, setChoice] = useState('');
+  const oneLibrary = libraryIds?.length === 1 ? libraryIds[0] : null;
+  const shown = oneLibrary === null ? paths : paths.filter((p) => p.libraryId === oneLibrary);
+  const pathLibraries = [...new Set(shown.map((p) => p.libraryId))];
+  // Names of the libraries only when the paths of several are shown.
+  const libraries = useAsync(
+    (signal) => (pathLibraries.length > 1 ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
+    [pathLibraries.length > 1],
+  );
+  const libraryName = (id: number) => libraries.data?.find((l) => l.id === id)?.name ?? t('Library {id}', { id });
+  const option = (p: StoragePathInfo) => (
+    <option key={p.id} value={p.id}>
+      {p.name}
+    </option>
+  );
+  // None yet: say where they are added (the folder view, Settings → Archive & connection).
+  if (!paths.length)
+    return (
+      <Modal
+        open
+        onClose={onClose}
+        title={t('Set the storage path')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              {t('Close')}
+            </Button>
+            {admin && (
+              <Link href="/settings?tab=archive" className={buttonClass({ variant: 'primary' })}>
+                {t('Open the folder view settings')}
+              </Link>
+            )}
+          </>
+        }
+      >
+        <Alert tone="info">
+          {t(
+            'There are no storage paths yet. Add them in Settings → Archive & connection → Folder view, under “Storage paths” (“Add”; shown while the folder view is switched on). A storage path is an optional template of its own for some documents, e.g. “Taxes/{year}/{title}”; all others follow the template of the folder view.',
+            { year: '{{ created_year }}', title: '{{ title }}' },
+          )}
+        </Alert>
+      </Modal>
+    );
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t('Set the storage path')}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {t('Cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!choice}
+            onClick={() => onApply({ storagePath: choice === 'none' ? null : Number(choice) })}
+          >
+            {t('Apply')}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {oneLibrary !== null && !shown.length && (
+          <Alert tone="info">{t('The library of these documents has no storage paths. Owners of a library add them in Settings → Archive & connection → Folder view.')}</Alert>
+        )}
+        <Field
+          label={t('Storage path')}
+          hint={
+            oneLibrary === null
+              ? t('Where the files go in the folder view. A storage path belongs to one library: documents of other libraries are not changed.')
+              : t('Where the files go in the folder view.')
+          }
+        >
+          <Select value={choice} onChange={(e) => setChoice(e.target.value)} autoFocus>
+            <option value="" disabled>
+              {t('Choose a storage path')}
+            </option>
+            <option value="none">{t('None (the template of the folder view)')}</option>
+            {pathLibraries.length > 1
+              ? pathLibraries.map((lib) => (
+                  <optgroup key={lib} label={libraryName(lib)}>
+                    {shown.filter((p) => p.libraryId === lib).map(option)}
+                  </optgroup>
+                ))
+              : shown.map(option)}
+          </Select>
+        </Field>
+      </div>
+    </Modal>
+  );
+}
+
 // ---------------------------------------------------------------- page
 
 export default function DocumentsPage() {
@@ -585,6 +704,7 @@ export default function DocumentsPage() {
   const [merge, setMerge] = useState(false);
   const [allMatching, setAllMatching] = useState(false);
   const [bulk, setBulk] = useState<BulkKind | null>(null);
+  const [pathModal, setPathModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   // Remembered in this browser, like the theme (#1113, #1114).
@@ -596,6 +716,13 @@ export default function DocumentsPage() {
   const filtersOnTop = filterPlace === 'top';
   const [stale, setStale] = useState(false);
   const view = state.view ?? lastView;
+  // A click on a correspondent, type or tag of a document filters the list by it, or takes it out of
+  // the filter again; as in the filter panel, several of one kind show documents with any of them (#1120).
+  const filterBy = {
+    correspondent: (id: number) => set({ correspondent: toggleId(state.correspondent === 'none' ? undefined : state.correspondent, id) }),
+    documentType: (id: number) => set({ documentType: toggleId(state.documentType === 'none' ? undefined : state.documentType, id) }),
+    tag: (id: number) => set({ tags: toggleId(state.tags, id) }),
+  };
   const chooseView = (next: 'table' | 'grid') => {
     setLastView(next);
     set({ view: next });
@@ -703,6 +830,19 @@ export default function DocumentsPage() {
 
   const activeFilters = Object.keys(params).filter((k) => k !== 'sort' && k !== 'q').length;
   const admin = session?.user?.role === 'admin';
+  // Storage paths of the folder view (built-in archive, #1122); without any, the dialog says where they are added.
+  const builtin = Boolean(archive?.capabilities.libraries);
+  const storagePaths = useAsync(
+    (signal) => (builtin ? get<StoragePathInfo[]>('/api/storage-paths', signal) : Promise.resolve([] as StoragePathInfo[])),
+    [builtin],
+  );
+  /** Libraries of the selected documents, null when not all of them are on screen. */
+  const selectedLibraries = (): number[] | null => {
+    if (allMatching) return null;
+    const picked = rows.filter((r) => selected.has(r.id));
+    if (picked.length !== selected.size || picked.some((r) => r.library_id == null)) return null;
+    return [...new Set(picked.map((r) => r.library_id!))];
+  };
 
   return (
     <Page wide>
@@ -921,49 +1061,123 @@ export default function DocumentsPage() {
             </EmptyState>
           ) : view === 'grid' ? (
             <div className={cn('grid', TILE_GRID[tileSize])}>
-              {rows.map((d) => (
-                <div
-                  key={d.id}
-                  className={cn(
-                    'group relative overflow-hidden rounded-2xl border bg-surface shadow-card transition hover:shadow-pop',
-                    // A selected document stands out before a bulk action (#1116).
-                    selected.has(d.id) ? 'border-accent ring-2 ring-accent/45' : 'border-border',
-                  )}
-                >
-                  <button
-                    type="button"
-                    className="absolute top-2 left-2 z-10 rounded bg-surface/90 p-0.5"
-                    aria-label={t('Select')}
-                    onClick={() => toggle(d.id)}
-                  >
-                    {selected.has(d.id) ? (
-                      <CheckSquare className="size-4 text-accent" />
-                    ) : (
-                      <Square className="size-4 text-muted" />
+              {rows.map((d) => {
+                const correspondent = meta.correspondentName(d.correspondent);
+                return (
+                  <article
+                    key={d.id}
+                    aria-labelledby={`tile-${d.id}`}
+                    className={cn(
+                      'group relative flex flex-col overflow-hidden rounded-2xl border bg-surface shadow-card transition hover:shadow-pop',
+                      // A selected document stands out before a bulk action (#1116).
+                      selected.has(d.id) ? 'border-accent ring-2 ring-accent/45' : 'border-border',
                     )}
-                  </button>
-                  <Link href={`/documents/${d.id}`} className="block">
+                  >
+                    <button
+                      type="button"
+                      className="absolute top-2 left-2 z-20 rounded bg-surface/90 p-0.5"
+                      aria-label={t('Select')}
+                      onClick={() => toggle(d.id)}
+                    >
+                      {selected.has(d.id) ? (
+                        <CheckSquare className="size-4 text-accent" />
+                      ) : (
+                        <Square className="size-4 text-muted" />
+                      )}
+                    </button>
                     <DocumentThumb id={d.id} className="aspect-[3/4] border-b border-border" />
-                    <div className={cn('space-y-1', tileSize === 's' ? 'p-2' : 'p-3')}>
-                      <div className={cn('line-clamp-2 font-medium [overflow-wrap:anywhere]', tileSize === 's' ? 'text-xs' : 'text-sm')}>
-                        <TitleWithCorrespondent title={d.title} correspondent={meta.correspondentName(d.correspondent)} />
-                      </div>
-                      <div className="flex items-center justify-between text-xs text-muted">
-                        <span>{formatDate(d.created)}</span>
-                        {tileSize !== 's' && <StatusIcon status={d.status} />}
-                      </div>
-                      {tileSize === 'l' && (
-                        <>
-                          {d.document_type != null && (
-                            <div className="truncate text-xs text-muted">{meta.documentTypeName(d.document_type)}</div>
-                          )}
-                          <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} max={6} className="pt-0.5" />
-                        </>
+                    {/*
+                     * As the cards of Paperless-ngx (#1120): "Correspondent: Title" in full, the tags
+                     * under it, then type, date and pages, and the actions. The title is the link to the
+                     * document and covers the whole card; correspondent, tags, type and actions lie above it.
+                     */}
+                    <div className={cn('space-y-2', tileSize === 's' ? 'p-2' : 'px-3 pt-2.5 pb-3')}>
+                      <p className="line-clamp-6 text-[13px] leading-snug text-fg hyphens-auto [overflow-wrap:anywhere]">
+                        {correspondent && (
+                          <>
+                            {/* Inline, so that "Correspondent: Title" flows like text (a <button> wraps as a box). */}
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => filterBy.correspondent(d.correspondent!)}
+                              onKeyDown={(e) => {
+                                if (e.key !== 'Enter' && e.key !== ' ') return;
+                                e.preventDefault();
+                                filterBy.correspondent(d.correspondent!);
+                              }}
+                              title={t('Filter by {name}', { name: correspondent })}
+                              aria-label={t('Filter by {name}', { name: correspondent })}
+                              className="relative z-10 cursor-pointer rounded font-semibold text-accent-text hover:underline focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+                            >
+                              {correspondent}
+                            </span>
+                            <span className="text-muted">: </span>
+                          </>
+                        )}
+                        <Link
+                          id={`tile-${d.id}`}
+                          href={`/documents/${d.id}`}
+                          title={d.title}
+                          className="after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-accent"
+                        >
+                          {d.title}
+                        </Link>
+                      </p>
+                      {tileSize !== 's' && (
+                        <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} onPick={filterBy.tag} max={tileSize === 'l' ? 8 : 4} />
                       )}
                     </div>
-                  </Link>
-                </div>
-              ))}
+                    {tileSize === 's' ? (
+                      <div className="mt-auto flex items-center justify-between px-2 pb-2 text-[11px] text-muted">
+                        <span>{formatDate(d.created)}</span>
+                        <StatusIcon status={d.status} />
+                      </div>
+                    ) : (
+                      <>
+                        <div className="mt-auto space-y-1 border-t border-border px-3 py-2 text-xs text-muted [&_svg]:size-3.5 [&_svg]:shrink-0">
+                          {d.document_type != null && meta.documentTypeName(d.document_type) && (
+                            <div className="flex items-center gap-2">
+                              <FileText />
+                              <button
+                                type="button"
+                                onClick={() => filterBy.documentType(d.document_type!)}
+                                title={t('Filter by {name}', { name: meta.documentTypeName(d.document_type)! })}
+                                className="relative z-10 truncate text-left hover:text-fg hover:underline"
+                              >
+                                {meta.documentTypeName(d.document_type)}
+                              </button>
+                            </div>
+                          )}
+                          <div className="flex items-center gap-2">
+                            <CalendarDays />
+                            <span className="flex-1">{formatDate(d.created)}</span>
+                            <span className="relative z-10">
+                              <StatusIcon status={d.status} />
+                            </span>
+                          </div>
+                          {d.page_count ? (
+                            <div className="flex items-center gap-2">
+                              <Files />
+                              <span>{d.page_count === 1 ? t('{n} page', { n: d.page_count }) : t('{n} pages', { n: d.page_count })}</span>
+                            </div>
+                          ) : null}
+                        </div>
+                        <div className="relative z-10 grid grid-cols-3 divide-x divide-border border-t border-border text-muted [&>*]:flex [&>*]:h-9 [&>*]:items-center [&>*]:justify-center [&>*]:transition [&>*:hover]:bg-surface-2 [&>*:hover]:text-fg contrast:text-accent-text">
+                          <Link href={`/documents/${d.id}`} title={t('Details')} aria-label={t('Details')}>
+                            <FileText className="size-4" />
+                          </Link>
+                          <a href={`/api/documents/${d.id}/file`} target="_blank" rel="noopener" title={t('Preview')} aria-label={t('Preview')}>
+                            <Eye className="size-4" />
+                          </a>
+                          <a href={`/api/documents/${d.id}/file?original=true&inline=false`} download title={t('Download')} aria-label={t('Download')}>
+                            <Download className="size-4" />
+                          </a>
+                        </div>
+                      </>
+                    )}
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <div className="overflow-x-auto rounded-2xl border border-border bg-surface shadow-card">
@@ -1028,19 +1242,36 @@ export default function DocumentsPage() {
                           </span>
                         </Link>
                       </td>
-                      <td
-                        className={cn(
-                          'hidden px-2 py-2.5 md:table-cell',
-                          d.correspondent != null ? 'font-medium text-accent-text' : 'text-faint',
+                      <td className="hidden px-2 py-2.5 md:table-cell">
+                        {d.correspondent != null && meta.correspondentName(d.correspondent) ? (
+                          <button
+                            type="button"
+                            onClick={() => filterBy.correspondent(d.correspondent!)}
+                            title={t('Filter by {name}', { name: meta.correspondentName(d.correspondent)! })}
+                            className="text-left font-medium text-accent-text hover:underline"
+                          >
+                            {meta.correspondentName(d.correspondent)}
+                          </button>
+                        ) : (
+                          <span className="text-faint">-</span>
                         )}
-                      >
-                        {meta.correspondentName(d.correspondent) ?? '–'}
                       </td>
                       <td className="hidden px-2 py-2.5 text-muted xl:table-cell">
-                        {meta.documentTypeName(d.document_type) ?? '–'}
+                        {d.document_type != null && meta.documentTypeName(d.document_type) ? (
+                          <button
+                            type="button"
+                            onClick={() => filterBy.documentType(d.document_type!)}
+                            title={t('Filter by {name}', { name: meta.documentTypeName(d.document_type)! })}
+                            className="text-left hover:text-fg hover:underline"
+                          >
+                            {meta.documentTypeName(d.document_type)}
+                          </button>
+                        ) : (
+                          '-'
+                        )}
                       </td>
                       <td className="hidden px-2 py-2.5 lg:table-cell">
-                        <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} max={3} />
+                        <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} onPick={filterBy.tag} max={3} />
                       </td>
                       <td className="px-2 py-2.5 whitespace-nowrap text-muted">{formatDate(d.created)}</td>
                       <td className="px-3 py-2.5">
@@ -1085,6 +1316,11 @@ export default function DocumentsPage() {
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBulk('documentType')}>
             {t('Type')}
           </Button>
+          {builtin && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPathModal(true)}>
+              {t('Storage path')}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"
@@ -1196,6 +1432,18 @@ export default function DocumentsPage() {
           onClose={() => setBulk(null)}
           onApply={(edit) => {
             setBulk(null);
+            void runBulk({ action: 'edit', edit }, t('Changed'));
+          }}
+        />
+      )}
+      {pathModal && (
+        <StoragePathModal
+          paths={storagePaths.data ?? []}
+          libraryIds={selectedLibraries()}
+          admin={admin}
+          onClose={() => setPathModal(false)}
+          onApply={(edit) => {
+            setPathModal(false);
             void runBulk({ action: 'edit', edit }, t('Changed'));
           }}
         />

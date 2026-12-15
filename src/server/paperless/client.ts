@@ -344,6 +344,12 @@ export class PaperlessClient {
     return this.req<PaperlessDocumentType>('/document_types/', { method: 'POST', body: { name, matching_algorithm: 0, ...extra } });
   }
 
+  /** Remove the owner of a tag, correspondent or document type: visible to every Paperless user (#1123). */
+  async clearOwner(kind: 'tag' | 'correspondent' | 'documentType', id: number): Promise<void> {
+    const path = { tag: '/tags/', correspondent: '/correspondents/', documentType: '/document_types/' }[kind];
+    await this.req(`${path}${id}/`, { method: 'PATCH', body: { owner: null } });
+  }
+
   createCustomField(name: string, dataType: PaperlessCustomFieldType, currency?: string): Promise<PaperlessCustomField> {
     const body: Record<string, unknown> = { name, data_type: dataType };
     if (dataType === 'monetary' && currency) body.extra_data = { default_currency: currency };

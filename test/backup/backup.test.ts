@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TarWriter, readTar } from '../../src/server/backup/tar.js';
 import { BackupPasswordError, decryptStream, encryptStream } from '../../src/server/backup/crypto.js';
-import { backupLocation, createBackup, listBackups, pruneBackups } from '../../src/server/backup/backup.js';
+import { backupLocation, createBackup, listBackups, pruneBackups, retention } from '../../src/server/backup/backup.js';
 import { applyPendingRestore, pendingRestore, stageRestore } from '../../src/server/backup/restore.js';
 import { AppContext } from '../../src/server/context.js';
 import { LocalBackend } from '../../src/server/archive/backend.js';
@@ -239,9 +239,60 @@ describe('backup and restore', () => {
     );
     for (const n of names) fs.writeFileSync(path.join(dir, n), 'x');
     fs.writeFileSync(path.join(dir, 'other.tar'), 'not ours');
-    expect(await pruneBackups(dir, 2)).toEqual([names[1], names[0]]);
+    expect(await pruneBackups(dir, { daily: 2, weekly: 0, monthly: 0, yearly: 0 })).toEqual([names[1], names[0]]);
     expect((await listBackups(dir)).map((b) => b.name)).toEqual([names[3], names[2]]);
     expect(fs.existsSync(path.join(dir, 'other.tar'))).toBe(true);
+  });
+});
+
+describe('keeping backups per day, week, month and year (#1121)', () => {
+  /** A backup at a local time, as its name has it. */
+  const at = (y: number, m: number, d: number, h = 3, min = 0) => {
+    const p = (n: number) => String(n).padStart(2, '0');
+    return {
+      name: `paperless-ai-backup-${y}${p(m)}${p(d)}-${p(h)}${p(min)}00.tar`,
+      bytes: 1,
+      encrypted: false,
+      createdAt: new Date(y, m - 1, d, h, min).toISOString(),
+    };
+  };
+  const day = (name: string) => /backup-(\d{8})/.exec(name)![1];
+
+  it('keeps the newest backup of each of the last days, weeks, months and years', () => {
+    // A backup every night from October 2024 to Monday, 14 December 2026.
+    const backups = [];
+    for (let d = new Date(2024, 9, 1); d <= new Date(2026, 11, 14); d.setDate(d.getDate() + 1))
+      backups.push(at(d.getFullYear(), d.getMonth() + 1, d.getDate()));
+    const kept = retention(backups, { daily: 7, weekly: 4, monthly: 12, yearly: 2 });
+    const of = (why: string) => [...kept].filter(([, w]) => w.includes(why as never)).map(([n]) => day(n));
+    expect(of('daily')).toEqual(['20261214', '20261213', '20261212', '20261211', '20261210', '20261209', '20261208']);
+    // ISO weeks start on Monday: the 14th is the only day of its week so far.
+    expect(of('weekly')).toEqual(['20261214', '20261213', '20261206', '20261129']);
+    expect(of('monthly')).toEqual([
+      '20261214', '20261130', '20261031', '20260930', '20260831', '20260731',
+      '20260630', '20260531', '20260430', '20260331', '20260228', '20260131',
+    ]);
+    expect(of('yearly')).toEqual(['20261214', '20251231']);
+    expect(of('newest')).toEqual(['20261214']);
+    // One file counts for several periods: 21 files instead of 7 + 4 + 12 + 2.
+    expect(kept.size).toBe(21);
+    expect(kept.get(at(2026, 12, 14).name)).toEqual(['newest', 'daily', 'weekly', 'monthly', 'yearly']);
+  });
+
+  it('skips periods without a backup instead of counting them', () => {
+    // Nothing in weeks 47 and 48: the backup of week 46 stands in.
+    const backups = [at(2026, 12, 14), at(2026, 12, 1), at(2026, 11, 10), at(2026, 11, 2)];
+    const kept = retention(backups, { daily: 0, weekly: 3, monthly: 0, yearly: 0 });
+    expect([...kept.keys()].map(day)).toEqual(['20261214', '20261201', '20261110']);
+  });
+
+  it('keeps the newest backup of a day, and always the newest of all', () => {
+    const backups = [at(2026, 12, 14, 3), at(2026, 12, 14, 18, 30), at(2026, 12, 13, 3), at(2026, 12, 13, 9)];
+    const daily = retention(backups, { daily: 2, weekly: 0, monthly: 0, yearly: 0 });
+    expect([...daily.keys()]).toEqual([at(2026, 12, 14, 18, 30).name, at(2026, 12, 13, 9).name]);
+    // Everything off: the newest still stays, e.g. the one made before an update.
+    expect([...retention(backups, { daily: 0, weekly: 0, monthly: 0, yearly: 0 })]).toEqual([[at(2026, 12, 14, 18, 30).name, ['newest']]]);
+    expect(retention([], { daily: 7, weekly: 4, monthly: 12, yearly: 2 }).size).toBe(0);
   });
 });
 

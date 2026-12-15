@@ -105,6 +105,11 @@ describe('document detail and editing', () => {
     expect(byFilter.ok).toBe(2);
     expect(h.paperless.docs.get(1)!.document_type).toBe(h.paperless.documentTypeByName('Bill')!.id);
 
+    // Storage paths are set in Paperless-ngx in companion mode (#1122).
+    const storagePath = await h.inject({ method: 'POST', url: '/api/documents/bulk', headers: { cookie }, payload: { ids: [1], action: 'edit', edit: { storagePath: 1 } } });
+    expect(storagePath.statusCode).toBe(400);
+    expect(storagePath.json().error).toMatch(/Paperless-ngx/);
+
     const failed = (await h.inject({ method: 'POST', url: '/api/documents/bulk', headers: { cookie }, payload: { ids: [999], action: 'delete' } })).json() as BulkEditResult;
     expect(failed.failed[0].id).toBe(999);
     // Deleted (into the trash of Paperless-ngx): the processing state goes at once, so the

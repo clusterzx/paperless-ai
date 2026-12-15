@@ -229,7 +229,7 @@ function DetailsForm({
         {(pathsOfLibrary.length > 0 || draft.storagePath) && (
           <Field label={t('Storage path')} hint={t('Where the file goes in the folder view.')}>
             <Select value={draft.storagePath} onChange={(e) => set({ storagePath: e.target.value })} disabled={readOnly}>
-              <option value="">{t('None – the template of the folder view')}</option>
+              <option value="">{t('None (the template of the folder view)')}</option>
               {pathsOfLibrary.map((sp) => (
                 <option key={sp.id} value={sp.id}>
                   {sp.name}

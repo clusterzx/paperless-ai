@@ -396,6 +396,33 @@ test('OCR page finds documents with poor text, reads them and the AI renames the
   await page.getByRole('tab', { name: /OCR done/ }).click();
   await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
 
+  // The column headers sort and filter (#1124); tab, sort and filter are remembered.
+  const titleHeader = page.getByRole('columnheader', { name: /Title/ });
+  const sortByTitle = async () => {
+    await titleHeader.getByRole('button').click();
+    await page.getByRole('dialog', { name: 'Title' }).getByRole('button', { name: 'Title', exact: true }).click();
+  };
+  await sortByTitle();
+  await expect(titleHeader).toHaveAttribute('aria-sort', 'ascending');
+  await sortByTitle();
+  await expect(titleHeader).toHaveAttribute('aria-sort', 'descending');
+  await page.getByRole('columnheader', { name: /OCR/ }).getByRole('button').click();
+  const ocrMenu = page.getByRole('dialog', { name: 'OCR' });
+  await ocrMenu.getByLabel('OCR result').selectOption('replaced');
+  await expect(page.getByText('OCR result: Text replaced')).toBeVisible();
+  await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
+  await ocrMenu.getByLabel('OCR result').selectOption('kept');
+  await page.keyboard.press('Escape');
+  await expect(ocrMenu).toBeHidden();
+  await expect(page.getByText('No documents in this view')).toBeVisible();
+  await expect(page.getByRole('tab', { name: /OCR done 0/ })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('OCR result: Original kept')).toBeVisible();
+  await expect(page.getByRole('tab', { name: /OCR done/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('columnheader', { name: /Title/ })).toHaveAttribute('aria-sort', 'descending');
+  await page.getByRole('button', { name: 'Remove filter OCR result: Original kept' }).click();
+  await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
+
   await page.getByRole('button', { name: 'Show text' }).first().click();
   const dialog = page.getByRole('dialog');
   // Side by side: the text before the OCR and the OCR result that is in Paperless now.

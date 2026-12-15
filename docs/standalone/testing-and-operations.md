@@ -101,7 +101,7 @@ folders, Settings → Archive & connection).
 | `PAPERLESS_AI_EXPORT_DIR` | `archive.builtin.exportDir` | empty: exports from the web interface go below `<dataDir>/exports` only |
 | `PAPERLESS_AI_MAX_UPLOAD_MB` | `archive.builtin.maxUploadMb` | `200` |
 | `PAPERLESS_AI_READERS` | – | `min(4, cpus)` worker threads for reads |
-| `BACKUP_KEEP` (and the other `BACKUP_*`, see [Backup and restore](../guide/backup.md#environment-variables)) | `backup.keep` | `7` |
+| `BACKUP_KEEP` (and the other `BACKUP_*`, see [Backup and restore](../guide/backup.md#environment-variables)) | `backup.keep` (days; `keepWeekly`, `keepMonthly`, `keepYearly`) | `7` |
 
 Mail accounts, WebDAV, intake folders, libraries and workflows are configured in the UI (database).
 
