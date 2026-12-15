@@ -453,6 +453,22 @@ test('puts the filters on top as dropdowns and keeps that and the tile size (#11
   await expect(page.getByText('1 document match')).toBeVisible();
   await expect(bar.getByRole('button', { name: /^Tags/ })).toContainText('1');
 
+  // A second click on a tag excludes it (documents without it), a third removes it again.
+  await bar.getByRole('button', { name: /^Tags/ }).click();
+  await tags.getByRole('button', { name: /^zzz-sort/ }).click();
+  await expect(tags.getByRole('button', { name: 'zzz-sort: excluded' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/tagsNone=\d+/);
+  // Also above the list, as a struck-through chip.
+  await expect(page.locator('span[title="Excluded: documents without zzz-sort"]')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sortiertest eins' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sortiertest zwei' })).toHaveCount(0);
+  await tags.getByRole('button', { name: 'zzz-sort: excluded' }).click();
+  await expect(tags.getByRole('button', { name: /^zzz-sort/ })).toHaveAttribute('aria-pressed', 'false');
+  await expect(page).not.toHaveURL(/tagsNone=/);
+  await tags.getByRole('button', { name: /^zzz-sort/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('1 document match')).toBeVisible();
+
   await page.getByRole('button', { name: 'Grid', exact: true }).click();
   const tile = page.getByRole('article', { name: 'Sortiertest zwei' });
   await page.getByRole('button', { name: 'Large tiles' }).click();
@@ -664,6 +680,43 @@ test('turns a page of a PDF as a new version', async ({ page }) => {
   expect(versions[0]).toMatchObject({ version: 2, comment: '1 page(s) turned' });
 });
 
+test('tiles: page count, actions on hover; large tiles show the search match, more details and turn pages (#1127, #1128)', async ({ page }) => {
+  await login(page);
+  const res = await appRequest(page).post('/api/documents/upload', {
+    multipart: {
+      file: { name: 'blaettern.pdf', mimeType: 'application/pdf', buffer: makePdf([['Blaetterdokument Seite eins'], ['Seite zwei mit Quittengelee'], ['Seite drei']]) },
+      skipAnalysis: 'true',
+    },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+  const id = (await res.json()).results[0].documentId as number;
+  expect((await appRequest(page).post(`/api/documents/${id}/notes`, { data: { text: 'Nachsehen' } })).ok()).toBe(true);
+
+  await page.goto('/documents?view=grid&q=Quittengelee');
+  await page.getByRole('button', { name: 'Large tiles' }).click();
+  const tile = page.getByRole('article', { name: /blaettern/i });
+  const count = tile.getByTitle('3 pages');
+  await expect(count).toHaveText('3');
+  // Where the search matched, and more about the document in one line.
+  await expect(tile.locator('mark', { hasText: 'Quittengelee' })).toBeVisible();
+  await expect(tile.getByTitle(/1 note/)).toBeVisible();
+  // Turning the pages in the tile (built-in archive): the page is really rendered.
+  await tile.hover();
+  await tile.getByRole('button', { name: 'Next page' }).click();
+  await expect(count).toHaveText('2/3');
+  const second = tile.getByRole('img', { name: 'Page 2 of 3' });
+  await expect.poll(() => second.evaluate((i) => (i as unknown as { naturalWidth: number }).naturalWidth)).toBeGreaterThan(0);
+  await tile.getByRole('button', { name: 'Previous page' }).click();
+  await expect(count).toHaveText('3');
+
+  // Medium tiles: no turning; details, preview and download over the thumbnail.
+  await page.getByRole('button', { name: 'Medium tiles' }).click();
+  await expect(tile.getByRole('button', { name: 'Next page' })).toHaveCount(0);
+  await tile.hover();
+  await expect(tile.getByRole('link', { name: 'Download' })).toBeVisible();
+  await expect(tile.getByRole('link', { name: 'Download' })).toHaveAttribute('href', `/api/documents/${id}/file?original=true&inline=false`);
+});
+
 test('adds a note to a document', async ({ page }) => {
   await login(page);
   const res = await appRequest(page).post('/api/documents/upload', {
@@ -839,15 +892,22 @@ test('speaks German to a German browser and switches the language in the account
   const page = await context.newPage();
   await page.goto('/login');
   await expect(page.locator('html')).toHaveAttribute('lang', 'de');
-  await page.fill('#username', USER);
-  await page.fill('#password', PASSWORD);
-  await page.getByRole('button', { name: de('Sign in'), exact: true }).click();
-  await expect(
-    page.getByRole('heading', {
-      level: 1,
-      name: greeting(['Good night', 'Good morning', 'Good afternoon', 'Good evening'].map(de)),
-    }),
-  ).toBeVisible();
+  const home = page.getByRole('heading', {
+    level: 1,
+    name: greeting(['Good night', 'Good morning', 'Good afternoon', 'Good evening'].map(de)),
+  });
+  // As login(): the sign-in rate limit can answer "retry in N seconds" after the other tests.
+  for (let attempt = 0; attempt < 3 && page.url().endsWith('/login'); attempt++) {
+    await page.fill('#username', USER);
+    await page.fill('#password', PASSWORD);
+    await page.getByRole('button', { name: de('Sign in'), exact: true }).click();
+    const limited = page.getByRole('alert').filter({ hasText: /Rate limit exceeded/ });
+    await expect(home.or(limited)).toBeVisible();
+    if (await home.isVisible()) break;
+    const seconds = Number(/retry in (\d+)/.exec((await limited.textContent()) ?? '')?.[1] ?? 30);
+    await page.waitForTimeout((seconds + 1) * 1000);
+  }
+  await expect(home).toBeVisible();
   expect(de('Sign in')).not.toBe('Sign in');
   await expect(
     page
