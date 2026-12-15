@@ -182,6 +182,28 @@ describe('automatic processing', () => {
     expect(hh.paperless.calls('POST', '/api/correspondents/').map((c) => c.body)).toContainEqual({ name: 'Initech', matching_algorithm: 0, owner: null });
   });
 
+  it('removes an owner Paperless-ngx set although sharing is on (#1123)', async () => {
+    const hh = await harness({ config: { processing: { overwriteCorrespondent: true } } });
+    seedBasic(hh);
+    // A Paperless-ngx that makes the API user the owner despite `owner: null`.
+    hh.paperless.ownerOnCreate = 3;
+    hh.llm.reply((req) => (req.user.includes('ACME') ? analysisJson({ title: 'Contract renewal', correspondent: 'Initech', tags: ['Contract'] }) : analysisFor(req)));
+    await scan(hh);
+    const initech = hh.paperless.correspondentByName('Initech')!;
+    const contract = hh.paperless.tagByName('Contract')!;
+    expect(initech.owner).toBeNull();
+    expect(contract.owner).toBeNull();
+    expect(hh.paperless.calls('PATCH', `/api/tags/${contract.id}/`).map((c) => c.body)).toEqual([{ owner: null }]);
+    expect(hh.paperless.calls('PATCH', `/api/correspondents/${initech.id}/`).map((c) => c.body)).toEqual([{ owner: null }]);
+
+    // As Paperless-ngx normally does: created without owner, nothing to remove.
+    hh.paperless.ownerOnCreate = null;
+    const before = hh.paperless.calls('PATCH', /^\/api\/tags\/\d+\/$/).length;
+    await hh.ctx.metadata(null).resolveTag('Shared', true);
+    expect(hh.paperless.tagByName('Shared')!.owner).toBeNull();
+    expect(hh.paperless.calls('PATCH', /^\/api\/tags\/\d+\/$/)).toHaveLength(before);
+  });
+
   it('takes the existing correspondent for a variant of its name (legal form, region word)', async () => {
     const hh = await harness({ config: { processing: { overwriteCorrespondent: true } } });
     seedBasic(hh);
@@ -203,6 +225,8 @@ describe('automatic processing', () => {
     hh.llm.reply(analysisFor);
     await scan(hh);
     expect(hh.paperless.tagByName('Contract')!.owner).toBe(3);
+    // Sharing off: the owner stays, nothing is removed.
+    expect(hh.paperless.calls('PATCH', /^\/api\/tags\/\d+\/$/)).toHaveLength(0);
     // the existing correspondent is kept by default
     expect(hh.paperless.docs.get(102)!.correspondent).toBe(10);
   });

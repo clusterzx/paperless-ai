@@ -169,7 +169,7 @@ export class MetadataCache {
     kind: Kind,
     rawName: string,
     create: boolean,
-    creator: (name: string) => Promise<{ id: number; name: string }>,
+    creator: (name: string) => Promise<{ id: number; name: string; owner?: number | null }>,
   ): Promise<ResolveResult> {
     const name = cleanName(rawName);
     if (!name) return { id: null, name, created: false };
@@ -185,7 +185,12 @@ export class MetadataCache {
       try {
         const created = await creator(name);
         this.add(kind, created);
-        log.info(`Created ${kind} "${created.name}" (id ${created.id})`);
+        // The owner Paperless-ngx reports, so the log shows whether sharing worked (#1123); the
+        // built-in archive has no owners of tags, correspondents and types.
+        const owner = created.owner;
+        const ownerNote = owner === undefined ? '' : owner === null ? ', no owner' : `, owner: user ${owner}`;
+        log.info(`Created ${kind} "${created.name}" (id ${created.id}${ownerNote})`);
+        if (owner != null && kind !== 'customField' && this.opts.shareCreated?.() !== false) await this.share(kind, created, owner);
         return { id: created.id, name: created.name, created: true };
       } catch (err) {
         // Most likely created concurrently (unique constraint) – reload and look again.
@@ -199,6 +204,23 @@ export class MetadataCache {
     })().finally(() => this.pending.delete(key));
     this.pending.set(key, p);
     return p;
+  }
+
+  /**
+   * Sharing is on, the object was created without an owner, and Paperless-ngx made one its owner all
+   * the same (#1123): the owner is removed, so every Paperless user can see and use it.
+   */
+  private async share(kind: 'tag' | 'correspondent' | 'documentType', created: { id: number; name: string }, owner: number): Promise<void> {
+    if (!this.source.clearOwner) return;
+    log.warn(
+      `Paperless-ngx made user ${owner} the owner of ${kind} "${created.name}" (id ${created.id}) although Paperless-AI created it without one ` +
+        `("Share created tags, correspondents and types" is on). The owner is removed.`,
+    );
+    try {
+      await this.source.clearOwner(kind, created.id);
+    } catch (err) {
+      log.warn(`Could not remove the owner of ${kind} "${created.name}" (id ${created.id}): ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /** Body fields for created objects: without owner, Paperless makes them the API user's. */

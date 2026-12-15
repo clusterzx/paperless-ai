@@ -299,6 +299,8 @@ export interface MetadataSource {
   createCorrespondent(name: string, extra?: Partial<Correspondent>): Promise<Correspondent>;
   createDocumentType(name: string, extra?: Partial<DocumentType>): Promise<DocumentType>;
   createCustomField(name: string, dataType: CustomFieldType, currency?: string): Promise<CustomField>;
+  /** Paperless-ngx: make an object shared (no owner) after it was created with one anyway (#1123). */
+  clearOwner?(kind: 'tag' | 'correspondent' | 'documentType', id: number): Promise<void>;
 }
 
 export interface MetadataUpdate {
