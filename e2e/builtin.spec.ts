@@ -607,17 +607,26 @@ test('sets the storage path of the selected documents (#1122)', async ({ page })
   // The first two documents of the list, as the page shows them.
   const list = (await (await page.request.get('/api/documents')).json()) as { results: { id: number; library_id: number }[] };
   const [first, second] = list.results;
+  const select = page.getByRole('button', { name: 'Select', exact: true });
+  const openDialog = async () => {
+    await page.goto('/documents?view=list');
+    await expect(select.first()).toBeVisible();
+    await select.nth(0).click();
+    await select.nth(1).click();
+    await expect(page.getByText('2 selected')).toBeVisible();
+    await page.getByRole('button', { name: 'Storage path', exact: true }).click();
+    return page.getByRole('dialog', { name: 'Set the storage path' });
+  };
+  // Without storage paths the button is there all the same, and the dialog says where they are added.
+  const empty = await openDialog();
+  await expect(empty.getByText(/There are no storage paths yet/)).toBeVisible();
+  await expect(empty.getByRole('link', { name: 'Open the folder view settings' })).toHaveAttribute('href', '/settings?tab=archive');
+  await empty.getByText('Close', { exact: true }).click();
+
   const created = await appRequest(page).post('/api/storage-paths', { data: { libraryId: first.library_id, name: 'Sammelordner' } });
   expect(created.ok(), await created.text()).toBe(true);
   const sp = (await created.json()) as { id: number };
-  await page.goto('/documents?view=list');
-  const select = page.getByRole('button', { name: 'Select', exact: true });
-  await expect(select.first()).toBeVisible();
-  await select.nth(0).click();
-  await select.nth(1).click();
-  await expect(page.getByText('2 selected')).toBeVisible();
-  await page.getByRole('button', { name: 'Storage path', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Set the storage path' });
+  const dialog = await openDialog();
   await expect(dialog.getByRole('button', { name: 'Apply' })).toBeDisabled();
   await dialog.getByLabel('Storage path').selectOption({ label: 'Sammelordner' });
   await dialog.getByRole('button', { name: 'Apply' }).click();

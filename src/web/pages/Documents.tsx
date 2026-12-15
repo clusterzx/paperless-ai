@@ -45,6 +45,7 @@ import {
   Alert,
   Badge,
   Button,
+  buttonClass,
   EmptyState,
   Field,
   IconButton,
@@ -552,11 +553,14 @@ function BulkEditModal({
 function StoragePathModal({
   paths,
   libraryIds,
+  admin,
   onClose,
   onApply,
 }: {
   paths: StoragePathInfo[];
   libraryIds: number[] | null;
+  /** May open the settings where storage paths are added. */
+  admin: boolean;
   onClose: () => void;
   onApply: (edit: BulkEditInput['edit']) => void;
 }) {
@@ -575,6 +579,33 @@ function StoragePathModal({
       {p.name}
     </option>
   );
+  // None yet: say where they are added (the folder view, Settings → Archive & connection).
+  if (!paths.length)
+    return (
+      <Modal
+        open
+        onClose={onClose}
+        title={t('Set the storage path')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>
+              {t('Close')}
+            </Button>
+            {admin && (
+              <Link href="/settings?tab=archive" className={buttonClass({ variant: 'primary' })}>
+                {t('Open the folder view settings')}
+              </Link>
+            )}
+          </>
+        }
+      >
+        <Alert tone="info">
+          {t(
+            'There are no storage paths yet. They belong to the folder view: switch it on in Settings → Archive & connection → Folder view and add storage paths there. Each one puts the files of its documents into folders of its own.',
+          )}
+        </Alert>
+      </Modal>
+    );
   return (
     <Modal
       open
@@ -798,7 +829,7 @@ export default function DocumentsPage() {
 
   const activeFilters = Object.keys(params).filter((k) => k !== 'sort' && k !== 'q').length;
   const admin = session?.user?.role === 'admin';
-  // Storage paths of the folder view (built-in archive): the bulk bar offers them when there are any (#1122).
+  // Storage paths of the folder view (built-in archive, #1122); without any, the dialog says where they are added.
   const builtin = Boolean(archive?.capabilities.libraries);
   const storagePaths = useAsync(
     (signal) => (builtin ? get<StoragePathInfo[]>('/api/storage-paths', signal) : Promise.resolve([] as StoragePathInfo[])),
@@ -1284,7 +1315,7 @@ export default function DocumentsPage() {
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setBulk('documentType')}>
             {t('Type')}
           </Button>
-          {builtin && Boolean(storagePaths.data?.length) && (
+          {builtin && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPathModal(true)}>
               {t('Storage path')}
             </Button>
@@ -1408,6 +1439,7 @@ export default function DocumentsPage() {
         <StoragePathModal
           paths={storagePaths.data ?? []}
           libraryIds={selectedLibraries()}
+          admin={admin}
           onClose={() => setPathModal(false)}
           onApply={(edit) => {
             setPathModal(false);

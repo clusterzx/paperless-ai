@@ -194,6 +194,9 @@ const de: Record<string, string> = {
   'Set the document type': 'Dokumenttyp festlegen',
   'Set the storage path': 'Speicherpfad festlegen',
   'Choose a storage path': 'Speicherpfad wählen',
+  'Open the folder view settings': 'Einstellungen der Ordneransicht öffnen',
+  'There are no storage paths yet. They belong to the folder view: switch it on in Settings → Archive & connection → Folder view and add storage paths there. Each one puts the files of its documents into folders of its own.':
+    'Es gibt noch keine Speicherpfade. Sie gehören zur Ordneransicht: Schalte sie unter Einstellungen → Archiv & Verbindung → Ordneransicht ein und lege dort Speicherpfade an. Jeder legt die Dateien seiner Dokumente in eigenen Ordnern ab.',
   'Where the files go in the folder view.': 'Wo die Dateien in der Ordneransicht abgelegt werden.',
   'Where the files go in the folder view. A storage path belongs to one library: documents of other libraries are not changed.':
     'Wo die Dateien in der Ordneransicht abgelegt werden. Ein Speicherpfad gehört zu einer Bibliothek: Dokumente anderer Bibliotheken werden nicht geändert.',
