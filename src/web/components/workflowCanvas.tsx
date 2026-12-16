@@ -955,46 +955,70 @@ function Canvas({ wf, setWf, data, readOnly, actionTypes, trigger, run, onClearR
     setWf({ ...wf, graph: g, allowedLibraries: [...new Set(targets)] });
   };
 
-  const nodes: FlowNode[] = graph.nodes.map((n) => {
-    const state = run ? stateOf(run, n) : null;
-    return {
-      id: n.id,
-      type: 'wf',
-      position: n.position,
-      selected: n.id === selected,
-      deletable: !readOnly && n.kind !== 'trigger',
-      data: {
-        node: n,
-        subtitle: subtitleOf(n, wf, (id) => data.workflows.find((w) => w.id === id)?.name),
-        state,
-        idle: Boolean(run) && state === null && n.kind !== 'trigger',
-        connected: graph.edges.filter((e) => e.from === n.id).map((e) => e.port),
-      },
-    };
-  });
-  const edges: FlowEdge[] = graph.edges.map((e) => ({
-    id: edgeId(e),
-    type: 'wf',
-    source: e.from,
-    sourceHandle: e.port,
-    target: e.to,
-    deletable: !readOnly,
-    data: { error: e.port === 'error' },
-    markerEnd: {
-      type: MarkerType.ArrowClosed,
-      width: 16,
-      height: 16,
-      color: e.port === 'error' ? 'var(--danger)' : 'var(--border-strong)',
-    },
-  }));
+  // The nodes as the graph describes them (data, position, selection).
+  const derived = useMemo(
+    (): FlowNode[] =>
+      graph.nodes.map((n) => {
+        const state = run ? stateOf(run, n) : null;
+        return {
+          id: n.id,
+          type: 'wf',
+          position: n.position,
+          selected: n.id === selected,
+          deletable: !readOnly && n.kind !== 'trigger',
+          data: {
+            node: n,
+            subtitle: subtitleOf(n, wf, (id) => data.workflows.find((w) => w.id === id)?.name),
+            state,
+            idle: Boolean(run) && state === null && n.kind !== 'trigger',
+            connected: graph.edges.filter((e) => e.from === n.id).map((e) => e.port),
+          },
+        };
+      }),
+    [graph, run, selected, readOnly, wf, data.workflows],
+  );
+  // The nodes React Flow works with: what it measured and the position while dragging stay here, so a
+  // node is never drawn unmeasured (hidden) and dragging does not change the whole workflow each frame.
+  const [nodes, setNodes] = useState<FlowNode[]>(derived);
+  const [shown, setShown] = useState(derived);
+  if (derived !== shown) {
+    setShown(derived);
+    const current = new Map(nodes.map((n) => [n.id, n]));
+    setNodes(
+      derived.map((d) => {
+        const l = current.get(d.id);
+        return l ? { ...d, measured: l.measured, dragging: l.dragging, position: l.dragging ? l.position : d.position } : d;
+      }),
+    );
+  }
+  const edges = useMemo(
+    (): FlowEdge[] =>
+      graph.edges.map((e) => ({
+        id: edgeId(e),
+        type: 'wf',
+        source: e.from,
+        sourceHandle: e.port,
+        target: e.to,
+        deletable: !readOnly,
+        data: { error: e.port === 'error' },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          width: 16,
+          height: 16,
+          color: e.port === 'error' ? 'var(--danger)' : 'var(--border-strong)',
+        },
+      })),
+    [graph, readOnly],
+  );
 
   const onNodesChange = (changes: NodeChangeset<FlowNode>) => {
+    const next = changes.applyTo(nodes);
+    setNodes(next);
     let g = graph;
+    const moved = new Set<string>();
     for (const c of changes.toArray()) {
-      if (c.type === 'position' && c.position) {
-        const p = { x: Math.round(c.position.x), y: Math.round(c.position.y) };
-        g = { ...g, nodes: g.nodes.map((n) => (n.id === c.id ? { ...n, position: p } : n)) };
-      } else if (c.type === 'remove') {
+      if (c.type === 'position' && c.dragging !== true) moved.add(c.id);
+      else if (c.type === 'remove') {
         if (g.nodes.find((n) => n.id === c.id)?.kind === 'trigger') continue;
         g = { nodes: g.nodes.filter((n) => n.id !== c.id), edges: g.edges.filter((e) => e.from !== c.id && e.to !== c.id) };
         if (selected === c.id) setSelected(null);
@@ -1002,6 +1026,17 @@ function Canvas({ wf, setWf, data, readOnly, actionTypes, trigger, run, onClearR
         if (c.selected) setSelected(c.id);
         else if (selected === c.id) setSelected(null);
       }
+    }
+    // A move is written into the workflow once it ends (drop, or a step with the arrow keys).
+    if (moved.size) {
+      const at = new Map(next.filter((n) => moved.has(n.id)).map((n) => [n.id, n.position]));
+      g = {
+        ...g,
+        nodes: g.nodes.map((n) => {
+          const p = at.get(n.id);
+          return p ? { ...n, position: { x: Math.round(p.x), y: Math.round(p.y) } } : n;
+        }),
+      };
     }
     if (g !== graph) setGraph(g);
   };
@@ -1086,6 +1121,16 @@ function Canvas({ wf, setWf, data, readOnly, actionTypes, trigger, run, onClearR
     setTimeout(() => void flow.fitView({ padding: 0.25, maxZoom: 1, duration: 250 }), 60);
   };
 
+  const context = useMemo(
+    () => ({
+      readOnly,
+      onAdd: (from: string, port: string) => {
+        setSelected(null);
+        setPalette({ from, port });
+      },
+    }),
+    [readOnly],
+  );
   const selectedNode = graph.nodes.find((n) => n.id === selected) ?? null;
   const updateNode = (n: GraphNode) => setGraph({ ...graph, nodes: graph.nodes.map((x) => (x.id === n.id ? n : x)) });
   const removeNode = (id: string) => {
@@ -1094,7 +1139,7 @@ function Canvas({ wf, setWf, data, readOnly, actionTypes, trigger, run, onClearR
   };
 
   return (
-    <CanvasContext.Provider value={{ readOnly, onAdd: (from, port) => (setSelected(null), setPalette({ from, port })) }}>
+    <CanvasContext.Provider value={context}>
       <div className="wf-canvas relative flex h-[72vh] min-h-[520px] overflow-hidden rounded-2xl border border-border bg-canvas">
         <div className="relative min-w-0 flex-1">
           <ReactFlow<FlowNode, FlowEdge>

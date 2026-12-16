@@ -285,6 +285,26 @@ test('starts a workflow from a template and stores a credential', async ({ page 
   // Trigger, "for each" and the tag step, connected.
   await expect(page.locator('.react-flow__node')).toHaveCount(3);
   await expect(page.locator('.react-flow__edge')).toHaveCount(2);
+  // Dragging a node: every node stays drawn while it moves, and the node stays where it was dropped.
+  // (The e2e code has no DOM types: the browser's getComputedStyle is reached through globalThis.)
+  type Styles = { getComputedStyle: (e: unknown) => { visibility: string } };
+  const hiddenNodes = () =>
+    page
+      .locator('.react-flow__node')
+      .evaluateAll((els) => els.filter((e) => (globalThis as unknown as Styles).getComputedStyle(e).visibility === 'hidden').length);
+  const tagNode = page.locator('.react-flow__node').filter({ hasText: 'Add the tag' });
+  const box = (await tagNode.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 20);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) {
+    await page.mouse.move(box.x + box.width / 2 + i * 4, box.y + 20 + i * 10);
+    expect(await hiddenNodes()).toBe(0);
+  }
+  await page.mouse.up();
+  const moved = (await tagNode.boundingBox())!;
+  expect(Math.round(moved.y - box.y)).toBeGreaterThan(80);
+  await page.getByLabel('Name', { exact: true }).fill('Tags von außen');
+  expect(await hiddenNodes()).toBe(0);
   await page.getByRole('button', { name: 'Save workflow' }).click();
   await expect(page.getByText('Workflow saved')).toBeVisible();
   // The address of the incoming webhook is shown on the trigger.
