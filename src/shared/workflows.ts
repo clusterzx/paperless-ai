@@ -46,7 +46,9 @@ export type Trigger =
    * A call of /api/hooks/workflows/<token>. The documents come from the call (`documentId`,
    * `documentIds`) or, without them, from the filter (like a schedule). The token is made by the server.
    */
-  | { type: 'webhook.incoming'; token: string; query?: string; tags?: string[]; limit?: number };
+  | { type: 'webhook.incoming'; token: string; query?: string; tags?: string[]; limit?: number }
+  /** Started by the step "Start a workflow" of another workflow (data: `{{trigger.input}}`, `{{trigger.from}}`). */
+  | { type: 'workflow.called' };
 
 export type TriggerType = Trigger['type'];
 
@@ -121,11 +123,18 @@ export type Action =
       failOnError: boolean;
       responseFormat: 'auto' | 'json' | 'text';
       sensitive: boolean;
+      /** A stored credential (Settings → Workflows): its secret is added to the request on the server. */
+      credentialId?: number | null;
     }
   /** JavaScript in a sandbox (no network, no files): gets `{ document, trigger, nodes, vars }`, its return value is the output. */
   | { type: 'run_code'; code: string; timeoutSeconds: number }
   /** Set variables of the run (`{{vars.<name>}}`). */
-  | { type: 'set_variable'; values: { name: string; value: string }[] };
+  | { type: 'set_variable'; values: { name: string; value: string }[] }
+  /**
+   * Start another workflow (its trigger is "called by another workflow"): for this document or the
+   * one `documentId` names, with `input` (a template, JSON or text) as `{{trigger.input}}`.
+   */
+  | { type: 'run_workflow'; workflowId: number; documentId: string; input: string };
 
 export type ActionType = Action['type'];
 
@@ -171,7 +180,14 @@ export type GraphNode =
   /** The first case that matches the value (`case:<id>`), else `default`. */
   | (NodeBase & { kind: 'switch'; value: string; cases: SwitchCase[] })
   /** One action: port `next`, or `error` when it failed (without an `error` edge the run fails). */
-  | (NodeBase & { kind: 'action'; action: Action });
+  | (NodeBase & { kind: 'action'; action: Action })
+  /**
+   * For each element of a list (`items`, a template giving a list): the steps after `each` run once
+   * per element (`{{loop.item}}`, `{{loop.index}}`), then the run goes on at `done`.
+   */
+  | (NodeBase & { kind: 'loop'; items: string; max: number })
+  /** Wait some minutes or until a date and time (a template); the run is kept and goes on after a restart. */
+  | (NodeBase & { kind: 'wait'; mode: 'duration' | 'until'; minutes: number; until: string });
 
 export type NodeKind = GraphNode['kind'];
 
@@ -191,7 +207,15 @@ export const NODE_ID = /^[a-z][a-z0-9_]{0,39}$/;
 export const SWITCH_CASE_ID = /^[a-z0-9_-]{1,40}$/;
 
 /** Limits of graphs and their runs (loop protection, run time). */
-export const GRAPH_LIMITS = { nodes: 100, edges: 300, stepsPerRun: 250, httpPerRun: 25, runSeconds: 300 } as const;
+export const GRAPH_LIMITS = {
+  nodes: 100,
+  edges: 300,
+  stepsPerRun: 1000,
+  httpPerRun: 100,
+  runSeconds: 300,
+  loopItems: 500,
+  waitDays: 30,
+} as const;
 
 /** The ports a node has. */
 export function portsOf(node: GraphNode): string[] {
@@ -204,7 +228,24 @@ export function portsOf(node: GraphNode): string[] {
       return [...node.cases.map((c) => `case:${c.id}`), 'default'];
     case 'action':
       return ['next', 'error'];
+    case 'loop':
+      return ['each', 'done'];
+    case 'wait':
+      return ['next'];
   }
+}
+
+/** The nodes an output leads to, directly or further on. */
+export function reachable(g: WorkflowGraph, from: string, port?: string): Set<string> {
+  const seen = new Set<string>();
+  const queue = g.edges.filter((e) => e.from === from && (port === undefined || e.port === port)).map((e) => e.to);
+  while (queue.length) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const e of g.edges) if (e.from === id) queue.push(e.to);
+  }
+  return seen;
 }
 
 /** What is wrong with a graph (empty when nothing): ids, ports, one trigger, no cycles. */
@@ -241,6 +282,14 @@ export function graphProblems(g: WorkflowGraph): string[] {
     seen.add(key);
   }
   if (!problems.length && hasCycle(g)) problems.push('The connections form a loop - a workflow runs from the trigger forward only');
+  // A waiting run is kept between two steps; inside "for each" it would lose its place in the list.
+  if (!problems.length) {
+    for (const loop of g.nodes.filter((n) => n.kind === 'loop')) {
+      const body = reachable(g, loop.id, 'each');
+      const wait = g.nodes.find((n) => n.kind === 'wait' && body.has(n.id));
+      if (wait) problems.push(`“${wait.name}” waits inside “${loop.name}” - waiting is not possible for each element`);
+    }
+  }
   return problems;
 }
 
@@ -374,6 +423,8 @@ export interface WorkflowRun {
   error: string | null;
   queuedAt: number;
   finishedAt: number | null;
+  /** A run that waits (a wait step): when it goes on. */
+  resumeAt?: number | null;
   steps?: RunStep[];
 }
 
@@ -409,6 +460,38 @@ export const ANALYSIS_ACTIONS: ActionType[] = ['analyze', 'skip_analysis'];
 export const IRREVERSIBLE_ACTIONS: ActionType[] = ['notify_email', 'notify_webhook', 'http_request'];
 
 /** Roots of `{{…}}` placeholders. */
-export const TEMPLATE_ROOTS = ['document', 'trigger', 'nodes', 'vars', 'workflow', 'run', 'now'] as const;
+export const TEMPLATE_ROOTS = ['document', 'trigger', 'nodes', 'vars', 'loop', 'workflow', 'run', 'now', 'today'] as const;
+
+// ---------------------------------------------------------------- credentials
+
+/** How a stored credential goes into a request. */
+export const CREDENTIAL_KINDS = ['bearer', 'basic', 'header', 'query'] as const;
+export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
+
+/** A stored credential as the API shows it: never its secret. */
+export interface WorkflowCredential {
+  id: number;
+  name: string;
+  kind: CredentialKind;
+  /** The header (kind header) or query parameter (kind query). */
+  field: string | null;
+  /** The user name of HTTP Basic authentication. */
+  username: string | null;
+  /** False when the secret cannot be read any more (the instance secret changed). */
+  readable: boolean;
+  /** Workflows whose HTTP requests use it. */
+  usedBy: { id: number; name: string }[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WorkflowCredentialInput {
+  name: string;
+  kind: CredentialKind;
+  field?: string | null;
+  username?: string | null;
+  /** Left out when changing: the stored secret stays. */
+  secret?: string;
+}
 
 export const TEMPLATE_FIELDS = ['title', 'correspondent', 'document_type', 'created', 'created_year', 'created_month', 'added', 'library', 'asn', 'mail_from', 'mail_subject', 'filename'] as const;

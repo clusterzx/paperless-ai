@@ -116,6 +116,8 @@ interface RunRow {
   queued_at: number;
   started_at: number | null;
   finished_at: number | null;
+  resume_at: number | null;
+  state: string | null;
   workflow_name?: string;
 }
 
@@ -127,6 +129,8 @@ export interface QueuedRun {
   trigger: TriggerType;
   parentRunId: number | null;
   payload: Record<string, unknown>;
+  /** Where a run that waited goes on (null: from the start). */
+  state: Record<string, unknown> | null;
 }
 
 function parseJson<T>(s: string, fallback: T): T {
@@ -282,20 +286,46 @@ export class WorkflowRepo {
     return res.changes ? Number(res.lastInsertRowid) : null;
   }
 
-  /** Take the next queued run (marks it running) – of a document without a run in progress, so the runs of a document go in order. */
-  claim(): QueuedRun | null {
+  /**
+   * Take the next queued run (marks it running) of a document without a run in progress, so the
+   * runs of a document go in order. Runs that wait are taken once their time has come.
+   */
+  claim(now = Date.now()): QueuedRun | null {
     return this.db.transaction(() => {
       const r = this.db
         .prepare(
-          `SELECT * FROM workflow_runs q WHERE q.status = 'queued' AND q.dry_run = 0
+          `SELECT * FROM workflow_runs q WHERE q.status = 'queued' AND q.dry_run = 0 AND (q.resume_at IS NULL OR q.resume_at <= ?)
              AND (q.document_id IS NULL OR NOT EXISTS (SELECT 1 FROM workflow_runs x WHERE x.status = 'running' AND x.document_id = q.document_id))
            ORDER BY q.queued_at, q.id LIMIT 1`,
         )
-        .get() as RunRow | undefined;
+        .get(now) as RunRow | undefined;
       if (!r) return null;
-      this.db.prepare("UPDATE workflow_runs SET status = 'running', started_at = ? WHERE id = ?").run(Date.now(), r.id);
-      return { id: r.id, workflowId: r.workflow_id, revision: r.revision, documentId: r.document_id, trigger: r.trigger, parentRunId: r.parent_run_id, payload: parseJson(r.payload, {}) };
+      this.db.prepare("UPDATE workflow_runs SET status = 'running', started_at = ?, resume_at = NULL WHERE id = ?").run(Date.now(), r.id);
+      return {
+        id: r.id,
+        workflowId: r.workflow_id,
+        revision: r.revision,
+        documentId: r.document_id,
+        trigger: r.trigger,
+        parentRunId: r.parent_run_id,
+        payload: parseJson(r.payload, {}),
+        state: r.state ? parseJson<Record<string, unknown> | null>(r.state, null) : null,
+      };
     })();
+  }
+
+  /** A run waits (a wait step): queued again until `resumeAt`, with where it goes on. */
+  waitUntil(runId: number, resumeAt: number, state: Record<string, unknown>): void {
+    this.db.prepare("UPDATE workflow_runs SET status = 'queued', started_at = NULL, resume_at = ?, state = ? WHERE id = ?").run(resumeAt, JSON.stringify(state), runId);
+  }
+
+  /** Runs to work on now (queued and due, or running); the rest waits. */
+  busy(now = Date.now()): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS c FROM workflow_runs WHERE dry_run = 0 AND (status = 'running' OR (status = 'queued' AND (resume_at IS NULL OR resume_at <= ?)))")
+        .get(now) as { c: number }
+    ).c;
   }
 
   /** Runs left `running` by a crash go back to the queue. */
@@ -304,7 +334,7 @@ export class WorkflowRepo {
   }
 
   finish(id: number, status: RunStatus, error: string | null = null): void {
-    this.db.prepare('UPDATE workflow_runs SET status = ?, error = ?, finished_at = ? WHERE id = ?').run(status, error, Date.now(), id);
+    this.db.prepare('UPDATE workflow_runs SET status = ?, error = ?, finished_at = ?, resume_at = NULL, state = NULL WHERE id = ?').run(status, error, Date.now(), id);
   }
 
   addStep(runId: number, step: RunStep): void {
@@ -438,5 +468,6 @@ function toRun(r: RunRow): WorkflowRun {
     error: r.error,
     queuedAt: r.queued_at,
     finishedAt: r.finished_at,
+    resumeAt: r.resume_at ?? null,
   };
 }

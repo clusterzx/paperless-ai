@@ -52,6 +52,8 @@ type GraphNode = { id: string; name: string; position: { x: number; y: number } 
   | { kind: 'condition'; conditions: ConditionGroup }         // ports true, false
   | { kind: 'switch'; value: string; cases: SwitchCase[] }    // ports case:<id>, default
   | { kind: 'action'; action: Action }                        // ports next, error
+  | { kind: 'loop'; items: string; max: number }              // ports each, done
+  | { kind: 'wait'; mode: 'duration' | 'until'; minutes: number; until: string }   // port next
 );
 ```
 
@@ -72,6 +74,7 @@ templates: `{{nodes.<id>…}}`. A workflow of the list kind numbers its actions 
 | `manual` | button on the document, bulk action in the list, API | |
 | `ocr.finished` | an OCR run of a document ended | filter by outcome: `improved` (the text replaced a worse one), `kept` (the existing text was better), `failed`; data: `{{trigger.outcome}}`, `scoreBefore`, `scoreAfter`, `chars`, `pages`, `error` |
 | `analysis.failed` | an AI analysis of a document failed | `finalOnly`: only when no attempt is left; data: `{{trigger.reason}}`, `attempts`, `maxAttempts`, `final` |
+| `workflow.called` | the step "Start a workflow" of another workflow (§7.8) | data: `{{trigger.input}}`, `{{trigger.from.workflow}}`, `{{trigger.from.runId}}` |
 | `webhook.incoming` | a call of `/api/hooks/workflows/<token>` (§7.7) | the documents come from the call (`documentId`, `documentIds`) or from a filter (tags, search, limit) like a schedule; data: `{{trigger.body…}}`, `{{trigger.query…}}`, `{{trigger.headers…}}` |
 
 ## 4. Conditions
@@ -119,6 +122,7 @@ templates: `{{nodes.<id>…}}`. A workflow of the list kind numbers its actions 
 | `http_request` | method, URL, query parameters, headers (values can be marked secret), body (JSON or text), time limit (≤ 60 s), response as JSON or text; the response is the output | both |
 | `run_code` | JavaScript in the QuickJS sandbox (no network, no files, 64 MB, ≤ 30 s): gets `{ document, trigger, nodes, vars }` (the document with its text), what it returns is the output (≤ 1 MB) | both |
 | `set_variable` | names and values (templates); later steps read `{{vars.<name>}}` | both |
+| `run_workflow` | start another workflow (trigger "started by another workflow") for this document or the one a template names, with data (text or JSON) as `{{trigger.input}}` | both |
 
 * Every action has an **output** that later steps read as `{{nodes.<id>…}}`: the response of an
   HTTP request (`status`, `ok`, `headers` without cookies, `body`), the return value of code, the
@@ -197,7 +201,8 @@ CREATE TABLE workflow_run_steps (
 ```
 
 Migration 30 adds `workflows.graph` (JSON of the graph, `NULL` for a list) and
-`workflow_run_steps.node` (the graph node of a step).
+`workflow_run_steps.node` (the graph node of a step). Migration 31 adds
+`workflow_runs.resume_at` / `state` (waiting runs) and the table `workflow_credentials`.
 
 Run retention: successful runs 90 days, failed runs 1 year (settings).
 
@@ -245,6 +250,7 @@ document.added ─▶ workflows (trigger document.added)            e.g. move to
 | `{{trigger.<key>}}` | the data of the trigger (§3) |
 | `{{nodes.<id>.<path>}}` | the output of a step, e.g. `{{nodes.lookup.body.items[0].name}}`, `{{nodes.x["a b"]}}` |
 | `{{vars.<name>}}` | a variable |
+| `{{loop.item}}`, `{{loop.index}}`, `{{loop.count}}` | inside "for each": the element, its index (from 0), the number of elements |
 | `{{workflow.name}}`, `{{run.id}}`, `{{now}}`, `{{today}}` | |
 
 * A path that leads nowhere gives an empty text; objects and lists are inserted as JSON. There is
@@ -282,8 +288,18 @@ trigger → conditions (when there are any) → actions (`linearToGraph`), so bo
   before any action that does more than compute (code and variables only compute) is
   `not_matched`, like a list whose conditions do not match.
 * **Stop after match** applies when the first such action runs or a condition matches.
-* Limits: 250 steps and 5 minutes per run, 25 HTTP requests per run; graphs have no loops (checked
-  when saved, together with ids, ports and the one trigger).
+* **For each element** (`loop`): its list is a template that gives a list (the output of an HTTP
+  request or code, `{{document.tags}}`, `{{trigger.body.items}}`). The steps after `each` run once
+  per element (at most `max`, ≤ 500), then the run goes on at `done`; its output is
+  `{ count, items }`. Something else than a list fails the step.
+* **Wait** (`wait`): some minutes (≤ 30 days) or until a date / date and time (a template; a date
+  means midnight, local time; a time in the past does not wait). Field changes are written first;
+  the run stays `queued` with `resume_at` and `state` (the steps still to run, the outputs and
+  variables) and goes on when its time has come, also after a restart (checked every 30 s). A
+  test does not wait. Waiting inside "for each" is refused when saving.
+* Limits: 1,000 steps and 5 minutes per run (a waiting run gets 5 minutes again when it goes on),
+  100 HTTP requests per run; graphs have no cycles (checked when saved, together with ids, ports
+  and the one trigger) - repeating is what "for each" does.
 
 ### 7.6 Security
 
@@ -300,6 +316,14 @@ trigger → conditions (when there are any) → actions (`linearToGraph`), so bo
   goes to the checked address (no DNS rebinding); IPv4 addresses inside IPv6 ones (mapped, NAT64,
   6to4) count as what they are. Redirects (at most 3) are checked again; credentials are not sent
   on to another origin. Responses are limited to 2 MB. `notify_webhook` keeps its own rules.
+* **Credentials** (Settings → Notifications → Workflows: credentials, administrators,
+  `/api/workflows/credentials`): a bearer token, a user name and password (HTTP Basic), a header
+  or a query parameter, stored encrypted (AES-256-GCM, key derived from the instance secret, like
+  stored mail passwords) in `workflow_credentials`. An HTTP request names one (`credentialId`);
+  the secret is put into the request on the server and never sent on to another origin by a
+  redirect. The API lists them without their secrets (and which workflows use them); one in use
+  cannot be deleted; changing one without a secret keeps the stored one. A new instance secret
+  makes them unreadable (shown, and the request says so).
 * **Secrets:** header and query values marked secret, the address of an HTTP request (path and
   query) and the token of an incoming webhook are shown only to administrators. The run log keeps
   method, address without query and status of a request, never header values; responses of
@@ -323,6 +347,25 @@ gives a new address, the old one stops working; a disabled workflow has none.
   `user-agent` and `x-*` are the trigger data. The answer is `202 { queued, runs, skipped }`.
 * 60 calls per minute per client; the usual run limits apply (10 runs per workflow and document per
   hour, chain depth).
+
+### 7.8 Starting other workflows
+
+`run_workflow` queues a run of another workflow with the trigger `workflow.called` (whatever trigger
+that workflow has otherwise; workflows meant only for this use that trigger). The called workflow
+must be enabled; a library workflow starts only workflows of its own library (checked when saved
+and when it runs), and the document must be one the calling workflow may see. The run counts as
+a child of the calling run: chains end at depth 3 (also a workflow starting itself), and the
+rate limit per workflow and document applies. It runs on its own; the step's output is
+`{ runId, workflow, documentId }`.
+
+### 7.9 Templates
+
+The workflows page offers templates (`src/web/lib/workflowTemplates.ts`) that open as a new
+workflow on the canvas: check documents whose OCR did not help (#1135), report analyses that gave
+up, read the amount of invoices, remind of due dates (wait), look up a customer number in another
+system (HTTP with a credential, error path), tag documents from another system (incoming
+webhook, for each), find the IBAN in the text (code). Names of tags, fields and addresses are
+examples to adjust. A test checks that every template is a valid workflow.
 
 ## 8. Prompt rules become workflows
 

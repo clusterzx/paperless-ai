@@ -3,7 +3,7 @@
  * version (`{title}`, `{field:Betrag}`) and paths into the data of a run:
  *
  *   {{document.title}}  {{document.custom_fields.Betrag}}  {{trigger.outcome}}
- *   {{nodes.lookup.body.items[0].name}}  {{vars.total}}  {{workflow.name}}  {{now}}  {{today}}
+ *   {{nodes.lookup.body.items[0].name}}  {{vars.total}}  {{loop.item}}  {{workflow.name}}  {{now}}  {{today}}
  *
  * A path that leads nowhere gives an empty text. Values are inserted as text (objects as JSON);
  * there are no expressions - computing is done by a code step.
@@ -19,6 +19,8 @@ export interface RunContext {
   trigger: Record<string, unknown>;
   nodes: Record<string, unknown>;
   vars: Record<string, unknown>;
+  /** Inside "for each": the element, its index (from 0) and the number of elements. */
+  loop?: { item: unknown; index: number; count: number };
 }
 
 export function newRunContext(trigger: Record<string, unknown> = {}): RunContext {
@@ -179,6 +181,9 @@ export async function resolvePath(segments: Segment[], env: TemplateEnv): Promis
       break;
     case 'vars':
       value = env.run?.vars ?? {};
+      break;
+    case 'loop':
+      value = env.run?.loop ?? {};
       break;
     case 'workflow':
       value = env.workflow ? { id: env.workflow.id, name: env.workflow.name } : {};

@@ -43,7 +43,10 @@ import {
   Library,
   Mail,
   Plus,
+  PlayCircle,
+  Repeat,
   ScanText,
+  Timer,
   Search,
   SkipForward,
   Sparkles,
@@ -63,6 +66,7 @@ import {
 import {
   graphProblems,
   IRREVERSIBLE_ACTIONS,
+  reachable,
   portsOf,
   VALUE_OPS,
   workflowActions,
@@ -77,7 +81,7 @@ import {
   type WorkflowDefinition,
   type WorkflowGraph,
 } from '@shared/workflows';
-import { Badge, Button, IconButton, Input, Select, useToast } from './ui';
+import { Badge, Button, IconButton, Input, NumberInput, Select, useToast } from './ui';
 import {
   ACTION_LABELS,
   ActionEditor,
@@ -129,12 +133,15 @@ const ACTION_LOOK: Record<ActionType, { icon: LucideIcon; tone: Tone }> = {
   http_request: { icon: Globe, tone: 'data' },
   run_code: { icon: Braces, tone: 'data' },
   set_variable: { icon: Variable, tone: 'data' },
+  run_workflow: { icon: PlayCircle, tone: 'logic' },
 };
 
 function lookOf(node: GraphNode): { icon: LucideIcon; tone: Tone } {
   if (node.kind === 'trigger') return { icon: Zap, tone: 'trigger' };
   if (node.kind === 'condition') return { icon: GitBranch, tone: 'logic' };
   if (node.kind === 'switch') return { icon: Split, tone: 'logic' };
+  if (node.kind === 'loop') return { icon: Repeat, tone: 'logic' };
+  if (node.kind === 'wait') return { icon: Timer, tone: 'logic' };
   return ACTION_LOOK[node.action.type];
 }
 
@@ -144,7 +151,7 @@ const clip = (s: string, n = 40) => (s.length > n ? `${s.slice(0, n - 1)}…` : 
 const nameOf = (node: GraphNode) => (node.kind === 'trigger' ? t('Trigger') : node.name);
 
 /** One line under the node: what it does. */
-function subtitleOf(node: GraphNode, wf: WorkflowDefinition): string {
+function subtitleOf(node: GraphNode, wf: WorkflowDefinition, workflowName?: (id: number) => string | undefined): string {
   switch (node.kind) {
     case 'trigger':
       return triggerSummary(wf.trigger);
@@ -160,9 +167,21 @@ function subtitleOf(node: GraphNode, wf: WorkflowDefinition): string {
       if (a.type === 'add_tags' || a.type === 'remove_tags') return clip(a.names.join(', ') || '-');
       if (a.type === 'set_title') return clip(a.template);
       if (a.type === 'set_variable') return clip(a.values.map((v) => v.name).join(', '));
+      if (a.type === 'run_workflow') return workflowName?.(a.workflowId) ?? '';
       return node.name === ACTION_LABELS[a.type] ? '' : ACTION_LABELS[a.type];
     }
+    case 'loop':
+      return node.items ? clip(node.items) : t('No list yet');
+    case 'wait':
+      return node.mode === 'duration' ? durationText(node.minutes) : clip(node.until || '-');
   }
+}
+
+/** "90 min", "2 h", "3 days". */
+function durationText(minutes: number): string {
+  if (minutes % 1440 === 0) return t('{n} day(s)', { n: minutes / 1440 });
+  if (minutes % 60 === 0) return t('{n} h', { n: minutes / 60 });
+  return t('{n} min', { n: minutes });
 }
 
 /** The label of an output. */
@@ -173,6 +192,7 @@ function portLabel(node: GraphNode, port: string): string {
     const c = node.cases.find((x) => `case:${x.id}` === port);
     return c ? clip(`${VALUE_OP_LABELS[c.op]} ${c.value}`.trim(), 18) : port;
   }
+  if (node.kind === 'loop') return port === 'each' ? t('each element') : t('done');
   if (port === 'error') return t('error');
   return '';
 }
@@ -305,10 +325,23 @@ function WfNode({ data, selected }: NodeProps<FlowNode>) {
           );
         })}
         {ports.includes('error') && (
+          // The error output: on the right, below the main one (its connections are dashed red).
           <>
-            <Handle id="error" type="source" position={Position.Bottom} className="wf-error" isConnectable={!readOnly} />
+            <Handle
+              id="error"
+              type="source"
+              position={Position.Right}
+              className="wf-error"
+              style={{ top: '82%' }}
+              isConnectable={!readOnly}
+            />
             {data.connected.includes('error') && (
-              <span className="pointer-events-none absolute top-full mt-1.5 text-[10px] text-danger">{t('error')}</span>
+              <span
+                className="pointer-events-none absolute left-full ml-2.5 -translate-y-1/2 rounded bg-surface/80 px-1 text-[10px] text-danger"
+                style={{ top: '82%' }}
+              >
+                {t('error')}
+              </span>
             )}
           </>
         )}
@@ -376,12 +409,14 @@ interface PaletteItem {
   group: string;
   icon: LucideIcon;
   tone: Tone;
-  make: () => { kind: 'condition' } | { kind: 'switch' } | { kind: 'action'; action: Action };
+  make: () =>
+    { kind: 'condition' } | { kind: 'switch' } | { kind: 'loop' } | { kind: 'wait' } | { kind: 'action'; action: Action };
 }
 
 function paletteItems(actionTypes: ActionType[]): PaletteItem[] {
   const groupOf = (type: ActionType) => {
     const tone = ACTION_LOOK[type].tone;
+    if (tone === 'logic') return t('Logic');
     if (tone === 'document' || tone === 'danger') return t('Change the document');
     if (tone === 'ai') return t('AI and OCR');
     if (tone === 'notify') return t('Notify');
@@ -404,6 +439,8 @@ function paletteItems(actionTypes: ActionType[]): PaletteItem[] {
       tone: 'logic',
       make: () => ({ kind: 'switch' }),
     },
+    { key: 'loop', label: t('For each element'), group: t('Logic'), icon: Repeat, tone: 'logic', make: () => ({ kind: 'loop' }) },
+    { key: 'wait', label: t('Wait'), group: t('Logic'), icon: Timer, tone: 'logic', make: () => ({ kind: 'wait' }) },
     ...actionTypes.map((type): PaletteItem => ({
       key: type,
       label: ACTION_LABELS[type],
@@ -529,6 +566,78 @@ function SwitchEditor({ node, onChange }: { node: Extract<GraphNode, { kind: 'sw
   );
 }
 
+function LoopEditor({ node, onChange }: { node: Extract<GraphNode, { kind: 'loop' }>; onChange: (n: GraphNode) => void }) {
+  return (
+    <div className="space-y-3">
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">{t('List')}</span>
+        <Input
+          className="font-mono text-xs"
+          placeholder="{{nodes.http1.body.items}}"
+          value={node.items}
+          onChange={(e) => onChange({ ...node, items: e.target.value })}
+        />
+        <span className="block text-xs text-faint">
+          {t('A placeholder that gives a list: the output of an HTTP request or code, {example} …', {
+            example: '{{document.tags}}',
+          })}
+        </span>
+      </label>
+      <label className="block space-y-1">
+        <span className="text-sm font-medium">{t('At most this many elements')}</span>
+        <NumberInput min={1} max={500} value={node.max} onChange={(max) => onChange({ ...node, max })} />
+      </label>
+      <p className="text-xs text-faint">
+        {t(
+          'The steps after “each element” run once per element and read it as {item} ({index} counts from 0). Then the run goes on at “done”.',
+          {
+            item: '{{loop.item}}',
+            index: '{{loop.index}}',
+          },
+        )}
+      </p>
+    </div>
+  );
+}
+
+function WaitEditor({ node, onChange }: { node: Extract<GraphNode, { kind: 'wait' }>; onChange: (n: GraphNode) => void }) {
+  return (
+    <div className="space-y-3">
+      <Select
+        aria-label={t('Wait')}
+        value={node.mode}
+        onChange={(e) => onChange({ ...node, mode: e.target.value as 'duration' })}
+      >
+        <option value="duration">{t('for some time')}</option>
+        <option value="until">{t('until a date')}</option>
+      </Select>
+      {node.mode === 'duration' ? (
+        <label className="block space-y-1">
+          <span className="text-sm font-medium">{t('Minutes')}</span>
+          <NumberInput min={1} max={43200} value={node.minutes} onChange={(minutes) => onChange({ ...node, minutes })} />
+          <span className="block text-xs text-faint">{durationText(node.minutes)}</span>
+        </label>
+      ) : (
+        <label className="block space-y-1">
+          <span className="text-sm font-medium">{t('Date or date and time')}</span>
+          <Input
+            className="font-mono text-xs"
+            placeholder="{{document.custom_fields.Fälligkeit}}"
+            value={node.until}
+            onChange={(e) => onChange({ ...node, until: e.target.value })}
+          />
+          <span className="block text-xs text-faint">
+            {t('e.g. {example}; a date in the past does not wait.', { example: '2027-01-31, 2027-01-31T09:00' })}
+          </span>
+        </label>
+      )}
+      <p className="text-xs text-faint">
+        {t('The run is kept and goes on later, also after a restart (at most 30 days). A test does not wait.')}
+      </p>
+    </div>
+  );
+}
+
 /** What a trigger gives (`{{trigger.…}}`). */
 const TRIGGER_DATA: Partial<Record<TriggerType, string[]>> = {
   'document.added': ['channel', 'mailFrom', 'mailSubject', 'folder', 'filename'],
@@ -537,6 +646,7 @@ const TRIGGER_DATA: Partial<Record<TriggerType, string[]>> = {
   'ocr.finished': ['outcome', 'scoreBefore', 'scoreAfter', 'chars', 'pages', 'error'],
   'analysis.failed': ['reason', 'attempts', 'maxAttempts', 'final'],
   'webhook.incoming': ['body', 'query', 'headers'],
+  'workflow.called': ['input', 'from.workflow', 'from.runId'],
 };
 
 /** Placeholders a node can use: the document, the trigger, earlier steps and variables (a click copies). */
@@ -602,6 +712,12 @@ function Placeholders({
           ...[...keys.filter((k) => k !== 'body' || !bodyKeys.length), ...bodyKeys].map((k) => `{{nodes.${n.id}.${k}}}`),
         ];
       }),
+    },
+    {
+      title: t('For each element'),
+      items: graph.nodes.some((n) => n.kind === 'loop' && reachable(graph, n.id, 'each').has(nodeId))
+        ? ['{{loop.item}}', '{{loop.index}}', '{{loop.count}}']
+        : [],
     },
     {
       title: t('Variables'),
@@ -729,6 +845,8 @@ function NodePanel({
           </div>
         )}
         {node.kind === 'switch' && <SwitchEditor node={node} onChange={onChange} />}
+        {node.kind === 'loop' && <LoopEditor node={node} onChange={onChange} />}
+        {node.kind === 'wait' && <WaitEditor node={node} onChange={onChange} />}
         {node.kind === 'action' && (
           <ActionEditor a={node.action} id={node.id} wf={wf} data={data} onChange={(action) => onChange({ ...node, action })} />
         )}
@@ -847,7 +965,7 @@ function Canvas({ wf, setWf, data, readOnly, actionTypes, trigger, run, onClearR
       deletable: !readOnly && n.kind !== 'trigger',
       data: {
         node: n,
-        subtitle: subtitleOf(n, wf),
+        subtitle: subtitleOf(n, wf, (id) => data.workflows.find((w) => w.id === id)?.name),
         state,
         idle: Boolean(run) && state === null && n.kind !== 'trigger',
         connected: graph.edges.filter((e) => e.from === n.id).map((e) => e.port),
@@ -913,7 +1031,14 @@ function Canvas({ wf, setWf, data, readOnly, actionTypes, trigger, run, onClearR
 
   const add = (item: PaletteItem, from: { from: string; port: string } | null) => {
     const made = item.make();
-    const base = made.kind === 'condition' ? 'if' : made.kind === 'switch' ? 'switch' : (ID_BASE[made.action.type] ?? 'step');
+    const base =
+      made.kind === 'action'
+        ? (ID_BASE[made.action.type] ?? 'step')
+        : made.kind === 'condition'
+          ? 'if'
+          : made.kind === 'loop'
+            ? 'each'
+            : made.kind;
     const id = freeId(graph, base);
     const source = from ? graph.nodes.find((n) => n.id === from.from) : undefined;
     let position: { x: number; y: number };
@@ -922,7 +1047,7 @@ function Canvas({ wf, setWf, data, readOnly, actionTypes, trigger, run, onClearR
       const i = Math.max(0, right.indexOf(from!.port));
       position =
         from!.port === 'error'
-          ? { x: source.position.x + 40, y: source.position.y + 200 }
+          ? { x: source.position.x + 260, y: source.position.y + 180 }
           : { x: source.position.x + 260, y: source.position.y + (i - (right.length - 1) / 2) * 150 };
     } else {
       const box = document.querySelector('.wf-canvas')?.getBoundingClientRect();
@@ -946,7 +1071,11 @@ function Canvas({ wf, setWf, data, readOnly, actionTypes, trigger, run, onClearR
               cases: [{ id: 'c1', op: 'equals', value: '' }],
               position,
             }
-          : { id, kind: 'action', name: ACTION_LABELS[made.action.type], action: made.action, position };
+          : made.kind === 'loop'
+            ? { id, kind: 'loop', name: t('For each element'), items: '', max: 100, position }
+            : made.kind === 'wait'
+              ? { id, kind: 'wait', name: t('Wait'), mode: 'duration', minutes: 60, until: '', position }
+              : { id, kind: 'action', name: ACTION_LABELS[made.action.type], action: made.action, position };
     setGraph({
       nodes: [...graph.nodes, node],
       edges: from ? [...graph.edges, { from: from.from, port: from.port, to: id }] : graph.edges,

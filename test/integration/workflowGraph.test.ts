@@ -11,7 +11,16 @@ import { makePdf } from '../helpers/pdf.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import { hashPassword, issueSession, SESSION_COOKIE } from '../../src/server/auth.js';
-import type { Action, DryRunResult, GraphNode, Workflow, WorkflowDefinition, WorkflowGraph } from '../../src/shared/workflows.js';
+import { CredentialStore } from '../../src/server/workflows/credentials.js';
+import type {
+  Action,
+  DryRunResult,
+  GraphNode,
+  WorkflowCredential,
+  Workflow,
+  WorkflowDefinition,
+  WorkflowGraph,
+} from '../../src/shared/workflows.js';
 import type { DocumentDetail } from '../../src/shared/api.js';
 
 let h: Harness;
@@ -557,5 +566,286 @@ describe('new triggers', () => {
     });
     await h.workflows.drain();
     expect(await tagsOf(id, cookie)).toEqual(['aufgegeben', 'ocr-kept']);
+  });
+});
+
+describe('loops, waiting, starting workflows and credentials', () => {
+  const T = (id = 'trigger') => ({ id, kind: 'trigger' as const, name: 'Trigger', position: at(0) });
+
+  it('runs steps for each element of a list, then goes on', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: false } } });
+    const cookie = await h.login();
+    const graph: WorkflowGraph = {
+      nodes: [
+        T(),
+        {
+          id: 'list',
+          kind: 'action',
+          name: 'List',
+          action: { type: 'run_code', code: "return ['rot', 'grün', 'blau'];", timeoutSeconds: 5 },
+          position: at(1),
+        },
+        { id: 'each', kind: 'loop', name: 'Each colour', items: '{{nodes.list}}', max: 2, position: at(2) },
+        {
+          id: 'tag',
+          kind: 'action',
+          name: 'Tag',
+          action: { type: 'add_tags', names: ['farbe-{{loop.item}}-{{loop.index}}'] },
+          position: at(3),
+        },
+        {
+          id: 'title',
+          kind: 'action',
+          name: 'Title',
+          action: { type: 'set_title', template: '{{nodes.each.count}} Farben' },
+          position: at(3, 200),
+        },
+      ],
+      edges: [
+        { from: 'trigger', port: 'next', to: 'list' },
+        { from: 'list', port: 'next', to: 'each' },
+        { from: 'each', port: 'each', to: 'tag' },
+        { from: 'each', port: 'done', to: 'title' },
+      ],
+    };
+    const wf = await create(cookie, def(graph));
+    const id = await ingest(['Farben']);
+    const run = await runOn(cookie, wf, id);
+    expect(run.status, run.error ?? '').toBe('succeeded');
+    // At most `max` elements.
+    expect(await tagsOf(id, cookie)).toEqual(['farbe-grün-1', 'farbe-rot-0']);
+    const d = (await h.inject({ method: 'GET', url: `/api/documents/${id}`, headers: { cookie } })).json() as DocumentDetail;
+    expect(d.title).toBe('2 Farben');
+    expect(run.steps!.find((s) => s.node === 'each')!.details).toMatchObject({ count: 3, cut: 2 });
+
+    // Not a list: the run fails with the reason.
+    const bad = await create(
+      cookie,
+      def({ ...graph, nodes: graph.nodes.map((n) => (n.id === 'each' ? { ...n, items: '{{document.title}}' } : n)) }),
+    );
+    expect((await runOn(cookie, bad, id)).error).toMatch(/is not a list/);
+    // Waiting inside "for each" is refused on save.
+    const waitInLoop = def({
+      nodes: [
+        ...graph.nodes,
+        { id: 'pause', kind: 'wait', name: 'Pause', mode: 'duration', minutes: 5, until: '', position: at(4) },
+      ],
+      edges: [...graph.edges, { from: 'tag', port: 'next', to: 'pause' }],
+    });
+    const refused = await h.inject({ method: 'POST', url: '/api/workflows', headers: { cookie }, payload: waitInLoop });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body).toMatch(/waiting is not possible for each element/);
+  });
+
+  it('waits, keeps the run across a restart and goes on when its time has come', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: false } } });
+    const cookie = await h.login();
+    const graph: WorkflowGraph = {
+      nodes: [
+        T(),
+        { id: 'first', kind: 'action', name: 'First', action: { type: 'add_tags', names: ['vorher'] }, position: at(1) },
+        {
+          id: 'remember',
+          kind: 'action',
+          name: 'Remember',
+          action: { type: 'set_variable', values: [{ name: 'note', value: 'gemerkt' }] },
+          position: at(2),
+        },
+        { id: 'pause', kind: 'wait', name: 'Pause', mode: 'duration', minutes: 60, until: '', position: at(3) },
+        {
+          id: 'after',
+          kind: 'action',
+          name: 'After',
+          action: { type: 'add_tags', names: ['nachher-{{vars.note}}'] },
+          position: at(4),
+        },
+      ],
+      edges: [
+        { from: 'trigger', port: 'next', to: 'first' },
+        { from: 'first', port: 'next', to: 'remember' },
+        { from: 'remember', port: 'next', to: 'pause' },
+        { from: 'pause', port: 'next', to: 'after' },
+      ],
+    };
+    const wf = await create(cookie, def(graph));
+    const id = await ingest(['Warten']);
+    let run = await runOn(cookie, wf, id);
+    expect(run.status).toBe('queued');
+    expect(run.resumeAt).toBeGreaterThan(Date.now() + 59 * 60_000);
+    expect(await tagsOf(id, cookie)).toEqual(['vorher']);
+
+    // A restart keeps it; once due, it goes on where it stopped (with its variables).
+    await h.workflows.stop();
+    h.workflows.start();
+    h.ctx.db.prepare('UPDATE workflow_runs SET resume_at = ? WHERE id = ?').run(Date.now() - 1000, run.id);
+    await h.workflows.drain();
+    run = h.ctx.repos.workflows.run(run.id)!;
+    expect(run.status, run.error ?? '').toBe('succeeded');
+    expect(await tagsOf(id, cookie)).toEqual(['nachher-gemerkt', 'vorher']);
+    expect(run.steps!.map((s) => s.node)).toEqual(['first', 'remember', 'pause', 'after']);
+
+    // A test does not wait.
+    const dry = (
+      await h.inject({
+        method: 'POST',
+        url: '/api/workflows/dry-run',
+        headers: { cookie },
+        payload: { documentId: id, workflowId: wf.id },
+      })
+    ).json() as DryRunResult;
+    expect(dry.steps.map((s) => s.node)).toEqual(['first', 'remember', 'pause', 'after']);
+    expect(dry.steps.find((s) => s.node === 'pause')!.status).toBe('planned');
+  });
+
+  it('starts other workflows with data, within the chain depth', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: false } } });
+    const cookie = await h.login();
+    const base = {
+      conditions: { op: 'all' as const, items: [] },
+      stopAfterMatch: false,
+      allowedLibraries: [],
+      libraryId: null,
+      enabled: true,
+      graph: null,
+    };
+    const child = await create(cookie, {
+      ...base,
+      name: 'Child',
+      trigger: { type: 'workflow.called' },
+      actions: [{ type: 'add_tags', names: ['{{trigger.input.tag}}', 'von-{{trigger.from.workflow}}'] }],
+    });
+    const parent = await create(cookie, {
+      ...base,
+      name: 'Parent',
+      trigger: { type: 'manual' },
+      actions: [{ type: 'run_workflow', workflowId: child.id, documentId: '', input: '{"tag": "{{document.title}}-kind"}' }],
+    });
+    const id = await ingest(['Aufruf']);
+    const run = await runOn(cookie, parent, id);
+    expect(run.status, run.error ?? '').toBe('succeeded');
+    await h.workflows.drain();
+    const childRun = h.ctx.repos.workflows.runs({ workflowId: child.id })[0];
+    expect(childRun).toMatchObject({ status: 'succeeded', trigger: 'workflow.called' });
+    const title = ((await h.inject({ method: 'GET', url: `/api/documents/${id}`, headers: { cookie } })).json() as DocumentDetail)
+      .title;
+    expect(await tagsOf(id, cookie)).toEqual([`${title}-kind`, 'von-Parent'].sort());
+
+    // A workflow that starts itself ends at the chain depth.
+    const self = await create(cookie, {
+      ...base,
+      name: 'Self',
+      trigger: { type: 'workflow.called' },
+      actions: [{ type: 'add_tags', names: ['x'] }],
+    });
+    await h.inject({
+      method: 'PUT',
+      url: `/api/workflows/${self.id}`,
+      headers: { cookie },
+      payload: {
+        ...base,
+        name: 'Self',
+        trigger: { type: 'manual' },
+        actions: [{ type: 'run_workflow', workflowId: self.id, documentId: '', input: '' }],
+      },
+    });
+    await runOn(cookie, self, id);
+    await h.workflows.drain();
+    const runs = h.ctx.repos.workflows.runs({ workflowId: self.id });
+    expect(runs.some((r) => r.status === 'failed' && /deeper than 3/.test(r.error ?? ''))).toBe(true);
+    expect(runs.length).toBeLessThanOrEqual(5);
+    // An unknown workflow is refused on save.
+    const unknown = await h.inject({
+      method: 'POST',
+      url: '/api/workflows',
+      headers: { cookie },
+      payload: { ...base, name: 'X', trigger: { type: 'manual' }, actions: [{ type: 'run_workflow', workflowId: 9999 }] },
+    });
+    expect(unknown.statusCode).toBe(400);
+  });
+
+  it('keeps credentials encrypted and puts them only into the request', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: false }, workflows: { httpAccess: 'all' } } });
+    const admin = await h.login();
+    const { base, calls } = await api();
+    const created = await h.inject({
+      method: 'POST',
+      url: '/api/workflows/credentials',
+      headers: { cookie: admin },
+      payload: { name: 'ERP', kind: 'bearer', secret: 'erp-token-123' },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    const cred = created.json() as WorkflowCredential;
+    expect(JSON.stringify(cred)).not.toMatch(/erp-token-123/);
+    expect(cred).toMatchObject({ name: 'ERP', kind: 'bearer', readable: true });
+    const row = h.ctx.db.prepare('SELECT secret_enc FROM workflow_credentials WHERE id = ?').get(cred.id) as {
+      secret_enc: string;
+    };
+    expect(row.secret_enc).not.toMatch(/erp-token-123/);
+    const keyCred = (
+      await h.inject({
+        method: 'POST',
+        url: '/api/workflows/credentials',
+        headers: { cookie: admin },
+        payload: { name: 'Key', kind: 'query', field: 'api_key', secret: 'q-123' },
+      })
+    ).json() as WorkflowCredential;
+
+    const request = (credentialId: number): WorkflowGraph => ({
+      nodes: [
+        T(),
+        {
+          id: 'call',
+          kind: 'action',
+          name: 'Call',
+          action: {
+            type: 'http_request',
+            method: 'GET',
+            url: `${base}/customer/1`,
+            query: [],
+            headers: [],
+            bodyType: 'none',
+            body: '',
+            timeoutSeconds: 5,
+            failOnError: true,
+            responseFormat: 'auto',
+            sensitive: false,
+            credentialId,
+          },
+          position: at(1),
+        },
+      ],
+      edges: [{ from: 'trigger', port: 'next', to: 'call' }],
+    });
+    const wf = await create(admin, def(request(cred.id)));
+    const id = await ingest(['Credential']);
+    const run = await runOn(admin, wf, id);
+    expect(run.status, run.error ?? '').toBe('succeeded');
+    expect(calls.at(-1)!.headers.authorization).toBe('Bearer erp-token-123');
+    expect(JSON.stringify(run)).not.toMatch(/erp-token-123/);
+    const viaQuery = await runOn(admin, await create(admin, def(request(keyCred.id))), id);
+    expect(viaQuery.status).toBe('succeeded');
+    expect(calls.at(-1)!.url).toMatch(/api_key=q-123/);
+    expect(JSON.stringify(viaQuery)).not.toMatch(/q-123/);
+
+    // In use: not deleted. Changing without a secret keeps it. Members cannot see the list.
+    expect(
+      (await h.inject({ method: 'DELETE', url: `/api/workflows/credentials/${cred.id}`, headers: { cookie: admin } })).statusCode,
+    ).toBe(409);
+    await h.inject({
+      method: 'PUT',
+      url: `/api/workflows/credentials/${cred.id}`,
+      headers: { cookie: admin },
+      payload: { name: 'ERP live', kind: 'bearer' },
+    });
+    await runOn(admin, wf, id);
+    expect(calls.at(-1)!.headers.authorization).toBe('Bearer erp-token-123');
+    const userId = h.ctx.repos.users.create('mia', await hashPassword('mia password 1'), 'member');
+    const mia = `${SESSION_COOKIE}=${await issueSession(h.ctx, h.ctx.repos.users.byId(userId)!)}`;
+    expect((await h.inject({ method: 'GET', url: '/api/workflows/credentials', headers: { cookie: mia } })).statusCode).toBe(403);
+    // Another instance secret (sessions end with it as well): unreadable, and the request says so.
+    h.ctx.config.update({ security: { jwtSecret: 'another-secret-another-secret-0123456789' } });
+    const store = new CredentialStore(h.ctx);
+    expect(store.get(cred.id)?.readable).toBe(false);
+    expect(() => store.resolve(cred.id)).toThrow(/cannot be read \(the instance secret changed\)/);
   });
 });

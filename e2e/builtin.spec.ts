@@ -271,6 +271,43 @@ test('builds a workflow on the canvas, tests it and runs it on a document', asyn
   await expect(page.getByText('Workflow “Strom markieren” ran')).toBeVisible({ timeout: 15_000 });
 });
 
+test('starts a workflow from a template and stores a credential', async ({ page }) => {
+  await login(page);
+  await page.goto('/workflows');
+  await page.getByRole('button', { name: 'From a template' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('listitem')
+    .filter({ hasText: 'Tag documents from another system' })
+    .getByRole('button', { name: 'Use this template' })
+    .click();
+  await expect(page).toHaveURL(/\/workflows\/new\?template=webhook-tags/);
+  // Trigger, "for each" and the tag step, connected.
+  await expect(page.locator('.react-flow__node')).toHaveCount(3);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Save workflow' }).click();
+  await expect(page.getByText('Workflow saved')).toBeVisible();
+  // The address of the incoming webhook is shown on the trigger.
+  await page
+    .locator('.react-flow__node')
+    .filter({ has: page.getByText('Trigger', { exact: true }) })
+    .click();
+  await expect(page.getByRole('complementary', { name: 'Settings of the step' }).getByRole('textbox').first()).toHaveValue(
+    /\/api\/hooks\/workflows\/[\w-]{32,}$/,
+  );
+
+  // A credential: stored without showing its secret again.
+  await page.goto('/settings?tab=notifications');
+  const card = page.locator('section').filter({ hasText: 'Workflows: credentials' });
+  await card.getByRole('button', { name: 'Add' }).click();
+  await page.getByRole('dialog').getByLabel('Name').fill('ERP');
+  await page.getByRole('dialog').getByLabel('Token or key').fill('erp-secret-token');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Credential saved')).toBeVisible();
+  await expect(card.getByText('ERP', { exact: true })).toBeVisible();
+  await expect(page.getByText('erp-secret-token')).toHaveCount(0);
+});
+
 test('the dashboard follows new documents without a reload', async ({ page }) => {
   await login(page);
   const tile = page.getByText(/^\d+ of \d+ documents$/);

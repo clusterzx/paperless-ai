@@ -56,6 +56,7 @@ export const triggerSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('schedule'), cron, query: text(500).optional(), tags: z.array(z.string().max(200)).max(50).optional(), limit: z.number().int().min(1).max(5000).optional() }),
   z.object({ type: z.literal('date.reached'), source: z.enum(['created', 'custom_field', 'calendar']), field: z.string().max(200).optional(), offsetDays: z.number().int().min(-3650).max(3650) }),
   z.object({ type: z.literal('manual') }),
+  z.object({ type: z.literal('workflow.called') }),
   z.object({ type: z.literal('ocr.finished'), outcomes: z.array(z.enum(OCR_OUTCOMES)).max(3).optional() }),
   z.object({ type: z.literal('analysis.failed'), finalOnly: z.boolean().optional() }),
   z.object({
@@ -176,6 +177,14 @@ export const actionSchema = z.discriminatedUnion('type', [
     failOnError: z.boolean().default(true),
     responseFormat: z.enum(['auto', 'json', 'text']).default('auto'),
     sensitive: z.boolean().default(false),
+    credentialId: z.number().int().positive().nullable().optional(),
+  }),
+  z.object({
+    type: z.literal('run_workflow'),
+    workflowId: z.number().int().positive(),
+    // Empty: the document of the run.
+    documentId: z.string().trim().max(500).default(''),
+    input: z.string().max(10_000).default(''),
   }),
   z.object({ type: z.literal('run_code'), code: z.string().trim().min(1).max(50_000), timeoutSeconds: z.number().int().min(1).max(30).default(5) }),
   z.object({
@@ -205,6 +214,16 @@ export const graphNodeSchema = z.discriminatedUnion('kind', [
       .max(30),
   }),
   z.object({ ...nodeBase, kind: z.literal('action'), action: actionSchema }),
+  z.object({ ...nodeBase, kind: z.literal('loop'), items: z.string().trim().min(1, 'Name the list').max(2000), max: z.number().int().min(1).max(GRAPH_LIMITS.loopItems).default(100) }),
+  z
+    .object({
+      ...nodeBase,
+      kind: z.literal('wait'),
+      mode: z.enum(['duration', 'until']),
+      minutes: z.number().int().min(1).max(GRAPH_LIMITS.waitDays * 1440).default(60),
+      until: z.string().max(500).default(''),
+    })
+    .refine((n) => n.mode === 'duration' || n.until.trim() !== '', 'Name the date to wait for'),
 ]);
 
 export const graphSchema = z

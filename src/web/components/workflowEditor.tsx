@@ -29,6 +29,7 @@ import {
   type DryRunResult,
   type RunStep,
   type Workflow,
+  type WorkflowCredential,
   type WorkflowDefinition,
   type WorkflowRun,
 } from '@shared/workflows';
@@ -101,10 +102,13 @@ export function blankWorkflow(libraryId: number | null): WorkflowDefinition {
 
 export function WorkflowEditor({
   initial,
+  template,
   onSaved,
   onDeleted,
 }: {
   initial: Workflow | null;
+  /** A new workflow from a template. */
+  template?: WorkflowDefinition | null;
   onSaved: (w: Workflow) => void;
   onDeleted: () => void;
 }) {
@@ -132,8 +136,8 @@ export function WorkflowEditor({
           allowedLibraries: initial.allowedLibraries,
           graph: initial.graph ?? null,
         }
-      : // New workflows start on the canvas, with the trigger.
-        { ...blankWorkflow(null), graph: emptyGraph() },
+      : // New workflows start on the canvas, with the trigger (or a template).
+        (template ?? { ...blankWorkflow(null), graph: emptyGraph() }),
   );
   const [view, setView] = useState<'list' | 'canvas'>(() => (!initial || initial.graph ? 'canvas' : 'list'));
   const [shownRun, setShownRun] = useState<CanvasRun | null>(null);
@@ -153,11 +157,18 @@ export function WorkflowEditor({
   const locked = Boolean(initial?.locked);
   /** The caller may change (and so test changes of) this workflow: administrators only. */
   const editable = !locked && admin;
+  const others = useAsync((signal) => get<Workflow[]>('/api/workflows', signal).catch(() => [] as Workflow[]), []);
+  const credentials = useAsync(
+    (signal) => (admin ? get<WorkflowCredential[]>('/api/workflows/credentials', signal).catch(() => []) : Promise.resolve([])),
+    [admin],
+  );
   const data: EditorData = {
     libraries: libraries.data ?? [],
     prompts: prompts.data ?? [],
     ruleInfo: ruleInfo.data ?? null,
     directory: directory.data ?? { users: [], groups: [] },
+    workflows: (others.data ?? []).filter((w) => w.id !== initial?.id),
+    credentials: credentials.data ?? [],
   };
   const analysisOnly = wf.trigger.type === 'analysis.before';
   const actionTypes = (Object.keys(ACTION_LABELS) as ActionType[]).filter(
@@ -716,7 +727,13 @@ export function RunLog({ workflowId, documentId }: { workflowId?: number; docume
               onClick={() => setOpen(open === r.id ? null : r.id)}
               aria-expanded={open === r.id}
             >
-              <Badge tone={STATUS_TONE[r.status]}>{statusLabel(r.status)}</Badge>
+              {r.status === 'queued' && r.resumeAt ? (
+                <Badge tone="info" title={formatDate(r.resumeAt, true)}>
+                  {t('waits until {time}', { time: formatDate(r.resumeAt, true) })}
+                </Badge>
+              ) : (
+                <Badge tone={STATUS_TONE[r.status]}>{statusLabel(r.status)}</Badge>
+              )}
               <span className="text-sm text-fg">
                 {workflowId ? (r.documentId ? t('Document #{id}', { id: r.documentId }) : '–') : r.workflowName}
               </span>

@@ -14,7 +14,7 @@ import { isAdmin, roleIn, type AccessScope } from '../access/scope.js';
 import { userScope } from '../access/context.js';
 import type { RunSubject } from './evaluate.js';
 import { workflowScope, type ActionEnv, type ActionHooks } from './actions.js';
-import { graphOf, mapActions, runGraph } from './graph.js';
+import { graphOf, mapActions, runGraph, type GraphRunResult, type GraphState } from './graph.js';
 import { newRunContext } from './templates.js';
 import type { QueuedRun } from './storage.js';
 import type { PromptRuleOverrides } from '../../shared/promptRules.js';
@@ -40,6 +40,8 @@ const log = logger.child({ module: 'workflows' });
 export const MAX_CHAIN_DEPTH = 3;
 /** Runs of one workflow for one document per hour. */
 export const MAX_RUNS_PER_HOUR = 10;
+/** How often runs that wait are checked. */
+const WAIT_CHECK_MS = 30_000;
 /** A new document waits at most this long for its `document.added` workflows before the analysis. */
 const SETTLE_TIMEOUT_MS = 60_000;
 
@@ -97,6 +99,8 @@ export class WorkflowEngine {
     // Dates are checked hourly (idempotent per workflow, document and date); old runs are pruned daily.
     this.timers.push(setInterval(() => void this.checkDates().catch((err) => log.error(`Date workflows failed: ${describeError(err)}`)), 3_600_000).unref());
     this.timers.push(setInterval(() => this.prune(), 86_400_000).unref());
+    // Runs that waited go on when their time has come (also after a restart).
+    this.timers.push(setInterval(() => this.pump(), WAIT_CHECK_MS).unref());
     setTimeout(() => void this.checkDates().catch(() => undefined), 5_000).unref();
     this.pump();
   }
@@ -282,7 +286,8 @@ export class WorkflowEngine {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       this.pump();
-      const queued = (this.ctx.db.prepare("SELECT COUNT(*) AS c FROM workflow_runs WHERE status IN ('queued', 'running') AND dry_run = 0").get() as { c: number }).c;
+      // Runs that wait for later do not count.
+      const queued = this.ctx.repos.workflows.busy();
       if (!queued && !this.running) return;
       if (Date.now() > deadline) throw new Error('Workflow queue did not drain');
       await new Promise<void>((r) => {
@@ -292,11 +297,41 @@ export class WorkflowEngine {
     }
   }
 
-  private hooks(): ActionHooks {
+  private hooks(caller: Workflow): ActionHooks {
     return {
       enqueue: this.processing ? (id, opts) => void this.processing!.enqueue(id, { source: 'workflow', force: true, ...opts }) : undefined,
       skipAnalysis: (id, reason) => this.skips.set(id, reason),
+      runWorkflow: (workflowId, documentId, input, parentRunId) => this.callWorkflow(caller, workflowId, documentId, input, parentRunId),
     };
+  }
+
+  /**
+   * "Start a workflow": a run of another workflow (trigger `workflow.called`) for a document the
+   * caller may see. Chains of calls end at the chain depth (also a workflow calling itself).
+   */
+  private async callWorkflow(caller: Workflow, workflowId: number, documentId: number, input: unknown, parentRunId: number | null): Promise<number> {
+    const repo = this.ctx.repos.workflows;
+    const target = repo.get(workflowId);
+    if (!target) throw new Error(`The workflow #${workflowId} does not exist any more`);
+    if (!target.enabled || target.suspendedReason) throw new Error(`The workflow “${target.name}” is ${target.enabled ? 'suspended' : 'disabled'}`);
+    if (caller.libraryId !== null && target.libraryId !== caller.libraryId) throw new Error(`“${target.name}” belongs to another library`);
+    if (parentRunId && repo.depth(parentRunId) >= MAX_CHAIN_DEPTH) throw new Error(`Chain of workflow runs deeper than ${MAX_CHAIN_DEPTH} - stopped (loop protection)`);
+    // The caller must see the document (and the called workflow runs with its own rights).
+    const doc = await this.ctx.backend(workflowScope(this.ctx, caller)).getDocument(documentId);
+    if (repo.recentRuns(target.id, doc.id, Date.now() - 3_600_000) >= MAX_RUNS_PER_HOUR) {
+      throw new Error(`Rate limit: more than ${MAX_RUNS_PER_HOUR} runs of “${target.name}” for this document in the last hour`);
+    }
+    const id = repo.enqueue({
+      workflowId: target.id,
+      revision: target.revision,
+      documentId: doc.id,
+      trigger: 'workflow.called',
+      parentRunId,
+      payload: { input: input ?? null, from: { workflowId: caller.id, workflow: caller.name, runId: parentRunId } },
+    });
+    if (id === null) throw new Error('The run could not be queued');
+    queueMicrotask(() => this.pump());
+    return id;
   }
 
   private async execute(run: QueuedRun): Promise<void> {
@@ -304,7 +339,9 @@ export class WorkflowEngine {
     const wf = repo.get(run.workflowId);
     if (!wf) return repo.finish(run.id, 'skipped', 'The workflow was deleted');
     const def = repo.revision(wf.id, run.revision) ?? wf;
-    const steps: RunStep[] = [];
+    // A run that waited goes on with the steps it had.
+    const resume = run.state ? (run.state as unknown as GraphState) : null;
+    const steps: RunStep[] = resume ? repo.steps(run.id) : [];
     const persist = () => steps.forEach((s) => repo.addStep(run.id, s));
     try {
       const suspended = this.checkOwner(wf);
@@ -342,15 +379,16 @@ export class WorkflowEngine {
         workflow: wf,
         runId: run.id,
         dryRun: false,
-        hooks: this.hooks(),
+        hooks: this.hooks(wf),
         changes: [],
         run: newRunContext({ type: run.trigger, ...trigger }),
         counters: { http: 0 },
         signal: abort.signal,
       };
-      let result: { matched: boolean };
+      let result: GraphRunResult;
       try {
         result = await runGraph(graphOf(def), env, {
+          resume,
           onMatch: () => {
             if (!def.stopAfterMatch || !batch) return;
             this.ctx.db
@@ -362,6 +400,11 @@ export class WorkflowEngine {
         clearTimeout(timer);
       }
       persist();
+      if (result.wait) {
+        repo.waitUntil(run.id, result.wait.until, result.wait.state);
+        log.info(`Workflow "${wf.name}" waits until ${new Date(result.wait.until).toISOString()} (document ${doc.id})`);
+        return;
+      }
       if (!result.matched) return repo.finish(run.id, 'not_matched');
       repo.finish(run.id, 'succeeded');
       log.info(`Workflow "${wf.name}" ran for document ${doc.id}`);

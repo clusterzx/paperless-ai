@@ -15,9 +15,10 @@ import { datePart } from '../processing/dates.js';
 import { runSandboxed } from '../processing/externalApi.js';
 import { extractWithAi, forgetFacts, type EvalEnv } from './evaluate.js';
 import { notifyInApp, notifyWebhook, sendMail, userAddresses, type NotifySubject } from './notify.js';
-import { absoluteLink, documentView, renderNames, renderTemplate, renderValue, type RunContext } from './templates.js';
+import { absoluteLink, asText, documentView, renderNames, renderTemplate, renderValue, type RunContext } from './templates.js';
 import { callHttp, HttpCallError, shownUrl, type HttpResponse } from './http.js';
 import { checkUrl, type NetPolicy } from '../util/netGuard.js';
+import { CredentialStore } from './credentials.js';
 import { GRAPH_LIMITS, IRREVERSIBLE_ACTIONS, type Action, type RunStep, type Workflow } from '../../shared/workflows.js';
 import type { PromptRuleOverrides } from '../../shared/promptRules.js';
 
@@ -25,6 +26,8 @@ import type { PromptRuleOverrides } from '../../shared/promptRules.js';
 export interface ActionHooks {
   /** Queue an AI analysis (with a library prompt and overrides) or an OCR run. */
   enqueue?: (documentId: number, opts: { ocr?: boolean; analysis?: { prompt: PromptRow | null; overrides: PromptRuleOverrides; workflow: string } }) => void;
+  /** Start another workflow for a document (returns the id of its run). */
+  runWorkflow?: (workflowId: number, documentId: number, input: unknown, parentRunId: number | null) => Promise<number>;
   /** skip_analysis outside `analysis.before`: the pending analysis of a new document is skipped. */
   skipAnalysis?: (documentId: number, reason: string) => void;
 }
@@ -111,6 +114,8 @@ export function actionLabel(a: Action): string {
       return 'Run code';
     case 'set_variable':
       return `Set ${a.values.map((v) => v.name).join(', ')}`;
+    case 'run_workflow':
+      return `Start workflow #${a.workflowId}`;
   }
 }
 
@@ -390,7 +395,7 @@ async function flush(pending: Pending, env: ActionEnv): Promise<void> {
 /** Actions other than field changes. Returns the output of the step (default: its details). */
 async function sideEffect(action: Action, step: RunStep, env: ActionEnv): Promise<unknown> {
   await sideEffectSteps(action, step, env);
-  if (action.type === 'http_request' || action.type === 'run_code' || action.type === 'set_variable') return step.details.__output;
+  if (action.type === 'http_request' || action.type === 'run_code' || action.type === 'set_variable' || action.type === 'run_workflow') return step.details.__output;
   const { irreversible: _i, ...output } = step.details;
   return output;
 }
@@ -486,6 +491,32 @@ async function sideEffectSteps(action: Action, step: RunStep, env: ActionEnv): P
       return httpStep(action, step, env);
     case 'run_code':
       return codeStep(action, step, env);
+    case 'run_workflow': {
+      const target = ctx.repos.workflows.get(action.workflowId);
+      if (!target) throw new Error(`The workflow #${action.workflowId} does not exist any more`);
+      const raw = action.documentId.trim() ? await renderValue(action.documentId, env) : doc.id;
+      const documentId = Number(raw);
+      if (!Number.isInteger(documentId) || documentId <= 0) throw new Error(`“${asText(raw)}” is not a document id`);
+      // The input: JSON when it is JSON, else the text (a single placeholder keeps its value).
+      let input: unknown = action.input.trim() ? await renderValue(action.input, env) : null;
+      if (typeof input === 'string' && /^\s*[[{]/.test(input)) {
+        try {
+          input = JSON.parse(input);
+        } catch {
+          /* text */
+        }
+      }
+      step.details = { ...step.details, workflow: target.name, documentId };
+      if (env.dryRun) {
+        setOutput(step, null, false);
+        return;
+      }
+      if (!env.hooks.runWorkflow) throw new Error('Workflows cannot be started here');
+      const runId = await env.hooks.runWorkflow(target.id, documentId, input, env.runId);
+      step.details = { ...step.details, runId };
+      setOutput(step, { runId, workflow: target.name, documentId }, false);
+      return;
+    }
     case 'set_variable': {
       const values: Record<string, unknown> = {};
       for (const v of action.values) {
@@ -525,6 +556,16 @@ async function httpStep(action: HttpAction, step: RunStep, env: ActionEnv): Prom
   for (const q of action.query) url.searchParams.append(await renderTemplate(q.name, env), await renderTemplate(q.value, env, { keepSpace: true }));
   const headers: Record<string, string> = {};
   for (const h of action.headers) headers[h.name] = (await renderTemplate(h.value, env)).replace(/[\r\n]+/g, ' ');
+  // A stored credential: its secret goes into the request here, nowhere else.
+  const credentialHeaders: string[] = [];
+  if (action.credentialId) {
+    const c = new CredentialStore(env.ctx).resolve(action.credentialId);
+    if (c.kind === 'bearer') headers.Authorization = `Bearer ${c.secret}`;
+    else if (c.kind === 'basic') headers.Authorization = `Basic ${Buffer.from(`${c.username ?? ''}:${c.secret}`).toString('base64')}`;
+    else if (c.kind === 'header' && c.field) headers[c.field] = c.secret;
+    else if (c.kind === 'query' && c.field) url.searchParams.set(c.field, c.secret);
+    credentialHeaders.push(c.kind === 'header' && c.field ? c.field.toLowerCase() : 'authorization');
+  }
   let body: string | undefined;
   if (action.bodyType !== 'none' && action.method !== 'GET' && action.method !== 'HEAD') {
     body = await renderTemplate(action.body, env, action.bodyType === 'json' ? { escape: 'json' } : {});
@@ -546,7 +587,7 @@ async function httpStep(action: HttpAction, step: RunStep, env: ActionEnv): Prom
     return;
   }
   if (++env.counters.http > GRAPH_LIMITS.httpPerRun) throw new Error(`More than ${GRAPH_LIMITS.httpPerRun} HTTP requests in one run`);
-  const secretHeaders = action.headers.filter((h) => h.secret).map((h) => h.name.toLowerCase());
+  const secretHeaders = [...action.headers.filter((h) => h.secret).map((h) => h.name.toLowerCase()), ...credentialHeaders];
   const res: HttpResponse = await callHttp(
     { method: action.method, url: url.toString(), headers, body, timeoutMs: action.timeoutSeconds * 1000, responseFormat: action.responseFormat, secretHeaders },
     policy,

@@ -25,6 +25,9 @@ import {
   type ValueOp,
   type Trigger,
   type TriggerType,
+  type CredentialKind,
+  type Workflow,
+  type WorkflowCredential,
   type WorkflowDefinition,
 } from '@shared/workflows';
 import { Button, Field, IconButton, Input, NumberInput, Select, Switch, TagInput, Textarea, useToast } from './ui';
@@ -48,6 +51,14 @@ export const TRIGGER_LABELS: Record<TriggerType, string> = {
   'ocr.finished': t('OCR finished'),
   'analysis.failed': t('The AI analysis failed'),
   'webhook.incoming': t('An incoming webhook'),
+  'workflow.called': t('Started by another workflow'),
+};
+
+export const CREDENTIAL_KIND_LABELS: Record<CredentialKind, string> = {
+  bearer: t('Bearer token'),
+  basic: t('User name and password'),
+  header: t('Header'),
+  query: t('Query parameter'),
 };
 
 export const OCR_OUTCOME_LABELS: Record<OcrOutcome, string> = {
@@ -119,6 +130,7 @@ export const ACTION_LABELS: Record<ActionType, string> = {
   http_request: t('Send an HTTP request'),
   run_code: t('Run code (JavaScript)'),
   set_variable: t('Set variables'),
+  run_workflow: t('Start a workflow'),
 };
 
 const UPDATE_FIELDS = [
@@ -257,6 +269,8 @@ export function newAction(type: ActionType): Action {
       };
     case 'set_variable':
       return { type, values: [{ name: 'value', value: '' }] };
+    case 'run_workflow':
+      return { type, workflowId: 0, documentId: '', input: '' };
     default:
       return { type } as Action;
   }
@@ -361,6 +375,10 @@ export interface EditorData {
   prompts: LibraryPrompt[];
   ruleInfo: PromptRulesInfo | null;
   directory: LibraryCandidates;
+  /** Workflows "Start a workflow" can start. */
+  workflows: Pick<Workflow, 'id' | 'name' | 'libraryId' | 'trigger'>[];
+  /** Stored credentials of HTTP requests (administrators). */
+  credentials: WorkflowCredential[];
 }
 
 // ---------------------------------------------------------------- conditions
@@ -1034,6 +1052,26 @@ export function ActionEditor({
             <PairList label={t('Parameter')} pairs={a.query} secret onChange={(query) => onChange({ ...a, query })} />
           </Field>
           <Field
+            label={t('Credential')}
+            hint={
+              data.credentials.length
+                ? t('Its secret is added on the server; nobody sees it here or in the run log.')
+                : t('Store tokens and passwords under Settings → Notifications → Workflows: credentials.')
+            }
+          >
+            <Select
+              value={a.credentialId ?? ''}
+              onChange={(e) => onChange({ ...a, credentialId: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">{t('none')}</option>
+              {data.credentials.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({CREDENTIAL_KIND_LABELS[c.kind]})
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field
             label={t('Headers')}
             hint={t('Mark keys and tokens as secret: others do not see them and the run log never contains them.')}
           >
@@ -1141,6 +1179,52 @@ export function ActionEditor({
           <p className="text-xs text-faint">{t('Later steps read them as {example}.', { example: '{{vars.name}}' })}</p>
         </div>
       );
+    case 'run_workflow': {
+      // A library workflow starts only workflows of its own library.
+      const targets = data.workflows.filter((w) => w.id > 0 && (wf.libraryId === null || w.libraryId === wf.libraryId));
+      return (
+        <div className="space-y-2.5">
+          <Field label={t('Workflow')}>
+            <Select value={a.workflowId || ''} onChange={(e) => onChange({ ...a, workflowId: Number(e.target.value) || 0 })}>
+              <option value="">{t('Choose …')}</option>
+              {targets.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                  {w.trigger.type === 'workflow.called' ? '' : ` (${TRIGGER_LABELS[w.trigger.type]})`}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field
+            label={t('Document (optional)')}
+            hint={t('Empty: this document. Or a placeholder such as {example}.', { example: '{{loop.item}}' })}
+          >
+            <Input
+              className="font-mono text-xs"
+              value={a.documentId}
+              onChange={(e) => onChange({ ...a, documentId: e.target.value })}
+            />
+          </Field>
+          <Field
+            label={t('Data (optional)')}
+            hint={t('Text or JSON with placeholders; the started workflow reads it as {example}.', {
+              example: '{{trigger.input}}',
+            })}
+          >
+            <Textarea
+              className="font-mono text-xs"
+              rows={3}
+              value={a.input}
+              placeholder='{"amount": "{{nodes.ai1.answer}}"}'
+              onChange={(e) => onChange({ ...a, input: e.target.value })}
+            />
+          </Field>
+          <p className="text-xs text-faint">
+            {t('The started workflow runs on its own; chains of workflows end after three steps.')}
+          </p>
+        </div>
+      );
+    }
     default:
       return <p className="text-xs text-faint">{t('No settings.')}</p>;
   }

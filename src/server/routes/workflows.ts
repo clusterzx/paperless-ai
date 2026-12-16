@@ -17,8 +17,20 @@ import { lockedRuleWorkflows } from '../workflows/promptRules.js';
 import { verifySmtp } from '../workflows/notify.js';
 import { mapActions } from '../workflows/graph.js';
 import { WebhookError } from '../workflows/engine.js';
+import { CredentialError, CredentialStore } from '../workflows/credentials.js';
 import { LocalBackend } from '../archive/backend.js';
-import { BUILTIN_ONLY_ACTIONS, BUILTIN_ONLY_TRIGGERS, workflowActions, type Action, type RunStatus, type Workflow, type WorkflowDefinition, type WorkflowRun } from '../../shared/workflows.js';
+import {
+  BUILTIN_ONLY_ACTIONS,
+  BUILTIN_ONLY_TRIGGERS,
+  CREDENTIAL_KINDS,
+  workflowActions,
+  type Action,
+  type RunStatus,
+  type Workflow,
+  type WorkflowCredential,
+  type WorkflowDefinition,
+  type WorkflowRun,
+} from '../../shared/workflows.js';
 import { describeError } from '../util/http.js';
 import { logger } from '../logger.js';
 
@@ -109,6 +121,16 @@ export const workflowRoutes =
         if (BUILTIN_ONLY_TRIGGERS.includes(def.trigger.type)) throw new HttpProblem(400, 'This trigger needs the built-in archive');
         if (actions.some((a) => BUILTIN_ONLY_ACTIONS.includes(a.type))) throw new HttpProblem(400, 'Moving to another library needs the built-in archive');
       } else if (def.libraryId !== null && !ctx.repos.libraries.get(def.libraryId)) throw new HttpProblem(400, 'Unknown library');
+      const credentials = new CredentialStore(ctx);
+      for (const a of actions) {
+        if (a.type === 'http_request' && a.credentialId && !credentials.exists(a.credentialId)) throw new HttpProblem(400, `The credential #${a.credentialId} does not exist`);
+        if (a.type === 'run_workflow') {
+          const target = repo.get(a.workflowId);
+          if (!target) throw new HttpProblem(400, `The workflow #${a.workflowId} to start does not exist`);
+          // A library workflow starts only workflows of its own library (they act with its rights).
+          if (def.libraryId !== null && target.libraryId !== def.libraryId) throw new HttpProblem(400, `“${target.name}” belongs to another library`);
+        }
+      }
     };
 
     app.get('/api/workflows', async (req): Promise<Workflow[]> => {
@@ -286,6 +308,50 @@ export const workflowRoutes =
         return { ok: true, fields: [...new Set(fields)] };
       },
     );
+
+    // ------------------------------------------------------------ credentials (administrators)
+
+    const credentialBody = z.object({
+      name: z.string().trim().min(1).max(100),
+      kind: z.enum(CREDENTIAL_KINDS),
+      field: z.string().trim().max(200).regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]*$/, 'Not a valid header or parameter name').nullish(),
+      username: z.string().trim().max(200).nullish(),
+      secret: z.string().min(1).max(8000).optional(),
+    });
+    const adminOnly = (scope: AccessScope) => {
+      if (!isAdmin(scope)) throw new HttpProblem(403, 'Only administrators manage credentials');
+    };
+    const credentialCall = <T>(fn: () => T): T => {
+      try {
+        return fn();
+      } catch (err) {
+        if (err instanceof CredentialError) throw new HttpProblem(err.status, err.message);
+        throw err;
+      }
+    };
+
+    app.get('/api/workflows/credentials', { schema: { description: 'Stored credentials of HTTP requests (never their secrets).' } }, async (req): Promise<WorkflowCredential[]> => {
+      adminOnly(req.access!);
+      return new CredentialStore(ctx).list();
+    });
+    app.post('/api/workflows/credentials', { schema: { body: credentialBody } }, async (req): Promise<WorkflowCredential> => {
+      adminOnly(req.access!);
+      const created = credentialCall(() => new CredentialStore(ctx).create(req.body, userIdOf(req.access!)));
+      audit(ctx, req.access, 'workflow.credential.created', `credential:${created.id}`, { name: created.name, kind: created.kind }, null);
+      return created;
+    });
+    app.put('/api/workflows/credentials/:id', { schema: { params: id, body: credentialBody } }, async (req): Promise<WorkflowCredential> => {
+      adminOnly(req.access!);
+      const changed = credentialCall(() => new CredentialStore(ctx).update(req.params.id, req.body));
+      audit(ctx, req.access, 'workflow.credential.changed', `credential:${changed.id}`, { name: changed.name, secret: req.body.secret ? 'renewed' : 'kept' }, null);
+      return changed;
+    });
+    app.delete('/api/workflows/credentials/:id', { schema: { params: id } }, async (req) => {
+      adminOnly(req.access!);
+      credentialCall(() => new CredentialStore(ctx).delete(req.params.id));
+      audit(ctx, req.access, 'workflow.credential.deleted', `credential:${req.params.id}`, {}, null);
+      return { ok: true };
+    });
 
     // ------------------------------------------------------------ incoming webhooks
 
