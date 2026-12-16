@@ -91,6 +91,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
+    "@xyflow/react": "13.0.3",
     "concurrently": "^9.2.5",
     "dompurify": "^3.5.0",
     "eslint": "^10.16.0",

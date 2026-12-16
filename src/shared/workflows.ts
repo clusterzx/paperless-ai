@@ -262,6 +262,74 @@ function hasCycle(g: WorkflowGraph): boolean {
   return visited !== g.nodes.length;
 }
 
+const STEP_X = 280;
+
+/**
+ * The graph of a workflow of the list kind: trigger → conditions (if any) → actions in order, from
+ * left to right. `label` names the action nodes.
+ */
+export function listToGraph(
+  def: Pick<WorkflowDefinition, 'conditions' | 'actions'>,
+  label: (a: Action) => string,
+  names: { trigger: string; conditions: string } = { trigger: 'Trigger', conditions: 'Conditions' },
+): WorkflowGraph {
+  const nodes: GraphNode[] = [{ id: 'trigger', kind: 'trigger', name: names.trigger, position: { x: 0, y: 0 } }];
+  const edges: GraphEdge[] = [];
+  let prev = 'trigger';
+  let port = 'next';
+  let x = STEP_X;
+  if (def.conditions.items.length) {
+    nodes.push({ id: 'conditions', kind: 'condition', name: names.conditions, conditions: def.conditions, position: { x, y: 0 } });
+    edges.push({ from: prev, port, to: 'conditions' });
+    prev = 'conditions';
+    port = 'true';
+    x += STEP_X;
+  }
+  def.actions.forEach((action, i) => {
+    const id = `a${i + 1}`;
+    nodes.push({ id, kind: 'action', name: label(action), action, position: { x, y: 0 } });
+    edges.push({ from: prev, port, to: id });
+    prev = id;
+    port = 'next';
+    x += STEP_X;
+  });
+  return { nodes, edges };
+}
+
+/**
+ * The list a graph is, when it is one: trigger → one condition node (only its `true` output used)
+ * → actions in a row, without branches or error paths. Null otherwise.
+ */
+export function graphToList(g: WorkflowGraph): Pick<WorkflowDefinition, 'conditions' | 'actions'> | null {
+  const trigger = g.nodes.find((n) => n.kind === 'trigger');
+  if (!trigger) return null;
+  const out = (id: string) => g.edges.filter((e) => e.from === id);
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  let conditions: ConditionGroup = { op: 'all', items: [] };
+  const actions: Action[] = [];
+  let edges = out(trigger.id);
+  const seen = new Set<string>([trigger.id]);
+  while (edges.length) {
+    if (edges.length !== 1) return null;
+    const node = byId.get(edges[0].to);
+    if (!node || seen.has(node.id)) return null;
+    seen.add(node.id);
+    if (node.kind === 'condition') {
+      if (actions.length || conditions.items.length || edges[0].port !== 'next') return null;
+      conditions = node.conditions;
+      edges = out(node.id);
+      if (edges.some((e) => e.port !== 'true')) return null;
+    } else if (node.kind === 'action') {
+      actions.push(node.action);
+      edges = out(node.id);
+      if (edges.some((e) => e.port !== 'next')) return null;
+    } else return null;
+  }
+  // Nodes that are not connected would be lost.
+  if (seen.size !== g.nodes.length) return null;
+  return { conditions, actions };
+}
+
 /** All actions of a workflow (its list, or the action nodes of its graph). */
 export function workflowActions(def: Pick<WorkflowDefinition, 'actions' | 'graph'>): Action[] {
   return def.graph ? def.graph.nodes.flatMap((n) => (n.kind === 'action' ? [n.action] : [])) : def.actions;

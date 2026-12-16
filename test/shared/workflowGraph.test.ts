@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { graphProblems, workflowActions, type WorkflowGraph } from '../../src/shared/workflows.js';
+import { graphProblems, graphToList, listToGraph, workflowActions, type WorkflowGraph } from '../../src/shared/workflows.js';
 import { linearToGraph } from '../../src/server/workflows/graph.js';
 import { parsePath } from '../../src/server/workflows/templates.js';
 import { compareValue } from '../../src/server/workflows/evaluate.js';
@@ -33,6 +33,26 @@ describe('workflow graphs', () => {
     expect(linearToGraph({ conditions: { op: 'all', items: [] }, actions: [{ type: 'assign_asn' }] }).edges).toEqual([
       { from: 'trigger', port: 'next', to: 'a1' },
     ]);
+  });
+
+  it('shows a graph without branches as a list again, and nothing else', () => {
+    const list = {
+      conditions: { op: 'any' as const, items: [{ type: 'text' as const, contains: 'Rechnung' }] },
+      actions: [{ type: 'add_tags' as const, names: ['a'] }, { type: 'assign_asn' as const }],
+    };
+    const g = listToGraph(list, (a) => a.type, { trigger: 'Auslöser', conditions: 'Bedingungen' });
+    expect(g.nodes.map((n) => n.name)).toEqual(['Auslöser', 'Bedingungen', 'add_tags', 'assign_asn']);
+    expect(graphToList(g)).toEqual(list);
+    expect(graphToList({ nodes: [g.nodes[0]], edges: [] })).toEqual({ conditions: { op: 'all', items: [] }, actions: [] });
+    // A "no" branch, an error path, a node without connection or two conditions: no list.
+    const no = { ...g, edges: [...g.edges, { from: 'conditions', port: 'false', to: 'a2' }] };
+    expect(graphToList(no)).toBeNull();
+    expect(graphToList({ ...g, edges: [...g.edges.slice(0, 2), { from: 'a1', port: 'error', to: 'a2' }] })).toBeNull();
+    expect(graphToList({ ...g, edges: g.edges.slice(0, 2) })).toBeNull();
+    const twice = listToGraph({ ...list, actions: [] }, (a) => a.type);
+    twice.nodes.push({ id: 'more', kind: 'condition', name: 'More', conditions: list.conditions, position: at });
+    twice.edges.push({ from: 'conditions', port: 'true', to: 'more' });
+    expect(graphToList(twice)).toBeNull();
   });
 
   it('finds what is wrong with a graph', () => {

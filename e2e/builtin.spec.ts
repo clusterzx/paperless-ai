@@ -208,20 +208,34 @@ test('sets the default library for uploads and limits an API key to a library', 
   await expect(page.getByText('Default library saved')).toBeVisible();
 });
 
-test('builds a workflow, tests it and runs it on a document', async ({ page }) => {
+test('builds a workflow on the canvas, tests it and runs it on a document', async ({ page }) => {
   await login(page);
   await page.goto('/workflows/new');
   await page.getByLabel('Name', { exact: true }).fill('Strom markieren');
-  await page.getByLabel('Trigger', { exact: true }).selectOption('manual');
-  await page.getByLabel('Condition to add').selectOption('text');
-  await page.getByRole('button', { name: 'Add condition' }).click();
-  await page.getByLabel('Text contains').fill('Stadtwerke');
-  await page.getByLabel('Action to add').selectOption('add_tags');
-  await page.getByRole('button', { name: 'Add action' }).click();
-  await page.getByRole('region', { name: 'Then' }).getByRole('combobox', { name: 'Add…' }).fill('Energie');
-  await page.getByRole('region', { name: 'Then' }).getByRole('combobox', { name: 'Add…' }).press('Enter');
+  // A workflow without branches can also be shown as a list.
+  await page.getByRole('button', { name: 'List' }).click();
+  await expect(page.getByRole('region', { name: 'Then' })).toBeVisible();
+  await page.getByRole('button', { name: 'Canvas' }).click();
 
-  // Dry run: nothing is written, the planned change is shown.
+  // The trigger: a click on the node opens its settings.
+  const settings = page.getByRole('complementary', { name: 'Settings of the step' });
+  await page.locator('.react-flow__node').filter({ hasText: 'Trigger' }).click();
+  await settings.getByLabel('Trigger', { exact: true }).selectOption('manual');
+  // "+" at its output: an if/else with a text condition.
+  await page.getByRole('button', { name: 'Add a step after Trigger' }).click();
+  await page.getByRole('complementary', { name: 'Add a step' }).getByRole('button', { name: 'If / else' }).click();
+  await settings.getByLabel('Condition to add').selectOption('text');
+  await settings.getByRole('button', { name: 'Add condition' }).click();
+  await settings.getByLabel('Text contains').fill('Stadtwerke');
+  // "+" at its "yes" output: add a tag.
+  await page.getByRole('button', { name: 'Add a step after If / else (yes)' }).click();
+  await page.getByRole('complementary', { name: 'Add a step' }).getByRole('button', { name: 'Add tags' }).click();
+  await settings.getByRole('combobox', { name: 'Add…' }).fill('Energie');
+  await settings.getByRole('combobox', { name: 'Add…' }).press('Enter');
+  await expect(page.locator('.react-flow__node')).toHaveCount(3);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(2);
+
+  // Dry run: nothing is written, the planned change is shown, and on the nodes what ran.
   await page.getByRole('button', { name: 'Test with a document' }).click();
   await page
     .getByRole('dialog')
@@ -231,6 +245,7 @@ test('builds a workflow, tests it and runs it on a document', async ({ page }) =
   await expect(page.getByText('The workflow applies')).toBeVisible();
   await expect(page.getByRole('dialog').getByText('Add tags Energie')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.react-flow__node').getByLabel('ran')).toHaveCount(2);
 
   await page.getByRole('button', { name: 'Save workflow' }).click();
   await expect(page.getByText('Workflow saved')).toBeVisible();

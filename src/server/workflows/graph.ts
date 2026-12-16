@@ -10,6 +10,7 @@ import { compareValue, evaluateGroup } from './evaluate.js';
 import { asText, renderTemplate, renderValue } from './templates.js';
 import {
   GRAPH_LIMITS,
+  listToGraph,
   type Action,
   type GraphEdge,
   type GraphNode,
@@ -20,31 +21,10 @@ import {
 /** Steps that only compute: they do not make a run "matched" by themselves. */
 const PURE_ACTIONS = new Set<Action['type']>(['run_code', 'set_variable']);
 
-const STEP_X = 280;
-
 /** The graph of a workflow of the first version: trigger → conditions (if any) → actions in order. */
 export function linearToGraph(def: Pick<WorkflowDefinition, 'conditions' | 'actions'>): WorkflowGraph {
-  const nodes: GraphNode[] = [{ id: 'trigger', kind: 'trigger', name: 'Trigger', position: { x: 0, y: 0 } }];
-  const edges: GraphEdge[] = [];
-  let prev = 'trigger';
-  let port = 'next';
-  let x = STEP_X;
-  if (def.conditions.items.length) {
-    nodes.push({ id: 'conditions', kind: 'condition', name: 'Conditions', conditions: def.conditions, position: { x, y: 0 } });
-    edges.push({ from: prev, port, to: 'conditions' });
-    prev = 'conditions';
-    port = 'true';
-    x += STEP_X;
-  }
-  def.actions.forEach((action, i) => {
-    const id = `a${i + 1}`;
-    nodes.push({ id, kind: 'action', name: actionLabel(action), action, position: { x, y: 0 } });
-    edges.push({ from: prev, port, to: id });
-    prev = id;
-    port = 'next';
-    x += STEP_X;
-  });
-  return { nodes, edges };
+  // Node names are the labels of the actions: the run log reads as before.
+  return listToGraph(def, actionLabel);
 }
 
 /** The graph a workflow runs: its own, or the one of its conditions and actions. */

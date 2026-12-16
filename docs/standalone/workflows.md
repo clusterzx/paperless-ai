@@ -359,14 +359,35 @@ Migration in M6 (once, when the schema is created):
 
 * **Workflows page:** list per library (+ global), drag to reorder, enable / disable, last run
   status, runs in the last 7 days, warnings (suspended, rate limited, failing).
-* **Editor:** three columns *When* / *If* / *Then*. The condition builder reuses the components of
+* **Canvas** (`src/web/components/workflowCanvas.tsx`, React Flow): the workflow as nodes joined by
+  connections, like a node editor. New workflows start here with their trigger.
+  * Nodes are cards with an icon (colour by kind: trigger, logic, document, AI, notify, data), their
+    name and a short summary; the trigger has a rounded left side. Inputs are on the left, outputs
+    on the right with their label (*yes* / *no*, the cases of a switch, *otherwise*); the error
+    output is at the bottom, its connections are dashed and red. A dot marks steps whose effect
+    cannot be undone.
+  * **Adding:** "+" at a free output opens the list of steps (with search, grouped: logic, change
+    the document, AI and OCR, notify, data and code) and connects the new step there; *Add a step*
+    places one without a connection. Outputs are connected by dragging; connections that would
+    close a loop or lead into the trigger are refused. A selected connection or node is removed
+    with its button or the Delete key.
+  * **Settings:** a click on a node opens its settings at the side: the forms of the list editor
+    (trigger, conditions, actions), the cases of a switch, the name of its output
+    (`{{nodes.<id>}}`) and the placeholders it can use (document, trigger, earlier steps with the
+    keys of their last output, variables); a click copies one.
+  * **Test and past runs:** the test with a document marks on each node whether it ran, failed or
+    took the "no" path, and shows its output in the settings; the same for a past run chosen in
+    the toolbar (from its run steps). Steps that did not run are faded.
+  * A save the server refuses names the step and opens its settings.
+* **List:** the three columns *When* / *If* / *Then* of the first version, for workflows without
+  branches (and for prompt rules, which are lists). The condition builder reuses the components of
   the prompt rules editor (`src/web/components/promptRules.tsx`), and the analysis action reuses
   its overrides form. Each action shows the name of its output (`{{nodes.a1}}`) and whether what
-  it sends can be undone. Workflows with a graph are shown as a list of their steps; they are
-  changed on the canvas.
+  it sends can be undone. A list can be opened on the canvas; a graph without branches can be shown
+  as a list again.
 * **Dry run:** pick a document (document picker) → shows each condition with the compared values,
-  the AI answer with its reason, and the resulting patch as a diff. Nothing is written. AI
-  conditions are really evaluated (tokens shown).
+  the AI answer with its reason, the outputs of the steps and the resulting patch as a diff.
+  Nothing is written. AI conditions are really evaluated (tokens shown).
 * **Run log:** per workflow and per document (Document → Activity tab, merged with the change log),
   with each step's details. Failed runs can be re-run.
 * **Bulk:** "Run workflow…" on a selection in the document list (manual trigger).
