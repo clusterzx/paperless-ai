@@ -438,6 +438,17 @@ test('names the libraries in the filter of the document list', async ({ page }) 
   await expect(filter.getByText('Verein', { exact: true })).toBeVisible();
   await expect(filter.getByText('Familie', { exact: true })).toBeVisible();
   await expect(filter.getByText(/^Library \d+$/)).toHaveCount(0);
+
+  // A filter that leaves no document of a library keeps the library in the filter (with 0), so the
+  // filters do not jump: here a tag only documents of "Familie" have.
+  const meta = (await (await page.request.get('/api/metadata')).json()) as { tags: { id: number; name: string }[] };
+  const familyTag = meta.tags.find((tag) => tag.name === 'mmm-sort')!;
+  await page.goto(`/documents?tags=${familyTag.id}`);
+  await expect(page.getByText('2 documents match')).toBeVisible();
+  const verein = filter.getByRole('button', { name: /^Verein/ });
+  await expect(verein).toBeVisible();
+  await expect(verein).toContainText('0');
+  await expect(filter.getByText('Familie', { exact: true })).toBeVisible();
 });
 
 test('puts the filters on top as dropdowns and keeps that and the tile size (#1113, #1114)', async ({ page }) => {

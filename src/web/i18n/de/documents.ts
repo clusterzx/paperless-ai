@@ -193,6 +193,7 @@ const de: Record<string, string> = {
   'Set the correspondent': 'Korrespondent festlegen',
   'Set the document type': 'Dokumenttyp festlegen',
   'Set the storage path': 'Speicherpfad festlegen',
+  'None in these documents': 'Keine in diesen Dokumenten',
   '{name}: excluded': '{name}: ausgeschlossen',
   'Click again to exclude {name}': 'Noch einmal klicken, um {name} auszuschließen',
   'Excluded: documents without {name}': 'Ausgeschlossen: Dokumente ohne {name}',

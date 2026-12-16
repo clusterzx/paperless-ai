@@ -297,7 +297,14 @@ function FacetList({
   const sorted = [...items].sort((a, b) => Number(chosen(b.id)) - Number(chosen(a.id)) || b.count - a.count || a.name.localeCompare(b.name));
   const filtered = find ? sorted.filter((i) => i.name.toLowerCase().includes(find.toLowerCase())) : sorted;
   const shown = all || find || bare ? filtered : filtered.slice(0, 8);
-  if (!items.length && !extra) return null;
+  // A section stays when the filter leaves nothing to choose in it, so the filters do not jump.
+  if (!items.length && !extra)
+    return (
+      <section>
+        {!bare && <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>}
+        <p className="px-2 py-1 text-xs text-faint">{t('None in these documents')}</p>
+      </section>
+    );
   return (
     <section>
       {!bare && <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>}
@@ -389,12 +396,15 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
     (signal) => (withLibraries ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
     [withLibraries],
   );
+  // Every library the user can read, also those without a match in the current filter (count 0):
+  // the section does not vanish when a filter leaves only one library with documents.
   const libraries = useMemo(() => {
     const names = new Map((libraryList.data ?? []).map((l) => [l.id, l.name]));
-    return (facets?.libraries ?? []).map((l) => ({
-      id: l.id,
-      name: names.get(l.id) ?? t('Library {id}', { id: l.id }),
-      count: l.count,
+    const ids = [...new Set([...(libraryList.data ?? []).map((l) => l.id), ...(facets?.libraries ?? []).map((l) => l.id)])];
+    return ids.map((id) => ({
+      id,
+      name: names.get(id) ?? t('Library {id}', { id }),
+      count: count(facets?.libraries, id),
     }));
   }, [facets, libraryList.data]);
   const sections: FilterSection[] = [];
@@ -418,7 +428,8 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
   const includedTags = idSet(state.tags);
   const excludedTags = idSet(state.tagsNone);
   const tags = withCounts(meta.tags, facets?.tags, [...includedTags, ...excludedTags]);
-  if (tags.length) {
+  // Shown as long as there are tags at all, also when none is in the documents of the filter.
+  if (meta.tags.length) {
     sections.push({
       key: 'tags',
       title: t('Tags'),
@@ -463,7 +474,7 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
   });
   const documentTypes = state.documentType === 'none' ? [] : idSet(state.documentType);
   const typeItems = withCounts(meta.documentTypes, facets?.documentTypes, documentTypes);
-  if (typeItems.length) {
+  if (meta.documentTypes.length) {
     sections.push({
       key: 'documentType',
       title: t('Document type'),
