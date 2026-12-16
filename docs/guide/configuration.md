@@ -56,6 +56,8 @@ Environment variables **override** stored settings (the UI shows them as locked)
 | `OIDC_APP_REDIRECT_URIS` | addresses of [apps that may sign in with single sign-on](single-sign-on.md#apps), comma-separated, e.g. `paperlessai://auth` (default none) |
 | `PASSWORD_LOGIN` | `false` = sign in with single sign-on only (takes effect only while single sign-on is set up) |
 | `PAPERLESS_AI_SMTP_HOST`, `_PORT`, `_SECURITY`, `_USER`, `_PASSWORD`, `_FROM` | e-mail server for notifications of workflows (both archives) |
+| `PAPERLESS_AI_WORKFLOW_HTTP_ACCESS` | where the step "Send an HTTP request" of workflows may connect: `public` (default, the internet only), `private` (the local network and this server only), `all`, or `off`; link-local and reserved addresses such as cloud metadata services are never reachable |
+| `PAPERLESS_AI_WORKFLOW_HTTP_ALLOWED_HOSTS` | only these hosts, comma-separated (e.g. `api.example.com,*.example.org,192.168.1.20`); empty = every host of the allowed addresses |
 | `PAPERLESS_AI_READERS`, `PAPERLESS_AI_VECTOR_WORKER` | worker threads for database reads (default `min(4, CPUs)`, `0` = none); `0` runs the vector search of *Ask your archive* in the main thread (default: a worker) |
 
 Empty variables (e.g. `OPENAI_API_KEY=` left in a compose file) are ignored, so they never replace what you configured in the web interface.

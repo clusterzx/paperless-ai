@@ -15,17 +15,19 @@ interface Job {
   fn: string;
   json: string;
   timeoutMs: number;
+  /** What runs (in messages): "Transform", "Code" … */
+  label?: string;
 }
 
 type Result = { ok: true; json?: string } | { ok: false; error: string };
 
 /** QuickJS stops the code at the deadline with "interrupted". */
-const explained = (error: string, timeoutMs: number) =>
-  /interrupted/i.test(error) ? `The transform did not finish within ${timeoutMs / 1000} s` : error;
+const explained = (error: string, job: Job) =>
+  /interrupted/i.test(error) ? `${job.label === undefined || job.label === 'Transform' ? 'The transform' : job.label} did not finish within ${job.timeoutMs / 1000} s` : error;
 
 async function run(job: Job): Promise<Result> {
   const res = await evaluate(job);
-  return res.ok ? res : { ok: false, error: explained(res.error, job.timeoutMs) };
+  return res.ok ? res : { ok: false, error: explained(res.error, job) };
 }
 
 async function evaluate({ fn, json, timeoutMs }: Job): Promise<Result> {

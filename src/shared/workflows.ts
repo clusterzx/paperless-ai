@@ -8,6 +8,24 @@ import type { EventKind } from './api.js';
 export const INTAKE_CHANNELS = ['upload', 'api', 'folder', 'mail', 'webdav', 'import', 'share', 'scan', 'webhook'] as const;
 export type IntakeChannelName = (typeof INTAKE_CHANNELS)[number];
 
+/** How an OCR run ended: its text replaced a worse one, the existing text was better, or it failed. */
+export const OCR_OUTCOMES = ['improved', 'kept', 'failed'] as const;
+export type OcrOutcome = (typeof OCR_OUTCOMES)[number];
+
+/** Comparisons of the value condition and the switch node (text, case-insensitive; numbers for gt…lte). */
+export const VALUE_OPS = ['equals', 'not_equals', 'contains', 'not_contains', 'starts_with', 'ends_with', 'matches', 'gt', 'gte', 'lt', 'lte', 'empty', 'not_empty'] as const;
+export type ValueOp = (typeof VALUE_OPS)[number];
+
+export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'] as const;
+export type HttpMethod = (typeof HTTP_METHODS)[number];
+
+/** A query parameter or header of an HTTP request. `secret`: never shown to others or stored in the run log. */
+export interface HttpPair {
+  name: string;
+  value: string;
+  secret?: boolean;
+}
+
 export type Trigger =
   | { type: 'document.added'; channels?: IntakeChannelName[] }
   | { type: 'analysis.before' }
@@ -19,7 +37,16 @@ export type Trigger =
   | { type: 'schedule'; cron: string; query?: string; tags?: string[]; limit?: number }
   /** A date of the document plus `offsetDays` is today. */
   | { type: 'date.reached'; source: 'created' | 'custom_field' | 'calendar'; field?: string; offsetDays: number }
-  | { type: 'manual' };
+  | { type: 'manual' }
+  /** OCR of a document finished (empty outcomes = any). */
+  | { type: 'ocr.finished'; outcomes?: OcrOutcome[] }
+  /** The AI analysis of a document failed; `finalOnly`: only when no attempt is left. */
+  | { type: 'analysis.failed'; finalOnly?: boolean }
+  /**
+   * A call of /api/hooks/workflows/<token>. The documents come from the call (`documentId`,
+   * `documentIds`) or, without them, from the filter (like a schedule). The token is made by the server.
+   */
+  | { type: 'webhook.incoming'; token: string; query?: string; tags?: string[]; limit?: number };
 
 export type TriggerType = Trigger['type'];
 
@@ -45,7 +72,9 @@ export type Condition =
   | { type: 'processed'; value: boolean }
   | { type: 'analysis_failed'; value: boolean }
   /** One short AI call: the answer must be `expect`. */
-  | { type: 'ai_question'; question: string; expect: boolean };
+  | { type: 'ai_question'; question: string; expect: boolean }
+  /** Compare a value of the run (`{{nodes.http.body.status}}`, `{{trigger.outcome}}` …) with another. */
+  | { type: 'value'; left: string; op: ValueOp; right?: string };
 
 export type ConditionType = Condition['type'];
 
@@ -75,7 +104,28 @@ export type Action =
   | { type: 'notify_webhook'; url: string; preset: 'generic' | 'ntfy' | 'gotify'; secret?: string; /** Dry runs only: the host of the real address (the action gets an inert one). */ previewHost?: string }
   | { type: 'notify_inapp'; users: number[]; groups: number[]; title: string; body: string }
   /** Needs `confirm: true` – set explicitly in the editor. */
-  | { type: 'move_to_trash'; confirm: boolean };
+  | { type: 'move_to_trash'; confirm: boolean }
+  /**
+   * Call an HTTP API. The response (status, headers, body) is the output of the step. Addresses are
+   * checked against the network access of workflows (Settings). `sensitive`: the response is not kept in the run log.
+   */
+  | {
+      type: 'http_request';
+      method: HttpMethod;
+      url: string;
+      query: HttpPair[];
+      headers: HttpPair[];
+      bodyType: 'none' | 'json' | 'text';
+      body: string;
+      timeoutSeconds: number;
+      failOnError: boolean;
+      responseFormat: 'auto' | 'json' | 'text';
+      sensitive: boolean;
+    }
+  /** JavaScript in a sandbox (no network, no files): gets `{ document, trigger, nodes, vars }`, its return value is the output. */
+  | { type: 'run_code'; code: string; timeoutSeconds: number }
+  /** Set variables of the run (`{{vars.<name>}}`). */
+  | { type: 'set_variable'; values: { name: string; value: string }[] };
 
 export type ActionType = Action['type'];
 
@@ -91,6 +141,130 @@ export interface WorkflowDefinition {
   stopAfterMatch: boolean;
   /** Libraries `move_to_library` may target. */
   allowedLibraries: number[];
+  /**
+   * The workflow as a graph of nodes (the canvas). Without one, `conditions` and `actions` are the
+   * workflow (and run as the graph trigger → condition → actions). With one, both are empty.
+   */
+  graph?: WorkflowGraph | null;
+}
+
+// ---------------------------------------------------------------- graphs
+
+/** A case of a switch node: its port is `case:<id>`. */
+export interface SwitchCase {
+  id: string;
+  op: ValueOp;
+  value: string;
+}
+
+interface NodeBase {
+  /** Unique in the workflow; the name of its output in templates (`{{nodes.<id>…}}`). */
+  id: string;
+  name: string;
+  position: { x: number; y: number };
+}
+
+export type GraphNode =
+  | (NodeBase & { kind: 'trigger' })
+  /** If/else: port `true` or `false`. */
+  | (NodeBase & { kind: 'condition'; conditions: ConditionGroup })
+  /** The first case that matches the value (`case:<id>`), else `default`. */
+  | (NodeBase & { kind: 'switch'; value: string; cases: SwitchCase[] })
+  /** One action: port `next`, or `error` when it failed (without an `error` edge the run fails). */
+  | (NodeBase & { kind: 'action'; action: Action });
+
+export type NodeKind = GraphNode['kind'];
+
+export interface GraphEdge {
+  from: string;
+  /** `next`, `true`, `false`, `error`, `default` or `case:<id>`. */
+  port: string;
+  to: string;
+}
+
+export interface WorkflowGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export const NODE_ID = /^[a-z][a-z0-9_]{0,39}$/;
+export const SWITCH_CASE_ID = /^[a-z0-9_-]{1,40}$/;
+
+/** Limits of graphs and their runs (loop protection, run time). */
+export const GRAPH_LIMITS = { nodes: 100, edges: 300, stepsPerRun: 250, httpPerRun: 25, runSeconds: 300 } as const;
+
+/** The ports a node has. */
+export function portsOf(node: GraphNode): string[] {
+  switch (node.kind) {
+    case 'trigger':
+      return ['next'];
+    case 'condition':
+      return ['true', 'false'];
+    case 'switch':
+      return [...node.cases.map((c) => `case:${c.id}`), 'default'];
+    case 'action':
+      return ['next', 'error'];
+  }
+}
+
+/** What is wrong with a graph (empty when nothing): ids, ports, one trigger, no cycles. */
+export function graphProblems(g: WorkflowGraph): string[] {
+  const problems: string[] = [];
+  const nodes = new Map<string, GraphNode>();
+  for (const n of g.nodes) {
+    if (!NODE_ID.test(n.id)) problems.push(`Node id “${n.id}” must start with a letter and use only a-z, 0-9 and _`);
+    if (nodes.has(n.id)) problems.push(`Node id “${n.id}” is used twice`);
+    nodes.set(n.id, n);
+    if (n.kind === 'switch') {
+      const ids = new Set<string>();
+      for (const c of n.cases) {
+        if (ids.has(c.id)) problems.push(`Case “${c.id}” of “${n.name}” is used twice`);
+        ids.add(c.id);
+      }
+    }
+  }
+  const triggers = g.nodes.filter((n) => n.kind === 'trigger');
+  if (triggers.length !== 1) problems.push('A workflow has exactly one trigger node');
+  const seen = new Set<string>();
+  for (const e of g.edges) {
+    const from = nodes.get(e.from);
+    const to = nodes.get(e.to);
+    if (!from || !to) {
+      problems.push(`A connection refers to a node that does not exist (${e.from} → ${e.to})`);
+      continue;
+    }
+    if (!portsOf(from).includes(e.port)) problems.push(`“${from.name}” has no output “${e.port}”`);
+    if (to.kind === 'trigger') problems.push('Nothing can lead into the trigger');
+    if (e.from === e.to) problems.push(`“${from.name}” cannot lead to itself`);
+    const key = `${e.from}|${e.port}|${e.to}`;
+    if (seen.has(key)) problems.push(`The connection ${e.from} → ${e.to} exists twice`);
+    seen.add(key);
+  }
+  if (!problems.length && hasCycle(g)) problems.push('The connections form a loop - a workflow runs from the trigger forward only');
+  return problems;
+}
+
+function hasCycle(g: WorkflowGraph): boolean {
+  const indegree = new Map(g.nodes.map((n) => [n.id, 0]));
+  for (const e of g.edges) indegree.set(e.to, (indegree.get(e.to) ?? 0) + 1);
+  const ready = [...indegree].filter(([, d]) => d === 0).map(([id]) => id);
+  let visited = 0;
+  while (ready.length) {
+    const id = ready.pop()!;
+    visited++;
+    for (const e of g.edges) {
+      if (e.from !== id) continue;
+      const d = (indegree.get(e.to) ?? 0) - 1;
+      indegree.set(e.to, d);
+      if (d === 0) ready.push(e.to);
+    }
+  }
+  return visited !== g.nodes.length;
+}
+
+/** All actions of a workflow (its list, or the action nodes of its graph). */
+export function workflowActions(def: Pick<WorkflowDefinition, 'actions' | 'graph'>): Action[] {
+  return def.graph ? def.graph.nodes.flatMap((n) => (n.kind === 'action' ? [n.action] : [])) : def.actions;
 }
 
 export interface Workflow extends WorkflowDefinition {
@@ -110,6 +284,8 @@ export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'skipped
 
 export interface RunStep {
   idx: number;
+  /** The graph node of the step. */
+  node?: string;
   kind: 'condition' | 'action';
   name: string;
   status: 'matched' | 'not_matched' | 'done' | 'failed' | 'skipped' | 'planned';
@@ -140,6 +316,10 @@ export interface DryRunResult {
   /** Field changes the actions would make (before → after). */
   changes: { field: string; before: unknown; after: unknown }[];
   tokens: number;
+  /** Output of each node that ran (`{{nodes.<id>}}`). */
+  outputs?: Record<string, unknown>;
+  /** Variables at the end of the run. */
+  vars?: Record<string, unknown>;
 }
 
 export function emptyGroup(op: 'all' | 'any' = 'all'): ConditionGroup {
@@ -156,5 +336,11 @@ export const BUILTIN_ONLY_ACTIONS: ActionType[] = ['move_to_library'];
 
 /** Actions that shape the analysis – the only ones allowed for `analysis.before`. */
 export const ANALYSIS_ACTIONS: ActionType[] = ['analyze', 'skip_analysis'];
+
+/** Actions whose effect outside Paperless-AI cannot be undone (marked in the editor and the run log). */
+export const IRREVERSIBLE_ACTIONS: ActionType[] = ['notify_email', 'notify_webhook', 'http_request'];
+
+/** Roots of `{{…}}` placeholders. */
+export const TEMPLATE_ROOTS = ['document', 'trigger', 'nodes', 'vars', 'workflow', 'run', 'now'] as const;
 
 export const TEMPLATE_FIELDS = ['title', 'correspondent', 'document_type', 'created', 'created_year', 'created_month', 'added', 'library', 'asn', 'mail_from', 'mail_subject', 'filename'] as const;

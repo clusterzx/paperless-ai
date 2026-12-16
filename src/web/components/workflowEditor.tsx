@@ -3,22 +3,43 @@
  * against a document, and the run log (docs/standalone/workflows.md §10).
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, FlaskConical, ListTree, Play, Plus, RotateCcw, Trash2, Undo2, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Copy,
+  FlaskConical,
+  ListTree,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
 import type { LibraryCandidates, LibraryInfo, LibraryPrompt, PromptLibrary, UserInfo, GroupInfo } from '@shared/api';
 import { EVENT_KINDS } from '@shared/api';
 import type { PromptRulesInfo } from '@shared/promptRules';
 import { emptyOverrides } from '@shared/promptRules';
 import {
+  HTTP_METHODS,
   INTAKE_CHANNELS,
+  IRREVERSIBLE_ACTIONS,
   isGroup,
+  OCR_OUTCOMES,
   TEMPLATE_FIELDS,
+  VALUE_OPS,
+  workflowActions,
   type Action,
   type ActionType,
   type Condition,
   type ConditionGroup,
   type ConditionType,
   type DryRunResult,
+  type HttpPair,
+  type OcrOutcome,
   type RunStep,
+  type ValueOp,
   type Trigger,
   type TriggerType,
   type Workflow,
@@ -63,6 +84,31 @@ export const TRIGGER_LABELS: Record<TriggerType, string> = {
   schedule: t('On a schedule'),
   'date.reached': t('A date is reached'),
   manual: t('Only when started by hand'),
+  'ocr.finished': t('OCR finished'),
+  'analysis.failed': t('The AI analysis failed'),
+  'webhook.incoming': t('An incoming webhook'),
+};
+
+const OCR_OUTCOME_LABELS: Record<OcrOutcome, string> = {
+  improved: t('the text got better'),
+  kept: t('the existing text was kept'),
+  failed: t('failed'),
+};
+
+const VALUE_OP_LABELS: Record<ValueOp, string> = {
+  equals: t('equals'),
+  not_equals: t('does not equal'),
+  contains: t('contains'),
+  not_contains: t('does not contain'),
+  starts_with: t('starts with'),
+  ends_with: t('ends with'),
+  matches: t('matches (regular expression)'),
+  gt: '>',
+  gte: '≥',
+  lt: '<',
+  lte: '≤',
+  empty: t('is empty'),
+  not_empty: t('is not empty'),
 };
 
 const CONDITION_LABELS: Record<ConditionType, string> = {
@@ -86,6 +132,7 @@ const CONDITION_LABELS: Record<ConditionType, string> = {
   processed: t('Analysed by the AI'),
   analysis_failed: t('Analysis failed'),
   ai_question: t('Ask the AI'),
+  value: t('A value of the run'),
 };
 
 const ACTION_LABELS: Record<ActionType, string> = {
@@ -108,6 +155,9 @@ const ACTION_LABELS: Record<ActionType, string> = {
   notify_webhook: t('Call a webhook'),
   notify_inapp: t('Notify in the app'),
   move_to_trash: t('Move to the trash'),
+  http_request: t('Send an HTTP request'),
+  run_code: t('Run code (JavaScript)'),
+  set_variable: t('Set variables'),
 };
 
 const UPDATE_FIELDS = [
@@ -134,6 +184,12 @@ export function triggerSummary(trigger: Trigger): string {
         : TRIGGER_LABELS[trigger.type];
     case 'schedule':
       return `${TRIGGER_LABELS.schedule} (${trigger.cron})`;
+    case 'ocr.finished':
+      return trigger.outcomes?.length
+        ? `${TRIGGER_LABELS[trigger.type]} (${trigger.outcomes.map((o) => OCR_OUTCOME_LABELS[o]).join(', ')})`
+        : TRIGGER_LABELS[trigger.type];
+    case 'analysis.failed':
+      return trigger.finalOnly ? `${TRIGGER_LABELS[trigger.type]} (${t('no attempt left')})` : TRIGGER_LABELS[trigger.type];
     case 'date.reached':
       return t('{date} {offset} days', {
         date:
@@ -180,6 +236,8 @@ function newCondition(type: ConditionType): Condition {
       return { type, value: true };
     case 'ai_question':
       return { type, question: '', expect: true };
+    case 'value':
+      return { type, left: '{{trigger.outcome}}', op: 'equals', right: '' };
     default:
       return { type, names: [] } as Condition;
   }
@@ -216,6 +274,28 @@ function newAction(type: ActionType): Action {
       return { type, users: [], groups: [], title: '{title}', body: '' };
     case 'move_to_trash':
       return { type, confirm: false };
+    case 'http_request':
+      return {
+        type,
+        method: 'GET',
+        url: 'https://',
+        query: [],
+        headers: [],
+        bodyType: 'none',
+        body: '',
+        timeoutSeconds: 15,
+        failOnError: true,
+        responseFormat: 'auto',
+        sensitive: false,
+      };
+    case 'run_code':
+      return {
+        type,
+        code: 'const m = document.content.match(/Invoice no\\.? (\\S+)/i);\nreturn { invoice: m ? m[1] : null };',
+        timeoutSeconds: 5,
+      };
+    case 'set_variable':
+      return { type, values: [{ name: 'value', value: '' }] };
     default:
       return { type } as Action;
   }
@@ -513,7 +593,100 @@ function ConditionEditor({ c, onChange, data }: { c: Condition; onChange: (c: Co
           </Select>
         </div>
       );
+    case 'value':
+      return (
+        <div className="grid gap-2 sm:grid-cols-[1fr_10rem_1fr]">
+          <Input
+            aria-label={t('Value')}
+            className="font-mono text-xs"
+            placeholder="{{nodes.a1.status}}"
+            value={c.left}
+            onChange={(e) => onChange({ ...c, left: e.target.value })}
+          />
+          <Select aria-label={t('Comparison')} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as ValueOp })}>
+            {VALUE_OPS.map((op) => (
+              <option key={op} value={op}>
+                {VALUE_OP_LABELS[op]}
+              </option>
+            ))}
+          </Select>
+          {c.op !== 'empty' && c.op !== 'not_empty' && (
+            <Input
+              aria-label={t('Compared with')}
+              value={c.right ?? ''}
+              onChange={(e) => onChange({ ...c, right: e.target.value })}
+            />
+          )}
+        </div>
+      );
   }
+}
+
+/** Name and value pairs (query parameters, headers, variables); `secret`: values can be hidden. */
+function PairList({
+  pairs,
+  onChange,
+  label,
+  secret,
+}: {
+  pairs: HttpPair[];
+  onChange: (pairs: HttpPair[]) => void;
+  label: string;
+  secret?: boolean;
+}) {
+  const set = (i: number, p: Partial<HttpPair>) => onChange(pairs.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  return (
+    <div className="space-y-1.5">
+      {pairs.map((p, i) => (
+        <div
+          key={i}
+          className={cn('grid items-center gap-1.5', secret ? 'grid-cols-[1fr_1.4fr_auto_auto]' : 'grid-cols-[1fr_1.4fr_auto]')}
+        >
+          <Input
+            aria-label={t('{label} {n}: name', { label, n: i + 1 })}
+            placeholder={t('Name')}
+            value={p.name}
+            onChange={(e) => set(i, { name: e.target.value })}
+          />
+          <Input
+            aria-label={t('{label} {n}: value', { label, n: i + 1 })}
+            placeholder={t('Value')}
+            type={p.secret ? 'password' : 'text'}
+            autoComplete="off"
+            value={p.value}
+            onChange={(e) => set(i, { value: e.target.value })}
+          />
+          {secret && (
+            <label
+              className="flex items-center gap-1 text-xs text-muted"
+              title={t('Hidden from others and never written to the run log')}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(p.secret)}
+                onChange={(e) => set(i, { secret: e.target.checked || undefined })}
+              />
+              {t('secret')}
+            </label>
+          )}
+          <IconButton
+            label={t('Remove {label} {n}', { label, n: i + 1 })}
+            onClick={() => onChange(pairs.filter((_, j) => j !== i))}
+          >
+            <X className="size-3.5" />
+          </IconButton>
+        </div>
+      ))}
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<Plus className="size-3.5" />}
+        onClick={() => onChange([...pairs, { name: '', value: '' }])}
+      >
+        {t('Add')}
+      </Button>
+    </div>
+  );
 }
 
 function GroupEditor({
@@ -614,11 +787,14 @@ function GroupEditor({
 
 function ActionEditor({
   a,
+  id,
   onChange,
   data,
   wf,
 }: {
   a: Action;
+  /** The name of its output in later steps ({{nodes.<id>}}). */
+  id: string;
   onChange: (a: Action) => void;
   data: EditorData;
   wf: WorkflowDefinition;
@@ -627,7 +803,9 @@ function ActionEditor({
   const template = (value: string, set: (v: string) => void, label: string) => (
     <Field
       label={label}
-      hint={t('Placeholders: {list}', { list: `${TEMPLATE_FIELDS.map((f) => `{${f}}`).join(' ')} {field:Name}` })}
+      hint={t('Placeholders: {list}', {
+        list: `${TEMPLATE_FIELDS.map((f) => `{${f}}`).join(' ')} {field:Name} {{document.…}} {{trigger.…}} {{nodes.…}} {{vars.…}}`,
+      })}
     >
       <Input value={value} onChange={(e) => set(e.target.value)} />
     </Field>
@@ -867,6 +1045,141 @@ function ActionEditor({
           description={t('They stay in the trash for the days the library keeps them.')}
         />
       );
+    case 'http_request': {
+      const withBody = a.method !== 'GET' && a.method !== 'HEAD';
+      return (
+        <div className="space-y-2.5">
+          <div className="grid gap-2 sm:grid-cols-[7rem_1fr]">
+            <Select
+              aria-label={t('Method')}
+              value={a.method}
+              onChange={(e) => onChange({ ...a, method: e.target.value as typeof a.method })}
+            >
+              {HTTP_METHODS.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </Select>
+            <Input
+              aria-label="URL"
+              className="font-mono text-xs"
+              placeholder="https://api.example.com/items/{{document.id}}"
+              value={a.url}
+              onChange={(e) => onChange({ ...a, url: e.target.value })}
+            />
+          </div>
+          <Field label={t('Query parameters')}>
+            <PairList label={t('Parameter')} pairs={a.query} secret onChange={(query) => onChange({ ...a, query })} />
+          </Field>
+          <Field
+            label={t('Headers')}
+            hint={t('Mark keys and tokens as secret: others do not see them and the run log never contains them.')}
+          >
+            <PairList label={t('Header')} pairs={a.headers} secret onChange={(headers) => onChange({ ...a, headers })} />
+          </Field>
+          {withBody && (
+            <Field label={t('Body')}>
+              <div className="space-y-1.5">
+                <Select
+                  aria-label={t('Body type')}
+                  value={a.bodyType}
+                  onChange={(e) => onChange({ ...a, bodyType: e.target.value as typeof a.bodyType })}
+                >
+                  <option value="none">{t('no body')}</option>
+                  <option value="json">JSON</option>
+                  <option value="text">{t('text')}</option>
+                </Select>
+                {a.bodyType !== 'none' && (
+                  <Textarea
+                    aria-label={t('Body')}
+                    className="font-mono text-xs"
+                    rows={5}
+                    value={a.body}
+                    placeholder={a.bodyType === 'json' ? '{"title": "{{document.title}}", "tags": {{document.tags}}}' : ''}
+                    onChange={(e) => onChange({ ...a, body: e.target.value })}
+                  />
+                )}
+              </div>
+            </Field>
+          )}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label={t('Time limit (seconds)')}>
+              <NumberInput
+                min={1}
+                max={60}
+                value={a.timeoutSeconds}
+                onChange={(timeoutSeconds) => onChange({ ...a, timeoutSeconds })}
+              />
+            </Field>
+            <Field label={t('Response')}>
+              <Select
+                value={a.responseFormat}
+                onChange={(e) => onChange({ ...a, responseFormat: e.target.value as typeof a.responseFormat })}
+              >
+                <option value="auto">{t('automatic')}</option>
+                <option value="json">JSON</option>
+                <option value="text">{t('text')}</option>
+              </Select>
+            </Field>
+          </div>
+          <Switch
+            checked={a.failOnError}
+            onChange={(failOnError) => onChange({ ...a, failOnError })}
+            label={t('Fail on an error status (4xx, 5xx)')}
+          />
+          <Switch
+            checked={a.sensitive}
+            onChange={(sensitive) => onChange({ ...a, sensitive })}
+            label={t('Do not keep the response in the run log')}
+          />
+          <p className="text-xs text-faint">
+            {t('The response is the output of this step: {example}', { example: `{{nodes.${id}.status}} {{nodes.${id}.body…}}` })}
+          </p>
+        </div>
+      );
+    }
+    case 'run_code':
+      return (
+        <div className="space-y-2">
+          <Textarea
+            aria-label={t('Code')}
+            className="font-mono text-xs"
+            rows={8}
+            spellCheck={false}
+            value={a.code}
+            onChange={(e) => onChange({ ...a, code: e.target.value })}
+          />
+          <p className="text-xs text-faint">
+            {t(
+              'JavaScript in a sandbox without network or files. It gets {names}; what it returns is the output of this step: {example}',
+              {
+                names: 'document, trigger, nodes, vars',
+                example: `{{nodes.${id}…}}`,
+              },
+            )}
+          </p>
+          <Field label={t('Time limit (seconds)')}>
+            <NumberInput
+              min={1}
+              max={30}
+              value={a.timeoutSeconds}
+              onChange={(timeoutSeconds) => onChange({ ...a, timeoutSeconds })}
+            />
+          </Field>
+        </div>
+      );
+    case 'set_variable':
+      return (
+        <div className="space-y-1.5">
+          <PairList
+            label={t('Variable')}
+            pairs={a.values}
+            onChange={(values) => onChange({ ...a, values: values.map(({ name, value }) => ({ name, value })) })}
+          />
+          <p className="text-xs text-faint">{t('Later steps read them as {example}.', { example: '{{vars.name}}' })}</p>
+        </div>
+      );
     default:
       return <p className="text-xs text-faint">{t('No settings.')}</p>;
   }
@@ -896,7 +1209,13 @@ export function blankWorkflow(libraryId: number | null): WorkflowDefinition {
     actions: [],
     stopAfterMatch: false,
     allowedLibraries: [],
+    graph: null,
   };
+}
+
+/** The address of an incoming webhook. */
+function webhookUrl(token: string): string {
+  return `${window.location.origin}/api/hooks/workflows/${token}`;
 }
 
 export function WorkflowEditor({
@@ -930,9 +1249,11 @@ export function WorkflowEditor({
           actions: initial.actions,
           stopAfterMatch: initial.stopAfterMatch,
           allowedLibraries: initial.allowedLibraries,
+          graph: initial.graph ?? null,
         }
       : blankWorkflow(null),
   );
+  const [token, setToken] = useState(initial?.trigger.type === 'webhook.incoming' ? initial.trigger.token : '');
   // Owners (not admins) create workflows of their library – the first one they own by default.
   useEffect(() => {
     if (!initial && !admin && wf.libraryId === null && ownLibraries.length)
@@ -945,8 +1266,8 @@ export function WorkflowEditor({
   const [saving, setSaving] = useState(false);
   const [dry, setDry] = useState(false);
   const locked = Boolean(initial?.locked);
-  /** The caller may change (and so test changes of) this workflow. */
-  const editable = !locked && (admin || (wf.libraryId !== null && ownLibraries.some((l) => l.id === wf.libraryId)));
+  /** The caller may change (and so test changes of) this workflow: administrators only. */
+  const editable = !locked && admin;
   const data: EditorData = {
     libraries: libraries.data ?? [],
     prompts: prompts.data ?? [],
@@ -955,10 +1276,7 @@ export function WorkflowEditor({
   };
   const analysisOnly = wf.trigger.type === 'analysis.before';
   const actionTypes = (Object.keys(ACTION_LABELS) as ActionType[]).filter(
-    (type) =>
-      (!analysisOnly || type === 'analyze' || type === 'skip_analysis') &&
-      (builtin || type !== 'move_to_library') &&
-      (admin || type !== 'notify_webhook'),
+    (type) => (!analysisOnly || type === 'analyze' || type === 'skip_analysis') && (builtin || type !== 'move_to_library'),
   );
 
   const setTrigger = (type: TriggerType) => {
@@ -969,7 +1287,9 @@ export function WorkflowEditor({
           ? { type, source: 'created', offsetDays: 30 }
           : type === 'document.added'
             ? { type, channels: [] }
-            : ({ type } as Trigger);
+            : type === 'webhook.incoming'
+              ? { type, token: '' }
+              : ({ type } as Trigger);
     setWf((w) => ({ ...w, trigger, stopAfterMatch: type === 'analysis.before' ? true : w.stopAfterMatch }));
   };
   const setAction = (i: number, a: Action) =>
@@ -1004,6 +1324,26 @@ export function WorkflowEditor({
       toast.error(errorMessage(err));
     } finally {
       setSaving(false);
+    }
+  };
+  const renewToken = async () => {
+    if (!initial) return;
+    if (
+      !(await confirm({
+        title: t('New address for the webhook?'),
+        message: t('The current address stops working at once.'),
+        confirmLabel: t('New address'),
+      }))
+    )
+      return;
+    try {
+      const saved = await post<Workflow>(`/api/workflows/${initial.id}/webhook-token`, {});
+      if (saved.trigger.type === 'webhook.incoming') {
+        setToken(saved.trigger.token);
+        setWf((w) => ({ ...w, trigger: saved.trigger }));
+      }
+    } catch (err) {
+      toast.error(errorMessage(err));
     }
   };
   const remove = async () => {
@@ -1174,6 +1514,85 @@ export function WorkflowEditor({
               </Field>
             </>
           )}
+          {wf.trigger.type === 'ocr.finished' && (
+            <Field
+              label={t('Only when the OCR')}
+              hint={t('None selected: any outcome. The outcome is {example}.', { example: '{{trigger.outcome}}' })}
+            >
+              <Chips
+                options={OCR_OUTCOMES}
+                labels={OCR_OUTCOME_LABELS}
+                value={wf.trigger.outcomes ?? []}
+                onChange={(outcomes) => setWf({ ...wf, trigger: { type: 'ocr.finished', outcomes } })}
+              />
+            </Field>
+          )}
+          {wf.trigger.type === 'analysis.failed' && (
+            <Switch
+              checked={Boolean(wf.trigger.finalOnly)}
+              onChange={(finalOnly) => setWf({ ...wf, trigger: { type: 'analysis.failed', finalOnly } })}
+              label={t('Only when no attempt is left')}
+              description={t('The reason is {example}.', { example: '{{trigger.reason}}' })}
+            />
+          )}
+          {wf.trigger.type === 'webhook.incoming' && (
+            <>
+              <Field label={t('Address')} hint={t('Anyone with this address can start the workflow - keep it secret.')}>
+                {token ? (
+                  <div className="flex items-center gap-1.5">
+                    <Input readOnly className="font-mono text-xs" value={webhookUrl(token)} onFocus={(e) => e.target.select()} />
+                    <IconButton
+                      label={t('Copy the address')}
+                      onClick={() =>
+                        void navigator.clipboard?.writeText(webhookUrl(token)).then(() => toast.success(t('Copied')))
+                      }
+                    >
+                      <Copy className="size-3.5" />
+                    </IconButton>
+                    {editable && initial && initial.id > 0 && (
+                      <IconButton label={t('New address')} onClick={() => void renewToken()}>
+                        <RefreshCw className="size-3.5" />
+                      </IconButton>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-faint">{t('The address appears once the workflow is saved.')}</p>
+                )}
+              </Field>
+              <p className="text-xs text-muted">
+                {t(
+                  'POST or GET with {param}; the data of the call is {example}. Without documents the filter below chooses them.',
+                  {
+                    param: 'documentId / documentIds',
+                    example: '{{trigger.body…}}',
+                  },
+                )}
+              </p>
+              <Field label={t('Documents with these tags')}>
+                <TagInput
+                  value={wf.trigger.tags ?? []}
+                  onChange={(tags) =>
+                    setWf({ ...wf, trigger: { ...(wf.trigger as Extract<Trigger, { type: 'webhook.incoming' }>), tags } })
+                  }
+                  suggestions={meta.tags.map((tag) => tag.name)}
+                />
+              </Field>
+              <Field label={t('… and this search (optional)')}>
+                <Input
+                  value={wf.trigger.query ?? ''}
+                  onChange={(e) =>
+                    setWf({
+                      ...wf,
+                      trigger: {
+                        ...(wf.trigger as Extract<Trigger, { type: 'webhook.incoming' }>),
+                        query: e.target.value || undefined,
+                      },
+                    })
+                  }
+                />
+              </Field>
+            </>
+          )}
           {analysisOnly && (
             <p className="text-xs text-muted">
               {t('Shapes the analysis: which prompt and settings, or no analysis at all. This is what prompt rules are.')}
@@ -1188,70 +1607,101 @@ export function WorkflowEditor({
           <Switch checked={wf.enabled} onChange={(enabled) => setWf({ ...wf, enabled })} label={t('Enabled')} />
         </Column>
 
-        <Column step="2" title={t('If')}>
-          <GroupEditor group={wf.conditions} data={data} onChange={(conditions) => setWf({ ...wf, conditions })} />
-        </Column>
-
-        <Column step="3" title={t('Then')}>
-          {wf.actions.length === 0 && <p className="text-xs text-faint">{t('No action yet.')}</p>}
-          <ol className="space-y-2">
-            {wf.actions.map((a, i) => (
-              <li key={i} className="rounded-xl bg-surface-2 p-2.5 ring-1 ring-border">
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-fg">
-                    {i + 1}. {ACTION_LABELS[a.type]}
-                  </span>
-                  <span className="flex">
-                    <IconButton label={t('Move up')} disabled={i === 0} onClick={() => move(i, -1)}>
-                      <ArrowUp className="size-3.5" />
-                    </IconButton>
-                    <IconButton label={t('Move down')} disabled={i === wf.actions.length - 1} onClick={() => move(i, 1)}>
-                      <ArrowDown className="size-3.5" />
-                    </IconButton>
-                    <IconButton
-                      label={t('Remove action {name}', { name: ACTION_LABELS[a.type] })}
-                      onClick={() => setWf((w) => ({ ...w, actions: w.actions.filter((_, j) => j !== i) }))}
-                    >
-                      <X className="size-3.5" />
-                    </IconButton>
-                  </span>
-                </div>
-                <ActionEditor a={a} wf={wf} data={data} onChange={(x) => setAction(i, x)} />
-              </li>
-            ))}
-          </ol>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              aria-label={t('Action to add')}
-              className="w-52"
-              value={actionTypes.includes(adding) ? adding : actionTypes[0]}
-              onChange={(e) => setAdding(e.target.value as ActionType)}
-            >
-              {actionTypes.map((type) => (
-                <option key={type} value={type}>
-                  {ACTION_LABELS[type]}
-                </option>
-              ))}
-            </Select>
-            <Button
-              size="sm"
-              icon={<Plus className="size-3.5" />}
-              onClick={() =>
-                setWf((w) => ({
-                  ...w,
-                  actions: [...w.actions, newAction(actionTypes.includes(adding) ? adding : actionTypes[0])],
-                }))
-              }
-            >
-              {t('Add action')}
-            </Button>
+        {wf.graph ? (
+          <div className="xl:col-span-2">
+            <Column step="2" title={t('Steps')}>
+              <Alert tone="info">{t('This workflow is a graph of steps with branches. It is changed on the canvas.')}</Alert>
+              <ol className="space-y-1 text-sm">
+                {wf.graph.nodes
+                  .filter((n) => n.kind !== 'trigger')
+                  .map((n) => (
+                    <li key={n.id} className="flex items-baseline gap-2">
+                      <span className="font-mono text-xs text-faint">{n.id}</span>
+                      <span>{n.name}</span>
+                    </li>
+                  ))}
+              </ol>
+            </Column>
           </div>
-        </Column>
+        ) : (
+          <>
+            <Column step="2" title={t('If')}>
+              <GroupEditor group={wf.conditions} data={data} onChange={(conditions) => setWf({ ...wf, conditions })} />
+            </Column>
+
+            <Column step="3" title={t('Then')}>
+              {wf.actions.length === 0 && <p className="text-xs text-faint">{t('No action yet.')}</p>}
+              <ol className="space-y-2">
+                {wf.actions.map((a, i) => (
+                  <li key={i} className="rounded-xl bg-surface-2 p-2.5 ring-1 ring-border">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-fg">
+                        {i + 1}. {ACTION_LABELS[a.type]}
+                        <span
+                          className="font-mono text-[11px] font-normal text-faint"
+                          title={t('The output of this step in later steps')}
+                        >
+                          {`{{nodes.a${i + 1}}}`}
+                        </span>
+                        {IRREVERSIBLE_ACTIONS.includes(a.type) && (
+                          <Badge tone="warn" title={t('What this step sends cannot be undone')}>
+                            {t('cannot be undone')}
+                          </Badge>
+                        )}
+                      </span>
+                      <span className="flex">
+                        <IconButton label={t('Move up')} disabled={i === 0} onClick={() => move(i, -1)}>
+                          <ArrowUp className="size-3.5" />
+                        </IconButton>
+                        <IconButton label={t('Move down')} disabled={i === wf.actions.length - 1} onClick={() => move(i, 1)}>
+                          <ArrowDown className="size-3.5" />
+                        </IconButton>
+                        <IconButton
+                          label={t('Remove action {name}', { name: ACTION_LABELS[a.type] })}
+                          onClick={() => setWf((w) => ({ ...w, actions: w.actions.filter((_, j) => j !== i) }))}
+                        >
+                          <X className="size-3.5" />
+                        </IconButton>
+                      </span>
+                    </div>
+                    <ActionEditor a={a} id={`a${i + 1}`} wf={wf} data={data} onChange={(x) => setAction(i, x)} />
+                  </li>
+                ))}
+              </ol>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  aria-label={t('Action to add')}
+                  className="w-52"
+                  value={actionTypes.includes(adding) ? adding : actionTypes[0]}
+                  onChange={(e) => setAdding(e.target.value as ActionType)}
+                >
+                  {actionTypes.map((type) => (
+                    <option key={type} value={type}>
+                      {ACTION_LABELS[type]}
+                    </option>
+                  ))}
+                </Select>
+                <Button
+                  size="sm"
+                  icon={<Plus className="size-3.5" />}
+                  onClick={() =>
+                    setWf((w) => ({
+                      ...w,
+                      actions: [...w.actions, newAction(actionTypes.includes(adding) ? adding : actionTypes[0])],
+                    }))
+                  }
+                >
+                  {t('Add action')}
+                </Button>
+              </div>
+            </Column>
+          </>
+        )}
       </div>
 
       <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-4">
         <div className="flex gap-2">
-          {initial && initial.id > 0 && !locked && (
+          {initial && initial.id > 0 && editable && (
             <Button variant="destructive" icon={<Trash2 className="size-4" />} onClick={remove}>
               {t('Delete')}
             </Button>
@@ -1261,14 +1711,21 @@ export function WorkflowEditor({
           <Button icon={<FlaskConical className="size-4" />} onClick={() => setDry(true)}>
             {t('Test with a document')}
           </Button>
-          {!locked && (
+          {editable && (
             <Button variant="primary" loading={saving} disabled={!wf.name.trim()} onClick={() => void save()}>
               {t('Save workflow')}
             </Button>
           )}
         </div>
       </div>
-      {dry && <DryRunModal wf={wf} savedId={initial && !editable ? initial.id : undefined} onClose={() => setDry(false)} />}
+      {dry && (
+        <DryRunModal
+          wf={wf}
+          admin={admin}
+          savedId={initial && !editable ? initial.id : undefined}
+          onClose={() => setDry(false)}
+        />
+      )}
     </div>
   );
 }
@@ -1296,11 +1753,17 @@ function StepList({ steps }: { steps: RunStep[] }) {
               {statusLabel(s.status)}
             </Badge>
             <span className="text-fg">{s.name}</span>
+            {s.details.irreversible === true && (
+              <Badge tone="warn" title={t('What this step sends cannot be undone')}>
+                {t('cannot be undone')}
+              </Badge>
+            )}
             {s.durationMs !== null && s.durationMs > 50 && <span className="text-xs text-faint">{s.durationMs} ms</span>}
           </div>
-          {Object.keys(s.details).length > 0 && (
+          {Object.keys(s.details).some((k) => k !== 'irreversible') && (
             <div className="mt-1 font-mono text-[11px] break-all text-muted">
               {Object.entries(s.details)
+                .filter(([k]) => k !== 'irreversible')
                 .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
                 .join(' · ')}
             </div>
@@ -1312,12 +1775,24 @@ function StepList({ steps }: { steps: RunStep[] }) {
 }
 
 /** `savedId`: the caller cannot change the workflow – the saved version is tested. */
-function DryRunModal({ wf, savedId, onClose }: { wf: WorkflowDefinition; savedId?: number; onClose: () => void }) {
+function DryRunModal({
+  wf,
+  admin,
+  savedId,
+  onClose,
+}: {
+  wf: WorkflowDefinition;
+  admin: boolean;
+  savedId?: number;
+  onClose: () => void;
+}) {
   const meta = useMetadata();
   const [doc, setDoc] = useState<number | null>(null);
   const [result, setResult] = useState<DryRunResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [liveHttp, setLiveHttp] = useState(false);
+  const sends = workflowActions(wf).some((a) => a.type === 'http_request' && a.method !== 'GET' && a.method !== 'HEAD');
   const run = async (id: number) => {
     setDoc(id);
     setBusy(true);
@@ -1325,8 +1800,8 @@ function DryRunModal({ wf, savedId, onClose }: { wf: WorkflowDefinition; savedId
     try {
       const body =
         savedId !== undefined
-          ? { documentId: id, workflowId: savedId }
-          : { documentId: id, workflow: { ...wf, name: wf.name || 'Test' } };
+          ? { documentId: id, workflowId: savedId, liveHttp: liveHttp || undefined }
+          : { documentId: id, workflow: { ...wf, name: wf.name || 'Test' }, liveHttp: liveHttp || undefined };
       setResult(await post<DryRunResult>('/api/workflows/dry-run', body));
     } catch (err) {
       setError(errorMessage(err));
@@ -1343,8 +1818,19 @@ function DryRunModal({ wf, savedId, onClose }: { wf: WorkflowDefinition; savedId
         </div>
         <div className="min-w-0 space-y-3">
           <p className="text-xs text-muted">
-            {t('Nothing is changed. AI questions are really asked (and cached for this version of the document).')}
+            {t('Nothing is changed. AI questions are really asked (and cached for this version of the document).')}{' '}
+            {t('Code runs and HTTP requests that only read (GET, HEAD) are sent.')}
           </p>
+          {admin && sends && (
+            <Switch
+              checked={liveHttp}
+              onChange={setLiveHttp}
+              label={t('Also send the other HTTP requests')}
+              description={t(
+                'POST, PUT, PATCH and DELETE really reach the other service - what they change there cannot be undone.',
+              )}
+            />
+          )}
           {error && <Alert tone="danger">{error}</Alert>}
           {busy ? (
             <Skeleton className="h-40" />
@@ -1369,6 +1855,14 @@ function DryRunModal({ wf, savedId, onClose }: { wf: WorkflowDefinition; savedId
                     ))}
                   </ul>
                 </div>
+              )}
+              {result.outputs && Object.keys(result.outputs).length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-sm font-semibold">{t('Outputs of the steps')}</summary>
+                  <pre className="mt-1 max-h-72 overflow-auto rounded-lg bg-surface-2 p-2 font-mono text-[11px] text-muted">
+                    {JSON.stringify({ nodes: result.outputs, vars: result.vars ?? {} }, null, 2)}
+                  </pre>
+                </details>
               )}
             </>
           ) : (

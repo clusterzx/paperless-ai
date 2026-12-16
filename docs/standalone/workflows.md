@@ -8,6 +8,10 @@ Rules that act on documents automatically: **when** something happens (trigger),
 document matches (conditions), **then** do something (actions). They work in both modes and replace
 the prompt rules, which become a special case.
 
+A workflow is either a list (trigger, conditions, actions in order) or a **graph** of steps with
+branches (if / else, switch, error paths), like the node editors of n8n. Both run on the same
+engine: a list runs as the graph trigger → conditions → actions (§7.5).
+
 What should make them better than what users know:
 
 * **Visible:** every run is logged with each condition and action, their results and duration.
@@ -34,8 +38,25 @@ interface Workflow {
   stopAfterMatch: boolean;
   revision: number;
   suspendedReason: string | null;    // e.g. the owner lost access (access-control.md §6)
+  /** The workflow as a graph; with one, `conditions` and `actions` are empty. */
+  graph?: WorkflowGraph | null;
 }
+
+interface WorkflowGraph {
+  nodes: GraphNode[];                // at most 100
+  edges: { from: string; port: string; to: string }[];   // at most 300, no loops
+}
+
+type GraphNode = { id: string; name: string; position: { x: number; y: number } } & (
+  | { kind: 'trigger' }                                       // exactly one; port next
+  | { kind: 'condition'; conditions: ConditionGroup }         // ports true, false
+  | { kind: 'switch'; value: string; cases: SwitchCase[] }    // ports case:<id>, default
+  | { kind: 'action'; action: Action }                        // ports next, error
+);
 ```
+
+The node id (`a-z`, `0-9`, `_`, starting with a letter) is also the name of the node's output in
+templates: `{{nodes.<id>…}}`. A workflow of the list kind numbers its actions `a1`, `a2` …
 
 ## 3. Triggers
 
@@ -49,6 +70,9 @@ interface Workflow {
 | `schedule` | cron expression (`croner`, already a dependency) | evaluates a saved filter and runs per matching document (capped) |
 | `date.reached` | a date field (document date, custom field, calendar event) ± offset reaches today | daily job; idempotent per (workflow, document, date) |
 | `manual` | button on the document, bulk action in the list, API | |
+| `ocr.finished` | an OCR run of a document ended | filter by outcome: `improved` (the text replaced a worse one), `kept` (the existing text was better), `failed`; data: `{{trigger.outcome}}`, `scoreBefore`, `scoreAfter`, `chars`, `pages`, `error` |
+| `analysis.failed` | an AI analysis of a document failed | `finalOnly`: only when no attempt is left; data: `{{trigger.reason}}`, `attempts`, `maxAttempts`, `final` |
+| `webhook.incoming` | a call of `/api/hooks/workflows/<token>` (§7.7) | the documents come from the call (`documentId`, `documentIds`) or from a filter (tags, search, limit) like a schedule; data: `{{trigger.body…}}`, `{{trigger.query…}}`, `{{trigger.headers…}}` |
 
 ## 4. Conditions
 
@@ -64,6 +88,7 @@ interface Workflow {
 | document date range, added within N days | document |
 | AI processed yes / no, last analysis failed | processing state |
 | **AI question** | `{ question: string, expect: boolean }` → one short structured LLM call (JSON `{ answer: boolean, reason: string }`, temperature 0) |
+| value of the run | `{ left, op, right }`: a template (`{{nodes.lookup.status}}`, `{{trigger.outcome}}`) compared with a value: equals, contains, starts / ends with, matches (regex), `>` `≥` `<` `≤` (numbers, dates), empty | 
 
 * Conditions are evaluated cheapest first. AI questions run last and only when everything else
   matched.
@@ -91,6 +116,18 @@ interface Workflow {
 | `notify_webhook` | POST JSON (document summary, link, changes) with an HMAC signature header; presets for ntfy / Gotify | both |
 | `notify_inapp` | notification in the UI for users / groups | both |
 | `move_to_trash` | needs an explicit confirmation flag in the editor | both |
+| `http_request` | method, URL, query parameters, headers (values can be marked secret), body (JSON or text), time limit (≤ 60 s), response as JSON or text; the response is the output | both |
+| `run_code` | JavaScript in the QuickJS sandbox (no network, no files, 64 MB, ≤ 30 s): gets `{ document, trigger, nodes, vars }` (the document with its text), what it returns is the output (≤ 1 MB) | both |
+| `set_variable` | names and values (templates); later steps read `{{vars.<name>}}` | both |
+
+* Every action has an **output** that later steps read as `{{nodes.<id>…}}`: the response of an
+  HTTP request (`status`, `ok`, `headers` without cookies, `body`), the return value of code, the
+  values of variables, the field changes or details of the other actions.
+* `notify_email`, `notify_webhook` and `http_request` are marked **cannot be undone** in the editor,
+  the test and the run log: what they send leaves Paperless-AI.
+* Names in `add_tags`, `remove_tags`, `set_correspondent`, `set_document_type`, `set_storage_path`
+  and `set_owner` may be `{{…}}` templates (only those, so a `{` in a real name stays as it is); a
+  list (e.g. from code) gives several tags.
 
 * Actions run in order. A failing action stops the run (later actions are skipped, the run is
   `failed`). Writes that succeeded stay and are visible in the change log, and they can be undone
@@ -150,7 +187,7 @@ CREATE INDEX workflow_runs_queue ON workflow_runs(status, queued_at) WHERE statu
 CREATE TABLE workflow_run_steps (
   run_id INTEGER NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
   idx INTEGER NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('condition', 'action')),
+  kind TEXT NOT NULL CHECK (kind IN ('condition', 'action')),   -- a switch is a condition step
   name TEXT NOT NULL,
   status TEXT NOT NULL,              -- matched | not_matched | done | failed | skipped
   details TEXT NOT NULL DEFAULT '{}',-- JSON: values compared, AI answer + reason, patch applied, HTTP status …
@@ -158,6 +195,9 @@ CREATE TABLE workflow_run_steps (
   PRIMARY KEY (run_id, idx)
 ) WITHOUT ROWID;
 ```
+
+Migration 30 adds `workflows.graph` (JSON of the graph, `NULL` for a list) and
+`workflow_run_steps.node` (the graph node of a step).
 
 Run retention: successful runs 90 days, failed runs 1 year (settings).
 
@@ -195,8 +235,24 @@ document.added ─▶ workflows (trigger document.added)            e.g. move to
 ### 7.3 Templates
 
 `{title}`, `{correspondent}`, `{document_type}`, `{created}`, `{created_year}`, `{created_month}`,
-`{added}`, `{field:<name>}`, `{library}`, `{asn}`, `{mail_from}`, `{mail_subject}`, `{filename}`.
-Missing values become empty. Values are inserted as text (no expression language, no code).
+`{added}`, `{field:<name>}`, `{library}`, `{asn}`, `{mail_from}`, `{mail_subject}`, `{filename}`
+(also written `{{title}}` as in folder templates), and paths into the data of the run
+(`src/server/workflows/templates.ts`):
+
+| Path | Value |
+| --- | --- |
+| `{{document.title}}`, `.correspondent`, `.document_type`, `.storage_path`, `.tags`, `.created`, `.added`, `.asn`, `.library`, `.mime_type`, `.page_count`, `.url`, `.custom_fields.<name>`, `.content` | the document, with names instead of ids |
+| `{{trigger.<key>}}` | the data of the trigger (§3) |
+| `{{nodes.<id>.<path>}}` | the output of a step, e.g. `{{nodes.lookup.body.items[0].name}}`, `{{nodes.x["a b"]}}` |
+| `{{vars.<name>}}` | a variable |
+| `{{workflow.name}}`, `{{run.id}}`, `{{now}}`, `{{today}}` | |
+
+* A path that leads nowhere gives an empty text; objects and lists are inserted as JSON. There is
+  no expression language: computing is done by a code step.
+* Templates are filled in one pass, so a value containing `{asn}` is not read as a placeholder.
+* The JSON body of an HTTP request stays valid JSON: inside quotes a value is escaped
+  (`"title": "{{document.title}}"`), outside them it is inserted as JSON (`"tags": {{document.tags}}`).
+* A variable whose value is exactly one `{{path}}` keeps the type of that value (a number, a list).
 
 ### 7.4 Loop protection
 
@@ -206,6 +262,67 @@ Missing values become empty. Values are inserted as text (no expression language
   are `skipped` with the reason.
 * At most 10 runs per (workflow, document) per hour, more are `skipped` and shown as a warning on
   the workflow.
+
+### 7.5 Graphs
+
+`src/server/workflows/graph.ts` runs a graph; a workflow of the list kind runs as the graph
+trigger → conditions (when there are any) → actions (`linearToGraph`), so both kinds behave the same.
+
+* A run starts at the trigger and follows the connections forward, depth first. When an output leads
+  to several nodes, they run one after the other, top to bottom (then left to right) on the canvas.
+* **If / else:** the conditions are evaluated as in §4; port `true` or `false`. **Switch:** the value
+  (a template) is compared with each case in order (the comparisons of the value condition); the
+  first that matches gives `case:<id>`, none `default`.
+* **Error path:** when an action fails and its `error` output is connected, the run goes on there
+  (the output of the failed step is `{ error, response? }`); otherwise the run fails as before.
+* Field changes are still combined into one write until a step of another kind, a condition (it
+  reads the document as changed so far) or the end. A field change with an error path is written
+  at once, so its failure takes that path.
+* **Not matched:** a run in which a condition (or a switch without a matching case) ended the path
+  before any action that does more than compute (code and variables only compute) is
+  `not_matched`, like a list whose conditions do not match.
+* **Stop after match** applies when the first such action runs or a condition matches.
+* Limits: 250 steps and 5 minutes per run, 25 HTTP requests per run; graphs have no loops (checked
+  when saved, together with ids, ports and the one trigger).
+
+### 7.6 Security
+
+* **Only administrators build workflows** (create, change, delete, test changes): a workflow can call
+  other services and run code. Library workflows that owners built before keep running with the
+  rights of their library (access-control.md §6). Members see the workflows of their libraries;
+  owners and editors run them by hand.
+* **Network access** of `http_request` (Settings → Notifications → Workflows: network access,
+  `PAPERLESS_AI_WORKFLOW_HTTP_ACCESS`, `PAPERLESS_AI_WORKFLOW_HTTP_ALLOWED_HOSTS`): public addresses
+  only (default), the local network only (private ranges, this host), both, or none; optionally only
+  listed hosts (`api.example.com`, `*.example.org`, IP addresses). Link-local and reserved addresses
+  (169.254.0.0/16 with cloud metadata services, multicast, documentation ranges …) are never
+  reachable. The address is checked after the name is resolved, at connect time, and the connection
+  goes to the checked address (no DNS rebinding); IPv4 addresses inside IPv6 ones (mapped, NAT64,
+  6to4) count as what they are. Redirects (at most 3) are checked again; credentials are not sent
+  on to another origin. Responses are limited to 2 MB. `notify_webhook` keeps its own rules.
+* **Secrets:** header and query values marked secret, the address of an HTTP request (path and
+  query) and the token of an incoming webhook are shown only to administrators. The run log keeps
+  method, address without query and status of a request, never header values; responses of
+  requests marked *sensitive* are not kept. Run steps keep outputs up to 4,000 characters.
+* **Code** runs in QuickJS (the sandbox of the external API transform): no Node.js, no network, no
+  files, 64 MB, a time limit; it sees only the JSON it gets.
+* **Test (dry run):** code runs, HTTP requests that only read (GET, HEAD) are sent, others only when
+  an administrator asks for it (`liveHttp`). Outputs of the steps are shown to administrators only.
+
+### 7.7 Incoming webhooks
+
+A workflow with the trigger `webhook.incoming` gets an address when it is saved:
+`POST` (or `GET`) `/api/hooks/workflows/<token>`. The token (32 random bytes, base64url) is the
+secret: anyone with the address can start the workflow. `POST /api/workflows/:id/webhook-token`
+gives a new address, the old one stops working; a disabled workflow has none.
+
+* Documents: `documentId` / `documentIds` in a JSON body or the query (at most 100), only those the
+  workflow may see; without them, the documents of the trigger's filter (tags, search, limit). With
+  neither the call is refused (400).
+* The body (JSON or text, at most 64 KB kept), the query and the headers `content-type`,
+  `user-agent` and `x-*` are the trigger data. The answer is `202 { queued, runs, skipped }`.
+* 60 calls per minute per client; the usual run limits apply (10 runs per workflow and document per
+  hour, chain depth).
 
 ## 8. Prompt rules become workflows
 
@@ -244,7 +361,9 @@ Migration in M6 (once, when the schema is created):
   status, runs in the last 7 days, warnings (suspended, rate limited, failing).
 * **Editor:** three columns *When* / *If* / *Then*. The condition builder reuses the components of
   the prompt rules editor (`src/web/components/promptRules.tsx`), and the analysis action reuses
-  its overrides form.
+  its overrides form. Each action shows the name of its output (`{{nodes.a1}}`) and whether what
+  it sends can be undone. Workflows with a graph are shown as a list of their steps; they are
+  changed on the canvas.
 * **Dry run:** pick a document (document picker) → shows each condition with the compared values,
   the AI answer with its reason, and the resulting patch as a diff. Nothing is written. AI
   conditions are really evaluated (tokens shown).
@@ -254,10 +373,13 @@ Migration in M6 (once, when the schema is created):
 
 ## 11. Tests
 
-* Unit: condition evaluation (all types, nesting), templates, loop protection, idempotency keys.
+* Unit: condition evaluation (all types, nesting), templates, loop protection, idempotency keys,
+  graph checks, the network guard (address classes, IPv4 in IPv6, allowlists).
 * Integration (mock LLM, mock Paperless and built-in): trigger → run → change log, `analysis.before`
   shaping the prompt, AI condition caching, crash recovery of `running` runs, webhook retries,
-  the prompt rules migration giving identical results.
+  the prompt rules migration giving identical results; graphs with branches, switch, HTTP requests
+  (network access, redirects, secrets), code (time limit, error path), incoming webhooks, the
+  triggers `ocr.finished` and `analysis.failed` (`test/integration/workflowGraph.test.ts`).
 
 ## 12. Implementation notes (M6)
 

@@ -40,8 +40,8 @@ function WorkflowList() {
     [builtin],
   );
   const libName = (id: number | null) => (id === null ? null : (libraries.data?.find((l) => l.id === id)?.name ?? `#${id}`));
-  const canEdit = (w: Workflow) =>
-    !w.locked && (admin || (w.libraryId !== null && libraries.data?.find((l) => l.id === w.libraryId)?.role === 'owner'));
+  // Only administrators build workflows (they can call other services and run code).
+  const canEdit = (w: Workflow) => !w.locked && admin;
   const workflows = list.data ?? [];
 
   const toggle = async (w: Workflow, enabled: boolean) => {
@@ -73,7 +73,7 @@ function WorkflowList() {
           'When something happens, if the document matches, then do something – with the AI where it helps. Every run is logged; a test shows what would change.',
         )}
         actions={
-          (admin || libraries.data?.some((l) => l.role === 'owner')) && (
+          admin && (
             <Link href="/workflows/new">
               <Button variant="primary" icon={<Plus className="size-4" />}>
                 {t('New workflow')}

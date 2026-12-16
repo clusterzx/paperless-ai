@@ -34,12 +34,20 @@ export function runTransform(code: string, data: unknown, timeoutMs = TRANSFORM_
   if (!src) return Promise.resolve(data);
   const isFunction = /^(async\s+)?function\b|^(async\s*)?\(?[\w\s,]*\)?\s*=>/.test(src);
   const fn = isFunction ? `(${src})` : `(async function (data) { ${src}\n})`;
+  return runSandboxed(fn, data, timeoutMs, 'Transform');
+}
+
+/**
+ * Call a function expression (`fn`, JavaScript text) with the JSON data in the QuickJS sandbox and
+ * return its result (JSON). `label` names it in errors ("Transform failed: …").
+ */
+export function runSandboxed(fn: string, data: unknown, timeoutMs: number, label: string): Promise<unknown> {
   const json = JSON.stringify(data === undefined ? null : data);
   const ext = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(`./transformWorker.${ext}`, import.meta.url), {
       env: {},
-      workerData: { fn, json, timeoutMs },
+      workerData: { fn, json, timeoutMs, label },
       resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 },
       stdout: true,
       stderr: true,
@@ -47,7 +55,7 @@ export function runTransform(code: string, data: unknown, timeoutMs = TRANSFORM_
     // QuickJS stops the code at the deadline; this is the backstop (loading the engine included).
     const timer = setTimeout(() => {
       void worker.terminate();
-      reject(new Error(`The transform did not finish within ${timeoutMs / 1000} s`));
+      reject(new Error(`${label === 'Transform' ? 'The transform' : label} did not finish within ${timeoutMs / 1000} s`));
     }, timeoutMs + 5000);
     const done = () => {
       clearTimeout(timer);
@@ -56,15 +64,15 @@ export function runTransform(code: string, data: unknown, timeoutMs = TRANSFORM_
     worker.once('message', (msg: { ok: boolean; json?: string; error?: string }) => {
       done();
       if (msg.ok) resolve(msg.json === undefined ? undefined : JSON.parse(msg.json));
-      else reject(new Error(`Transform failed: ${msg.error}`));
+      else reject(new Error(`${label} failed: ${msg.error}`));
     });
     worker.once('error', (err) => {
       done();
-      reject(new Error(`Transform failed: ${err.message}`));
+      reject(new Error(`${label} failed: ${err.message}`));
     });
     worker.once('exit', () => {
       clearTimeout(timer);
-      reject(new Error('Transform failed: it did not return a result'));
+      reject(new Error(`${label} failed: it did not return a result`));
     });
   });
 }

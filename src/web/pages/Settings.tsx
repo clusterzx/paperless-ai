@@ -18,7 +18,7 @@ import PromptsPage from './Prompts';
 import { MERGED_TABS, settingsTabs, TAB_IDS, type TabId } from '../lib/settingsTabs';
 import { Diagnostics, LiveLogs } from './Logs';
 import { ApiKeysCard, AuditLogCard, UsersTab } from '../components/accessAdmin';
-import { ArchiveSection, NotificationsSection } from '../components/archiveSettings';
+import { ArchiveSection, NotificationsSection, WorkflowNetworkCard } from '../components/archiveSettings';
 import { BackupSection } from '../components/backupSettings';
 import { Page } from '../components/Layout';
 import { TwoFactorCard } from '../components/twoFactor';
@@ -652,7 +652,12 @@ function AdminSettings() {
               />
             </div>
           )}
-          {tab === 'notifications' && <NotificationsSection draft={draft} set={set} locked={locked} dirty={dirty} />}
+          {tab === 'notifications' && (
+            <div className="space-y-6">
+              <NotificationsSection draft={draft} set={set} locked={locked} dirty={dirty} />
+              <WorkflowNetworkCard draft={draft} set={set} locked={locked} />
+            </div>
+          )}
           {tab === 'backup' && <BackupSection draft={draft} set={set} locked={locked} dirty={dirty} />}
           {tab === 'ai' && (
             <Card title={t('AI provider')}>

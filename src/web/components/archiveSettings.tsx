@@ -2,8 +2,19 @@
  * Settings → Archive & connection (built-in archive): storage, intake limits, trash, and the health of the store.
  */
 import { useEffect, useState } from 'react';
-import { Archive, Download, FileSpreadsheet, HardDrive, Mail, RotateCcw, ScanBarcode, ShieldCheck, Wrench } from 'lucide-react';
-import { Alert, Badge, Button, Card, Field, Input, NumberInput, Select, Skeleton, Switch, useToast } from './ui';
+import {
+  Archive,
+  Download,
+  FileSpreadsheet,
+  Globe,
+  HardDrive,
+  Mail,
+  RotateCcw,
+  ScanBarcode,
+  ShieldCheck,
+  Wrench,
+} from 'lucide-react';
+import { Alert, Badge, Button, Card, Field, Input, NumberInput, Select, Skeleton, Switch, TagInput, useToast } from './ui';
 import type { Config, Locked } from './settingsForms';
 import { FolderViewCard } from './folderViewCard';
 import { MailOAuthCard } from './mailOAuthCard';
@@ -544,6 +555,57 @@ export function NotificationsSection({
         >
           <Input value={s.from} disabled={Boolean(locked[field('from')])} onChange={(e) => set(field('from'), e.target.value)} />
         </Field>
+      </div>
+    </Card>
+  );
+}
+
+/** Where the HTTP request step of workflows may connect (Settings → Notifications). */
+export function WorkflowNetworkCard({
+  draft,
+  set,
+  locked,
+}: {
+  draft: Config;
+  set: (path: string, value: unknown) => void;
+  locked: Locked;
+}) {
+  const w = draft.workflows;
+  return (
+    <Card title={t('Workflows: network access')} icon={<Globe className="size-4" />}>
+      <div className="space-y-4">
+        <p className="text-sm text-muted">
+          {t(
+            'Where the step “Send an HTTP request” of workflows may connect. Link-local and reserved addresses (such as cloud metadata services) are never reachable.',
+          )}
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label={t('Allowed addresses')} locked={locked['workflows.httpAccess']}>
+            <Select
+              value={w.httpAccess}
+              disabled={Boolean(locked['workflows.httpAccess'])}
+              onChange={(e) => set('workflows.httpAccess', e.target.value)}
+            >
+              <option value="public">{t('Internet only (public addresses)')}</option>
+              <option value="private">{t('Local network only (and this server)')}</option>
+              <option value="all">{t('Internet and local network')}</option>
+              <option value="off">{t('None (HTTP requests are turned off)')}</option>
+            </Select>
+          </Field>
+          <Field
+            label={t('Only these hosts (optional)')}
+            hint={t('e.g. {example}. Empty: every host of the allowed addresses.', {
+              example: 'api.example.com, *.example.org, 192.168.1.20',
+            })}
+            locked={locked['workflows.httpAllowedHosts']}
+          >
+            <TagInput
+              value={w.httpAllowedHosts}
+              disabled={Boolean(locked['workflows.httpAllowedHosts'])}
+              onChange={(hosts) => set('workflows.httpAllowedHosts', hosts)}
+            />
+          </Field>
+        </div>
       </div>
     </Card>
   );

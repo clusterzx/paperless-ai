@@ -73,6 +73,7 @@ data/folders/Taxes/2024/Tax office – Assessment 2023.pdf
 | `PAPERLESS_AI_SCANS_DIR` | `docker-compose.yml` of the repository: host folder that appears as `/scans` in the container (default `./scans`) |
 | `PAPERLESS_AI_EXPORT_DIR` | another directory exports may be written to (e.g. a mounted volume); default: only below `data/exports` |
 | `PAPERLESS_AI_SMTP_HOST`, `_PORT`, `_SECURITY`, `_USER`, `_PASSWORD`, `_FROM` | e-mail for workflow notifications |
+| `PAPERLESS_AI_WORKFLOW_HTTP_ACCESS`, `_ALLOWED_HOSTS` | where HTTP requests of workflows may connect (`public`, `private`, `all`, `off`) and, optionally, only which hosts |
 | `PAPERLESS_AI_URL` | public address, used in links of e-mails and webhooks |
 
 ## File formats

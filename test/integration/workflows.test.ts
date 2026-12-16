@@ -229,7 +229,7 @@ describe('workflows in the built-in archive', () => {
     expect(h.ctx.repos.workflows.run(ids[0])).toMatchObject({ status: 'failed', error: 'The custom field “Missing” does not exist' });
   });
 
-  it('lets owners manage their library workflows and suspends them when the owner leaves', async () => {
+  it('lets only administrators build workflows; library workflows of owners keep running and are suspended when the owner leaves', async () => {
     h = await createHarness({ archive: 'builtin' });
     const admin = await h.login();
     const lib = local().ensureDefaultLibrary();
@@ -237,10 +237,18 @@ describe('workflows in the built-in archive', () => {
     h.ctx.repos.libraries.setMember(lib, 'user', userId, 'owner');
     const olga = `${SESSION_COOKIE}=${await issueSession(h.ctx, h.ctx.repos.users.byId(userId)!)}`;
     const wfBody = def({ name: 'Olga', libraryId: lib, trigger: { type: 'manual' }, actions: [{ type: 'add_tags', names: ['Olga'] }] });
-    expect((await h.inject({ method: 'POST', url: '/api/workflows', headers: { cookie: olga }, payload: { ...wfBody, libraryId: null } })).statusCode).toBe(403);
-    expect((await h.inject({ method: 'POST', url: '/api/workflows', headers: { cookie: olga }, payload: { ...wfBody, actions: [{ type: 'notify_webhook', url: 'http://10.0.0.1/', preset: 'generic' }] } })).statusCode).toBe(403);
-    const wf = (await h.inject({ method: 'POST', url: '/api/workflows', headers: { cookie: olga }, payload: wfBody })).json() as Workflow;
+    // Owners of a library do not build workflows (any more): they can call other services and run code.
+    for (const payload of [{ ...wfBody, libraryId: null }, wfBody, { ...wfBody, actions: [{ type: 'notify_webhook', url: 'http://10.0.0.1/', preset: 'generic' }] }]) {
+      const res = await h.inject({ method: 'POST', url: '/api/workflows', headers: { cookie: olga }, payload });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error).toMatch(/Only administrators/);
+    }
+    // A library workflow Olga built before keeps running with the rights of its library.
+    const wf = h.ctx.repos.workflows.get(h.ctx.repos.workflows.create(wfBody, userId))!;
     expect(wf.libraryId).toBe(lib);
+    const put = await h.inject({ method: 'PUT', url: `/api/workflows/${wf.id}`, headers: { cookie: olga }, payload: { ...wfBody, name: 'Changed' } });
+    expect(put.statusCode).toBe(403);
+    expect((await h.inject({ method: 'GET', url: `/api/workflows/${wf.id}`, headers: { cookie: olga } })).statusCode).toBe(200);
 
     const id = await ingest(['Owner test'], { libraryId: lib });
     const run = await h.inject({ method: 'POST', url: `/api/workflows/${wf.id}/run`, headers: { cookie: olga }, payload: { documentIds: [id] } });

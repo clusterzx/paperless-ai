@@ -5,6 +5,7 @@
  */
 import { EventEmitter } from 'node:events';
 import type { ChangeOrigin, IngestChannel } from './backend/types.js';
+import type { OcrOutcome } from '../shared/workflows.js';
 import { logger } from './logger.js';
 
 const log = logger.child({ module: 'events' });
@@ -41,6 +42,14 @@ export interface IntakeEvent {
   /** Why it was refused, failed or is a duplicate. */
   reason?: string | null;
 }
+
+/**
+ * Moments workflows react to that do not change a document by themselves (only the workflow engine
+ * listens): an OCR run ended, an analysis failed.
+ */
+export type WorkflowSignal =
+  | { type: 'ocr.finished'; id: number; libraryId: number | null; outcome: OcrOutcome; details: Record<string, unknown> }
+  | { type: 'analysis.failed'; id: number; libraryId: number | null; reason: string; attempts: number; maxAttempts: number; final: boolean };
 
 export class DocumentEvents {
   private readonly emitter = new EventEmitter();
@@ -79,5 +88,20 @@ export class DocumentEvents {
   onIntake(listener: (e: IntakeEvent) => void): () => void {
     this.emitter.on('intake', listener);
     return () => this.emitter.off('intake', listener);
+  }
+
+  emitSignal(signal: WorkflowSignal): void {
+    for (const listener of this.emitter.listeners('signal') as ((s: WorkflowSignal) => void)[]) {
+      try {
+        listener(signal);
+      } catch (err) {
+        log.error({ err, signal: signal.type }, 'Workflow signal listener failed');
+      }
+    }
+  }
+
+  onSignal(listener: (s: WorkflowSignal) => void): () => void {
+    this.emitter.on('signal', listener);
+    return () => this.emitter.off('signal', listener);
   }
 }

@@ -659,6 +659,16 @@ const MIGRATIONS: Migration[] = [
         DELETE FROM kv WHERE key = 'ocr_assessed_at';
       `),
   },
+  {
+    version: 30,
+    name: 'Workflows as graphs: the graph of a workflow, the node of a run step',
+    up: (db) =>
+      db.exec(`
+        -- JSON of the nodes and connections (null: the workflow is its conditions and actions)
+        ALTER TABLE workflows ADD COLUMN graph TEXT;
+        ALTER TABLE workflow_run_steps ADD COLUMN node TEXT;
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

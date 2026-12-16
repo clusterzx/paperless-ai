@@ -4,19 +4,21 @@
  * the conditions and runs the actions. `analysis.before` is not here – it runs synchronously in
  * the processing job (analysis.ts).
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Cron } from 'croner';
 import type { AppContext } from '../context.js';
-import type { DocumentEvent } from '../events.js';
+import type { DocumentEvent, WorkflowSignal } from '../events.js';
 import type { ArchiveDocument, DocumentFilter } from '../backend/types.js';
 import type { PromptRow } from '../db/promptsRepo.js';
 import { isAdmin, roleIn, type AccessScope } from '../access/scope.js';
 import { userScope } from '../access/context.js';
-import { evaluateGroup, type RunSubject } from './evaluate.js';
-import { runActions, workflowScope, type ActionHooks } from './actions.js';
+import type { RunSubject } from './evaluate.js';
+import { workflowScope, type ActionEnv, type ActionHooks } from './actions.js';
+import { graphOf, mapActions, runGraph } from './graph.js';
+import { newRunContext } from './templates.js';
 import type { QueuedRun } from './storage.js';
 import type { PromptRuleOverrides } from '../../shared/promptRules.js';
-import type { Action, DryRunResult, RunStep, Trigger, Workflow, WorkflowDefinition } from '../../shared/workflows.js';
+import { GRAPH_LIMITS, type Action, type DryRunResult, type RunStep, type Trigger, type Workflow, type WorkflowDefinition } from '../../shared/workflows.js';
 import { describeError } from '../util/http.js';
 import { logger } from '../logger.js';
 import { localDay } from '../../shared/dates.js';
@@ -46,8 +48,28 @@ export interface ProcessingHooks {
   enqueue(documentId: number, opts: { source: 'workflow'; force: boolean; ocr?: boolean; analysis?: { prompt: PromptRow | null; overrides: PromptRuleOverrides; workflow: string } }): boolean;
 }
 
+/** What an incoming webhook brings: the documents it names and its data (`{{trigger.body…}}`). */
+export interface WebhookCall {
+  documentIds: number[];
+  body: unknown;
+  query: Record<string, string>;
+  headers: Record<string, string>;
+}
+
+export class WebhookError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const tokenHash = (t: string) => createHash('sha256').update(t).digest();
+
 export class WorkflowEngine {
   private unsubscribe: (() => void) | null = null;
+  private unsubscribeSignals: (() => void) | null = null;
   private running = 0;
   private stopped = true;
   private readonly crons = new Map<number, Cron>();
@@ -70,6 +92,7 @@ export class WorkflowEngine {
     const requeued = this.ctx.repos.workflows.requeueRunning();
     if (requeued) log.info(`${requeued} workflow run(s) interrupted by a restart are queued again`);
     this.unsubscribe = this.ctx.events.on((e) => this.onEvent(e));
+    this.unsubscribeSignals = this.ctx.events.onSignal((e) => this.onSignal(e));
     this.reloadSchedules();
     // Dates are checked hourly (idempotent per workflow, document and date); old runs are pruned daily.
     this.timers.push(setInterval(() => void this.checkDates().catch((err) => log.error(`Date workflows failed: ${describeError(err)}`)), 3_600_000).unref());
@@ -82,6 +105,8 @@ export class WorkflowEngine {
     this.stopped = true;
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.unsubscribeSignals?.();
+    this.unsubscribeSignals = null;
     for (const c of this.crons.values()) c.stop();
     this.crons.clear();
     for (const t of this.timers) clearInterval(t);
@@ -126,6 +151,16 @@ export class WorkflowEngine {
         default:
           break;
       }
+    } catch (err) {
+      log.error(`Workflows for ${e.type} of document ${e.id} could not be queued: ${describeError(err)}`);
+    }
+  }
+
+  private onSignal(e: WorkflowSignal): void {
+    if (this.stopped) return;
+    try {
+      if (e.type === 'ocr.finished') this.enqueueFor({ type: 'ocr.finished' }, e.id, e.libraryId, { outcome: e.outcome, ...e.details });
+      else this.enqueueFor({ type: 'analysis.failed' }, e.id, e.libraryId, { reason: e.reason, attempts: e.attempts, maxAttempts: e.maxAttempts, final: e.final });
     } catch (err) {
       log.error(`Workflows for ${e.type} of document ${e.id} could not be queued: ${describeError(err)}`);
     }
@@ -176,7 +211,10 @@ export class WorkflowEngine {
   }
 
   private triggerMatches(configured: Trigger, actual: Trigger, payload: Record<string, unknown>): boolean {
+    if (configured.type !== actual.type) return false;
     if (configured.type === 'document.added' && configured.channels?.length) return configured.channels.includes(payload.channel as never);
+    if (configured.type === 'ocr.finished' && configured.outcomes?.length) return configured.outcomes.includes(payload.outcome as never);
+    if (configured.type === 'analysis.failed' && configured.finalOnly) return payload.final === true;
     if (configured.type === 'document.updated' && configured.fields?.length) {
       const changed = (payload.fields as string[] | undefined) ?? [];
       return configured.fields.some((f) => changed.includes(f));
@@ -291,19 +329,40 @@ export class WorkflowEngine {
           filename: run.payload.filename as string | undefined,
         },
       };
-      const env = { ctx: this.ctx, subject, steps, tokens: { used: 0 } };
-      const matched = await evaluateGroup(def.conditions, env);
-      if (!matched) {
-        persist();
-        return repo.finish(run.id, 'not_matched');
+      const { batch: _batch, ...trigger } = run.payload;
+      // The time limit of a run (HTTP requests and AI questions stop with it).
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), GRAPH_LIMITS.runSeconds * 1000);
+      timer.unref();
+      const env: ActionEnv = {
+        ctx: this.ctx,
+        subject,
+        steps,
+        tokens: { used: 0 },
+        workflow: wf,
+        runId: run.id,
+        dryRun: false,
+        hooks: this.hooks(),
+        changes: [],
+        run: newRunContext({ type: run.trigger, ...trigger }),
+        counters: { http: 0 },
+        signal: abort.signal,
+      };
+      let result: { matched: boolean };
+      try {
+        result = await runGraph(graphOf(def), env, {
+          onMatch: () => {
+            if (!def.stopAfterMatch || !batch) return;
+            this.ctx.db
+              .prepare("UPDATE workflow_runs SET status = 'skipped', error = ?, finished_at = ? WHERE status = 'queued' AND document_id = ? AND json_extract(payload, '$.batch') = ?")
+              .run(`“${wf.name}” matched before and stops later workflows`, Date.now(), run.documentId, batch);
+          },
+        });
+      } finally {
+        clearTimeout(timer);
       }
-      if (def.stopAfterMatch && batch) {
-        this.ctx.db
-          .prepare("UPDATE workflow_runs SET status = 'skipped', error = ?, finished_at = ? WHERE status = 'queued' AND document_id = ? AND json_extract(payload, '$.batch') = ?")
-          .run(`“${wf.name}” matched before and stops later workflows`, Date.now(), run.documentId, batch);
-      }
-      await runActions(def.actions, { ...env, workflow: wf, runId: run.id, dryRun: false, hooks: this.hooks(), changes: [] });
       persist();
+      if (!result.matched) return repo.finish(run.id, 'not_matched');
       repo.finish(run.id, 'succeeded');
       log.info(`Workflow "${wf.name}" ran for document ${doc.id}`);
     } catch (err) {
@@ -386,28 +445,75 @@ export class WorkflowEngine {
     const wf = this.ctx.repos.workflows.get(workflowId);
     if (!wf || wf.trigger.type !== 'schedule' || !wf.enabled) return [];
     const trigger = wf.trigger;
-    const scope = workflowScope(this.ctx, wf);
-    const filter: DocumentFilter = {};
-    if (trigger.query) filter.query = trigger.query;
-    if (trigger.tags?.length) {
-      const meta = this.ctx.metadata(wf.libraryId);
-      const res = await meta.resolveTags(trigger.tags, false);
-      if (res.missing.length) return []; // a tag that does not exist matches nothing
-      filter.tagsAll = res.ids;
-    }
-    const limit = trigger.limit ?? 500;
     const key = at.toISOString().slice(0, 16);
     const ids: number[] = [];
+    await this.eachDocument(wf, trigger, (d) => ids.push(...this.enqueueFor(trigger, d.id, d.library_id ?? null, {}, null, null, [wf.id], () => `schedule:${key}`)));
+    if (ids.length) log.info(`Scheduled workflow "${wf.name}": ${ids.length} document(s)`);
+    return ids;
+  }
+
+  /** The documents of a filter (search, tags; at most `limit`) the workflow may see. */
+  private async eachDocument(wf: Workflow, f: { query?: string; tags?: string[]; limit?: number }, fn: (d: { id: number; library_id?: number | null }) => void): Promise<void> {
+    const scope = workflowScope(this.ctx, wf);
+    const filter: DocumentFilter = {};
+    if (f.query) filter.query = f.query;
+    if (f.tags?.length) {
+      const meta = this.ctx.metadata(wf.libraryId);
+      const res = await meta.resolveTags(f.tags, false);
+      if (res.missing.length) return; // a tag that does not exist matches nothing
+      filter.tagsAll = res.ids;
+    }
+    const limit = f.limit ?? 500;
     let cursor: string | null = null;
     let seen = 0;
     do {
       const page = await this.ctx.backend(scope).queryDocuments({ filter, sort: '-created', limit: Math.min(250, limit - seen), cursor });
-      for (const d of page.results) ids.push(...this.enqueueFor(trigger, d.id, d.library_id ?? null, {}, null, null, [wf.id], () => `schedule:${key}`));
+      for (const d of page.results) fn(d);
       seen += page.results.length;
       cursor = page.nextCursor;
     } while (cursor && seen < limit);
-    if (ids.length) log.info(`Scheduled workflow "${wf.name}": ${ids.length} document(s)`);
-    return ids;
+  }
+
+  /** The enabled webhook workflow of a token (compared in constant time), or null. */
+  webhookWorkflow(token: string): Workflow | null {
+    if (token.length < 32) return null;
+    const given = tokenHash(token);
+    let found: Workflow | null = null;
+    for (const wf of this.ctx.repos.workflows.webhooks()) {
+      if (wf.trigger.type !== 'webhook.incoming' || !wf.trigger.token) continue;
+      if (timingSafeEqual(given, tokenHash(wf.trigger.token))) found = wf;
+    }
+    return found;
+  }
+
+  /**
+   * An incoming webhook: the documents it names (that the workflow may see), or the documents of the
+   * workflow's filter. Each gets a run with the data of the call.
+   */
+  async fireWebhook(wf: Workflow, call: WebhookCall): Promise<{ queued: number[]; skipped: { id: number; error: string }[] }> {
+    if (wf.trigger.type !== 'webhook.incoming') throw new WebhookError(404, 'Not found');
+    const trigger = wf.trigger;
+    const payload = { body: call.body, query: call.query, headers: call.headers };
+    const queued: number[] = [];
+    const skipped: { id: number; error: string }[] = [];
+    if (call.documentIds.length) {
+      for (const id of call.documentIds) {
+        try {
+          const doc = await this.ctx.backend(workflowScope(this.ctx, wf)).getDocument(id);
+          const runs = this.enqueueFor(trigger, doc.id, doc.library_id ?? null, payload, null, null, [wf.id]);
+          if (runs.length) queued.push(...runs);
+          else skipped.push({ id, error: 'Not queued (rate limit or loop protection, see the run log)' });
+        } catch {
+          skipped.push({ id, error: 'The workflow cannot see this document' });
+        }
+      }
+    } else if (trigger.query || trigger.tags?.length) {
+      await this.eachDocument(wf, trigger, (d) => queued.push(...this.enqueueFor(trigger, d.id, d.library_id ?? null, payload, null, null, [wf.id])));
+    } else {
+      throw new WebhookError(400, 'Name the document: documentId or documentIds (this workflow has no document filter)');
+    }
+    if (queued.length) log.info(`Webhook of workflow "${wf.name}": ${queued.length} run(s) queued`);
+    return { queued, skipped };
   }
 
   /** `date.reached`: documents whose date plus the offset is today (once per workflow, document and date). */
@@ -446,25 +552,41 @@ export class WorkflowEngine {
   // ------------------------------------------------------------ dry run
 
   /** Evaluate a (saved or unsaved) workflow against a document without writing anything. */
-  async dryRun(def: WorkflowDefinition & { id?: number }, documentId: number, scope: AccessScope): Promise<DryRunResult> {
+  async dryRun(
+    def: WorkflowDefinition & { id?: number },
+    documentId: number,
+    scope: AccessScope,
+    opts: { liveHttp?: boolean; trigger?: Record<string, unknown> } = {},
+  ): Promise<DryRunResult> {
     const doc = await this.ctx.backend(scope).getDocument(documentId);
     const steps: RunStep[] = [];
     const tokens = { used: 0 };
     const subject: RunSubject = { doc, meta: this.ctx.metadata(doc.library_id ?? null), intake: { channel: undefined, filename: doc.original_file_name ?? undefined } };
-    const env = { ctx: this.ctx, subject, steps, tokens };
-    const matched = await evaluateGroup(def.conditions, env);
     const changes: DryRunResult['changes'] = [];
-    if (matched) {
-      // A dry run sends nothing: webhook actions get an inert address (the plan shows the real host).
-      const actions = def.actions.map((a): Action =>
-        a.type === 'notify_webhook' ? { type: 'notify_webhook', preset: a.preset, url: DRY_RUN_URL, previewHost: hostOf(a.url) } : a,
-      );
-      try {
-        await runActions(actions, { ...env, workflow: { id: def.id ?? 0, name: def.name, libraryId: def.libraryId, allowedLibraries: def.allowedLibraries }, runId: null, dryRun: true, hooks: {}, changes });
-      } catch {
-        /* the failing step is in the list */
-      }
+    // A dry run sends nothing: webhook actions get an inert address (the plan shows the real host).
+    const inert = mapActions(def, (a): Action => (a.type === 'notify_webhook' ? { type: 'notify_webhook', preset: a.preset, url: DRY_RUN_URL, previewHost: hostOf(a.url) } : a));
+    const env: ActionEnv = {
+      ctx: this.ctx,
+      subject,
+      steps,
+      tokens,
+      workflow: { id: def.id ?? 0, name: def.name, libraryId: def.libraryId, allowedLibraries: def.allowedLibraries },
+      runId: null,
+      dryRun: true,
+      hooks: {},
+      changes,
+      run: newRunContext({ type: def.trigger.type, ...(opts.trigger ?? {}) }),
+      counters: { http: 0 },
+      liveHttp: opts.liveHttp,
+      signal: AbortSignal.timeout(GRAPH_LIMITS.runSeconds * 1000),
+    };
+    let matched: boolean;
+    try {
+      matched = (await runGraph(graphOf(inert), env)).matched;
+    } catch {
+      // The failing step is in the list; whatever ran before it matched.
+      matched = steps.some((s) => s.kind === 'action');
     }
-    return { matched, steps, changes, tokens: tokens.used };
+    return { matched, steps, changes, tokens: tokens.used, outputs: env.run.nodes, vars: env.run.vars };
   }
 }

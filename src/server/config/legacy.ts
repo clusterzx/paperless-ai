@@ -124,6 +124,8 @@ export const ENV_MAPPINGS: Mapping[] = [
     parse: (v) => (/^(builtin|built-in|standalone)$/i.test(v.trim()) ? 'builtin' : v.trim().toLowerCase()),
   },
   { env: 'PAPERLESS_AI_STORAGE_DIR', path: 'archive.builtin.storageDir', parse: s },
+  { env: 'PAPERLESS_AI_WORKFLOW_HTTP_ACCESS', path: 'workflows.httpAccess', parse: (v) => v.trim().toLowerCase() },
+  { env: 'PAPERLESS_AI_WORKFLOW_HTTP_ALLOWED_HOSTS', path: 'workflows.httpAllowedHosts', parse: (v) => parseList(v) },
   { env: 'PAPERLESS_AI_SMTP_HOST', path: 'notifications.smtp.host', parse: s },
   { env: 'PAPERLESS_AI_SMTP_PORT', path: 'notifications.smtp.port', parse: s },
   { env: 'PAPERLESS_AI_SMTP_SECURITY', path: 'notifications.smtp.security', parse: s },

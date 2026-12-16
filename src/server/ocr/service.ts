@@ -337,9 +337,28 @@ export class OcrService {
       const placed = result.pages.some((p) => p.layout.lines.length > 0);
       if (better && this.cfg.searchablePdf && placed)
         await this.storeSearchablePdf(doc, bytes, result, writtenBack ? text : null);
+      this.ctx.events.emitSignal({
+        type: 'ocr.finished',
+        id: doc.id,
+        libraryId: doc.library_id ?? null,
+        outcome: better ? 'improved' : 'kept',
+        details: {
+          scoreBefore: before.score,
+          scoreAfter: after.score,
+          chars,
+          pages: result.pages.length,
+          totalPages: result.totalPages,
+          engine: this.cfg.engine,
+          writtenBack,
+        },
+      });
       return { text, better, doc: current, result, writtenBack };
     } catch (err) {
       repo.saveFailure(doc.id, describeError(err), doc.modified ?? null);
+      // A cancelled run (stop, shutdown) is no outcome.
+      if (!opts.signal?.aborted) {
+        this.ctx.events.emitSignal({ type: 'ocr.finished', id: doc.id, libraryId: doc.library_id ?? null, outcome: 'failed', details: { error: describeError(err), engine: this.cfg.engine } });
+      }
       throw err;
     } finally {
       this.active = null;

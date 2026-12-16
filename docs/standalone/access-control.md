@@ -59,6 +59,9 @@ private library stays private unless the admin visibly takes access.
 A user's effective role in a library is the highest of their direct membership and their groups'
 memberships.
 
+Workflows of a library: its members see them (without secrets), editors and owners run them by hand,
+only administrators build and change them (§6).
+
 ## 3. `AccessContext`
 
 ```ts
@@ -155,7 +158,9 @@ deleted until the library has another one. Library names are unique (case ignore
 
 ## 6. Workflows and access
 
-* A workflow belongs to a library (owners create it) or is global (admins).
+* A workflow belongs to a library or is global. Only administrators create and change workflows:
+  they can call other services and run code (workflows.md §7.6). Library workflows that owners
+  created before keep running.
 * It runs with a `workflow` principal whose scope is its library (global: all libraries). Actions
   that target another library (move) are checked against the library list stored with the
   workflow, which is validated when it is saved.

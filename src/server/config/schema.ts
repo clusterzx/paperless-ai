@@ -336,6 +336,18 @@ export const configSchema = z.object({
       retentionDays: z.coerce.number().int().min(1).max(3650).default(90),
       /** Days failed runs are kept. */
       failedRetentionDays: z.coerce.number().int().min(1).max(3650).default(365),
+      /**
+       * Where the HTTP request step of workflows may connect: public addresses (the internet), private
+       * ones (the local network, this host), both, or nowhere. Link-local and reserved addresses
+       * (e.g. cloud metadata services) are never reachable.
+       */
+      httpAccess: z.enum(['off', 'public', 'private', 'all']).default('public'),
+      /** When not empty: only these hosts (`api.example.com`, `*.example.com`, an IP address). */
+      httpAllowedHosts: z
+        .array(z.string().trim().toLowerCase().min(1).max(253))
+        .max(200)
+        .default([])
+        .transform((h) => [...new Set(h)]),
     })
     .prefault({}),
   ai: z

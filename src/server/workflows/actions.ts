@@ -12,9 +12,13 @@ import { convertCustomFieldValue, snapshotOf, truncateTitle } from '../processin
 import { rulePrompt } from '../processing/promptRules.js';
 import { normalizeName } from '../backend/metadata.js';
 import { datePart } from '../processing/dates.js';
-import { extractWithAi, type EvalEnv } from './evaluate.js';
+import { runSandboxed } from '../processing/externalApi.js';
+import { extractWithAi, forgetFacts, type EvalEnv } from './evaluate.js';
 import { notifyInApp, notifyWebhook, sendMail, userAddresses, type NotifySubject } from './notify.js';
-import type { Action, RunStep, Workflow } from '../../shared/workflows.js';
+import { absoluteLink, documentView, renderNames, renderTemplate, renderValue, type RunContext } from './templates.js';
+import { callHttp, HttpCallError, shownUrl, type HttpResponse } from './http.js';
+import { checkUrl, type NetPolicy } from '../util/netGuard.js';
+import { GRAPH_LIMITS, IRREVERSIBLE_ACTIONS, type Action, type RunStep, type Workflow } from '../../shared/workflows.js';
 import type { PromptRuleOverrides } from '../../shared/promptRules.js';
 
 /** What the engine lets actions do outside the archive. */
@@ -32,6 +36,13 @@ export interface ActionEnv extends EvalEnv {
   hooks: ActionHooks;
   /** Field changes (before → after) – shown by the dry run and the run log. */
   changes: { field: string; before: unknown; after: unknown }[];
+  /** What the run collected: trigger data, outputs of the steps, variables. */
+  run: RunContext;
+  /** Requests made so far (limit per run). */
+  counters: { http: number };
+  /** Dry run: send HTTP requests other than GET and HEAD as well. */
+  liveHttp?: boolean;
+  signal?: AbortSignal;
 }
 
 /** The scope a workflow acts with: its library (and the allowed targets), or everything (global). */
@@ -49,6 +60,8 @@ export function workflowScope(ctx: AppContext, wf: Pick<Workflow, 'id' | 'librar
 export function originOf(env: Pick<ActionEnv, 'workflow' | 'runId'>): ChangeOrigin {
   return { actor: 'workflow', actorId: env.workflow.id, ref: env.runId ? `run:${env.runId}` : null };
 }
+
+export const isFieldAction = (type: Action['type']) => FIELD_ACTIONS.has(type);
 
 const FIELD_ACTIONS = new Set<Action['type']>(['set_title', 'add_tags', 'remove_tags', 'set_correspondent', 'set_document_type', 'set_storage_path', 'set_custom_field', 'assign_asn', 'set_owner', 'move_to_library', 'ai_extract']);
 
@@ -92,6 +105,12 @@ export function actionLabel(a: Action): string {
       return `Notification: ${a.title}`;
     case 'move_to_trash':
       return 'Move to the trash';
+    case 'http_request':
+      return `${a.method} ${safeHost(a.url)}`;
+    case 'run_code':
+      return 'Run code';
+    case 'set_variable':
+      return `Set ${a.values.map((v) => v.name).join(', ')}`;
   }
 }
 
@@ -99,55 +118,12 @@ function safeHost(url: string): string {
   try {
     return new URL(url).host;
   } catch {
-    return url;
+    // A template: what is shown up to the first placeholder.
+    return url.split('{{')[0].replace(/^https?:\/\//, '').split('/')[0] || url.slice(0, 60);
   }
 }
 
-// ---------------------------------------------------------------- templates
-
-async function templateValues(env: ActionEnv): Promise<Record<string, string>> {
-  const { doc, meta, intake } = env.subject;
-  await meta.snapshot();
-  const created = datePart(doc.created_date ?? doc.created) ?? '';
-  const lib = doc.library_id != null ? env.ctx.repos.libraries.get(doc.library_id)?.name : undefined;
-  return {
-    title: doc.title ?? '',
-    correspondent: meta.correspondentName(doc.correspondent) ?? '',
-    document_type: meta.documentTypeName(doc.document_type) ?? '',
-    created,
-    created_year: created.slice(0, 4),
-    created_month: created.slice(5, 7),
-    added: (doc.added ?? '').slice(0, 10),
-    library: lib ?? '',
-    asn: doc.archive_serial_number != null ? String(doc.archive_serial_number) : '',
-    mail_from: intake.mailFrom ?? '',
-    mail_subject: intake.mailSubject ?? '',
-    filename: intake.filename ?? doc.original_file_name ?? '',
-  };
-}
-
-/** `{name}` and `{field:<custom field>}` – values are inserted as text, missing ones are empty. */
-export async function renderTemplate(template: string, env: ActionEnv): Promise<string> {
-  const values = await templateValues(env);
-  const { doc, meta } = env.subject;
-  return template
-    // No "{" in the name and a bounded length: linear, also on templates full of "{field:".
-    .replace(/\{field:([^{}]{1,128})\}/g, (_, name: string) => {
-      const def = meta.customFieldByName(name.trim());
-      const v = def ? (doc.custom_fields ?? []).find((f) => f.field === def.id)?.value : undefined;
-      return v === null || v === undefined ? '' : String(v);
-    })
-    .replace(/\{([a-z_]+)\}/g, (m, key: string) => (key in values ? values[key] : m))
-    .trim();
-}
-
 // ---------------------------------------------------------------- the actions
-
-/** Link for e-mails and webhooks: absolute with the public address of Paperless-AI when it is set. */
-function absoluteLink(ctx: AppContext, id: number): string {
-  const link = ctx.documentLink(id);
-  return /^https?:\/\//.test(link) ? link : `${ctx.cfg.auth.publicUrl}${link}`;
-}
 
 export function notifySubject(env: EvalEnv): NotifySubject {
   const { doc, meta } = env.subject;
@@ -168,21 +144,51 @@ interface Pending {
   steps: RunStep[];
 }
 
-/** Run (or, in a dry run, plan) the actions. Throws when one fails – after recording its step. */
-export async function runActions(actions: Action[], env: ActionEnv): Promise<void> {
-  const pending: Pending = { patch: {}, steps: [] };
-  for (const action of actions) {
-    const step: RunStep = { idx: env.steps.length, kind: 'action', name: actionLabel(action), status: env.dryRun ? 'planned' : 'done', details: {}, durationMs: null };
+/** Largest output of a step kept in the run log (as JSON text). */
+const STEP_OUTPUT_CHARS = 4000;
+/** Largest output of a code step. */
+const MAX_CODE_OUTPUT = 1024 * 1024;
+
+/** The output of a step as the run log keeps it: small values as they are, large ones cut. */
+export function outputPreview(v: unknown): Record<string, unknown> {
+  if (v === undefined) return {};
+  const text = typeof v === 'string' ? v : (JSON.stringify(v) ?? '');
+  if (text.length <= STEP_OUTPUT_CHARS) return { output: v };
+  return { output: `${text.slice(0, STEP_OUTPUT_CHARS)}…`, outputTruncated: true };
+}
+
+/**
+ * Runs actions one by one: field changes are collected and written with one update until an action
+ * of another kind (or the end, or `flush()`); every action gives an output (`{{nodes.<id>}}`).
+ */
+export class ActionRunner {
+  private readonly pending: Pending = { patch: {}, steps: [] };
+
+  constructor(readonly env: ActionEnv) {}
+
+  /** Run one action. Returns its output; throws (after recording the failed step) when it fails. */
+  async run(action: Action, node?: { id: string; name: string }): Promise<unknown> {
+    const env = this.env;
+    const step: RunStep = {
+      idx: env.steps.length,
+      ...(node ? { node: node.id } : {}),
+      kind: 'action',
+      name: node && node.name !== actionLabel(action) ? `${node.name}: ${actionLabel(action)}` : actionLabel(action),
+      status: env.dryRun ? 'planned' : 'done',
+      details: IRREVERSIBLE_ACTIONS.includes(action.type) ? { irreversible: true } : {},
+      durationMs: null,
+    };
     env.steps.push(step);
     const started = Date.now();
     try {
       if (FIELD_ACTIONS.has(action.type)) {
-        await planField(action, pending.patch, step, env);
-        pending.steps.push(step);
-      } else {
-        await flush(pending, env);
-        await sideEffect(action, step, env);
+        await planField(action, this.pending.patch, step, env);
+        this.pending.steps.push(step);
+        const { irreversible: _i, ...output } = step.details;
+        return output;
       }
+      await this.flush();
+      return await sideEffect(action, step, env);
     } catch (err) {
       step.status = 'failed';
       step.details = { ...step.details, error: err instanceof Error ? err.message : String(err) };
@@ -191,7 +197,18 @@ export async function runActions(actions: Action[], env: ActionEnv): Promise<voi
       step.durationMs = Date.now() - started;
     }
   }
-  await flush(pending, env);
+
+  /** Write the collected field changes now. */
+  flush(): Promise<void> {
+    return flush(this.pending, this.env);
+  }
+}
+
+/** Run (or, in a dry run, plan) the actions. Throws when one fails (after recording its step). */
+export async function runActions(actions: Action[], env: ActionEnv): Promise<void> {
+  const runner = new ActionRunner(env);
+  for (const action of actions) await runner.run(action);
+  await runner.flush();
 }
 
 /** Current tags of the document, with the changes planned so far. */
@@ -218,13 +235,14 @@ async function planField(action: Action, patch: DocumentPatch, step: RunStep, en
     case 'add_tags':
     case 'remove_tags': {
       const current = workingTags(patch, doc);
+      const names = await renderNames(action.names, env);
       if (action.type === 'add_tags') {
-        const res = await meta.resolveTags(action.names, create);
+        const res = await meta.resolveTags(names, create);
         const next = [...new Set([...current, ...res.ids])];
         if (next.length !== current.length) patch.tags = next;
         note('tags', current.map((t) => meta.tagName(t)), [...current.map((t) => meta.tagName(t)), ...res.missing, ...res.ids.filter((i) => !current.includes(i)).map((t) => meta.tagName(t))].filter(Boolean));
       } else {
-        const remove = new Set(action.names.map(normalizeName));
+        const remove = new Set(names.map(normalizeName));
         const next = current.filter((t) => !remove.has(normalizeName(meta.tagName(t) ?? '')));
         if (next.length !== current.length) patch.tags = next;
         note('tags', current.map((t) => meta.tagName(t)), next.map((t) => meta.tagName(t)));
@@ -232,28 +250,31 @@ async function planField(action: Action, patch: DocumentPatch, step: RunStep, en
       return;
     }
     case 'set_correspondent': {
-      const id = action.name ? (await meta.resolveCorrespondent(action.name, create)).id : null;
-      if (action.name && id === null && create) throw new Error(`The correspondent “${action.name}” could not be created`);
+      const name = await nameOf(action.name, env);
+      const id = name ? (await meta.resolveCorrespondent(name, create)).id : null;
+      if (name && id === null && create) throw new Error(`The correspondent “${name}” could not be created`);
       patch.correspondent = id;
-      note('correspondent', meta.correspondentName(doc.correspondent), action.name);
+      note('correspondent', meta.correspondentName(doc.correspondent), name);
       return;
     }
     case 'set_document_type': {
-      const id = action.name ? (await meta.resolveDocumentType(action.name, create)).id : null;
-      if (action.name && id === null && create) throw new Error(`The document type “${action.name}” could not be created`);
+      const name = await nameOf(action.name, env);
+      const id = name ? (await meta.resolveDocumentType(name, create)).id : null;
+      if (name && id === null && create) throw new Error(`The document type “${name}” could not be created`);
       patch.document_type = id;
-      note('document_type', meta.documentTypeName(doc.document_type), action.name);
+      note('document_type', meta.documentTypeName(doc.document_type), name);
       return;
     }
     case 'set_storage_path': {
+      const name = await nameOf(action.name, env);
       let id: number | null = null;
-      if (action.name) {
-        const wanted = normalizeName(action.name);
+      if (name) {
+        const wanted = normalizeName(name);
         id = (await meta.extras()).storagePaths.find((p) => normalizeName(p.name) === wanted)?.id ?? null;
-        if (id === null) throw new Error(`The storage path “${action.name}” does not exist`);
+        if (id === null) throw new Error(`The storage path “${name}” does not exist`);
       }
       patch.storage_path = id;
-      note('storage_path', doc.storage_path ?? null, action.name);
+      note('storage_path', doc.storage_path ?? null, name);
       return;
     }
     case 'set_custom_field':
@@ -288,15 +309,16 @@ async function planField(action: Action, patch: DocumentPatch, step: RunStep, en
       return;
     }
     case 'set_owner': {
+      const username = await nameOf(action.username, env);
       let id: number | null = null;
-      if (action.username) {
-        const wanted = normalizeName(action.username);
+      if (username) {
+        const wanted = normalizeName(username);
         if (env.ctx.archive().capabilities.libraries) id = env.ctx.repos.users.list().find((u) => normalizeName(u.username) === wanted)?.id ?? null;
         else id = (await meta.extras()).users.find((u) => normalizeName(u.username) === wanted)?.id ?? null;
-        if (id === null) throw new Error(`The user “${action.username}” does not exist`);
+        if (id === null) throw new Error(`The user “${username}” does not exist`);
       }
       patch.owner = id;
-      note('owner', doc.owner ?? null, action.username);
+      note('owner', doc.owner ?? null, username);
       return;
     }
     case 'move_to_library': {
@@ -315,6 +337,12 @@ async function planField(action: Action, patch: DocumentPatch, step: RunStep, en
   }
 }
 
+/** A name that may be a `{{…}}` template (null stays null: remove). */
+async function nameOf(name: string | null, env: ActionEnv): Promise<string | null> {
+  if (name === null) return null;
+  return (await renderNames([name], env))[0] ?? null;
+}
+
 /** Write the collected field changes in one update. */
 async function flush(pending: Pending, env: ActionEnv): Promise<void> {
   if (!Object.keys(pending.patch).length) {
@@ -326,8 +354,9 @@ async function flush(pending: Pending, env: ActionEnv): Promise<void> {
   const steps = pending.steps;
   pending.steps = [];
   if (env.dryRun) {
-    // Later templates see the planned values.
+    // Later templates and conditions see the planned values.
     env.subject.doc = { ...env.subject.doc, ...(patch as Partial<ArchiveDocument>) };
+    forgetFacts(env.subject);
     return;
   }
   const { ctx } = env;
@@ -350,6 +379,7 @@ async function flush(pending: Pending, env: ActionEnv): Promise<void> {
       });
     }
     env.subject.doc = updated;
+    forgetFacts(env.subject);
     ctx.events.emit({ type: 'document.updated', id: before.id, fields: Object.keys(patch), origin, libraryId: updated.library_id ?? null });
   } catch (err) {
     for (const s of steps) s.status = 'failed';
@@ -357,7 +387,15 @@ async function flush(pending: Pending, env: ActionEnv): Promise<void> {
   }
 }
 
-async function sideEffect(action: Action, step: RunStep, env: ActionEnv): Promise<void> {
+/** Actions other than field changes. Returns the output of the step (default: its details). */
+async function sideEffect(action: Action, step: RunStep, env: ActionEnv): Promise<unknown> {
+  await sideEffectSteps(action, step, env);
+  if (action.type === 'http_request' || action.type === 'run_code' || action.type === 'set_variable') return step.details.__output;
+  const { irreversible: _i, ...output } = step.details;
+  return output;
+}
+
+async function sideEffectSteps(action: Action, step: RunStep, env: ActionEnv): Promise<void> {
   const { ctx } = env;
   const { doc } = env.subject;
   switch (action.type) {
@@ -444,7 +482,94 @@ async function sideEffect(action: Action, step: RunStep, env: ActionEnv): Promis
       ctx.events.emit({ type: 'document.deleted', id: doc.id, origin, libraryId: doc.library_id ?? null });
       return;
     }
+    case 'http_request':
+      return httpStep(action, step, env);
+    case 'run_code':
+      return codeStep(action, step, env);
+    case 'set_variable': {
+      const values: Record<string, unknown> = {};
+      for (const v of action.values) {
+        values[v.name] = await renderValue(v.value, env);
+        env.run.vars[v.name] = values[v.name];
+      }
+      setOutput(step, values, false);
+      return;
+    }
     default:
       return;
   }
+}
+
+/** The output of a step: kept for later steps (hidden field) and, unless sensitive, in the run log. */
+function setOutput(step: RunStep, output: unknown, hidden: boolean): void {
+  Object.defineProperty(step.details, '__output', { value: output, enumerable: false, configurable: true, writable: true });
+  if (hidden) step.details.output = '(not kept: sensitive)';
+  else Object.assign(step.details, outputPreview(output));
+}
+
+export function netPolicy(ctx: AppContext): NetPolicy {
+  return { access: ctx.cfg.workflows.httpAccess, allowedHosts: ctx.cfg.workflows.httpAllowedHosts };
+}
+
+type HttpAction = Extract<Action, { type: 'http_request' }>;
+
+async function httpStep(action: HttpAction, step: RunStep, env: ActionEnv): Promise<void> {
+  const policy = netPolicy(env.ctx);
+  const raw = await renderTemplate(action.url, env);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`Not a valid address: ${raw.slice(0, 200)}`);
+  }
+  for (const q of action.query) url.searchParams.append(await renderTemplate(q.name, env), await renderTemplate(q.value, env, { keepSpace: true }));
+  const headers: Record<string, string> = {};
+  for (const h of action.headers) headers[h.name] = (await renderTemplate(h.value, env)).replace(/[\r\n]+/g, ' ');
+  let body: string | undefined;
+  if (action.bodyType !== 'none' && action.method !== 'GET' && action.method !== 'HEAD') {
+    body = await renderTemplate(action.body, env, action.bodyType === 'json' ? { escape: 'json' } : {});
+    if (action.bodyType === 'json') {
+      try {
+        JSON.parse(body);
+      } catch {
+        throw new Error('The body is not valid JSON once the placeholders are filled in');
+      }
+    }
+    if (!Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['Content-Type'] = action.bodyType === 'json' ? 'application/json' : 'text/plain; charset=utf-8';
+  }
+  step.details = { ...step.details, method: action.method, url: shownUrl(url) };
+  checkUrl(url, policy);
+  // A dry run reads (GET, HEAD) but changes nothing elsewhere, unless asked to.
+  if (env.dryRun && action.method !== 'GET' && action.method !== 'HEAD' && !env.liveHttp) {
+    step.details = { ...step.details, notSent: true };
+    setOutput(step, null, false);
+    return;
+  }
+  if (++env.counters.http > GRAPH_LIMITS.httpPerRun) throw new Error(`More than ${GRAPH_LIMITS.httpPerRun} HTTP requests in one run`);
+  const secretHeaders = action.headers.filter((h) => h.secret).map((h) => h.name.toLowerCase());
+  const res: HttpResponse = await callHttp(
+    { method: action.method, url: url.toString(), headers, body, timeoutMs: action.timeoutSeconds * 1000, responseFormat: action.responseFormat, secretHeaders },
+    policy,
+    env.signal,
+  );
+  step.details = { ...step.details, status: res.status };
+  setOutput(step, res, action.sensitive);
+  if (!res.ok && action.failOnError) {
+    // The start of a text answer explains most errors, unless the response is sensitive.
+    const hint = !action.sensitive && typeof res.body === 'string' && res.body ? `: ${res.body.slice(0, 200)}` : '';
+    throw new HttpCallError(`HTTP ${res.status}${hint}`, res);
+  }
+}
+
+type CodeAction = Extract<Action, { type: 'run_code' }>;
+
+async function codeStep(action: CodeAction, step: RunStep, env: ActionEnv): Promise<void> {
+  const input = { document: await documentView(env, true), trigger: env.run.trigger, nodes: env.run.nodes, vars: env.run.vars };
+  const src = action.code.trim();
+  const isFunction = /^(async\s+)?function\b|^(async\s*)?\(?[\w\s,]*\)?\s*=>/.test(src);
+  const fn = isFunction ? `(${src})` : `(async function (input) { const { document, trigger, nodes, vars } = input;\n${src}\n})`;
+  const result = await runSandboxed(fn, input, action.timeoutSeconds * 1000, 'Code');
+  const size = (JSON.stringify(result) ?? '').length;
+  if (size > MAX_CODE_OUTPUT) throw new Error(`The code returned more than ${MAX_CODE_OUTPUT / 1024 / 1024} MB`);
+  setOutput(step, result ?? null, false);
 }
