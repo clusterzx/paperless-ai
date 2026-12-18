@@ -324,6 +324,20 @@ describe('interrupted intake', () => {
     const res = await local().ingest(SYSTEM_SCOPE, { data: pdf('after the restart'), filename: 'a.pdf' }, 'mail', { channelRef: 'acc:INBOX:1:5:0', skipAnalysis: true });
     expect(res.status).toBe('stored');
   });
+
+  it('stores a file again when the document of the same reference was deleted', async () => {
+    const send = () => local().ingest(SYSTEM_SCOPE, { data: pdf('put back'), filename: 'scan.pdf' }, 'folder', { channelRef: '/consume/scan.pdf|1|1', skipAnalysis: true });
+    const first = await send();
+    expect(first.status).toBe('stored');
+    // Still there: the same file is answered from the earlier attempt.
+    expect(await send()).toMatchObject({ status: 'stored', documentId: first.documentId, intakeId: first.intakeId });
+
+    await local().deleteDocument(SYSTEM_SCOPE, first.documentId!, { actor: 'user', actorId: adminId });
+    const again = await send();
+    expect(again.status).toBe('stored');
+    expect(again.documentId).not.toBe(first.documentId);
+    expect(local().row(again.documentId!)).toBeDefined();
+  });
 });
 
 describe('watch folder problems', () => {

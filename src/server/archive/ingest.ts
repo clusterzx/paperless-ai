@@ -118,12 +118,16 @@ export class IngestService {
     channel: IngestChannel,
     hints: IngestHints,
   ): { done: IngestResult } | Opened {
-    // The same channel reference (mail id, Idempotency-Key, file path + mtime) is stored once.
+    // The same channel reference (mail id, Idempotency-Key, file path + mtime) is stored once –
+    // as long as its document is still there: a file put back after its document was deleted is stored again.
     if (hints.channelRef) {
       const prev = this.db
         .prepare('SELECT * FROM lib_intake WHERE channel = ? AND channel_ref = ?')
         .get(channel, hints.channelRef) as IntakeRow | undefined;
-      if (prev?.status === 'stored' || prev?.status === 'duplicate') {
+      const kept =
+        prev?.document_id != null &&
+        !!this.db.prepare('SELECT 1 FROM lib_documents WHERE id = ? AND deleted_at IS NULL').get(prev.document_id);
+      if ((prev?.status === 'stored' || prev?.status === 'duplicate') && kept) {
         return {
           done: {
             status: prev.status,
@@ -142,7 +146,7 @@ export class IngestService {
             reason: 'This file is being stored right now – send it again in a moment',
           },
         };
-      // Failed or refused before: try again (the rights or the file may have changed).
+      // Failed or refused before, or its document deleted since: try again (the rights or the file may have changed).
       if (prev) this.db.prepare('DELETE FROM lib_intake WHERE id = ?').run(prev.id);
     }
     const userId = userIdOf(scope);
