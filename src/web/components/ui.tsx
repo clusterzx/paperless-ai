@@ -539,6 +539,38 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   return <input ref={ref} id={fieldId} className={cn('input', className)} {...rest} />;
 });
 
+/**
+ * A search or find field with an x at its end that empties it (shown while there is something to
+ * empty). `className` goes to the field, `boxClassName` to the box around it (width, margins).
+ */
+export function SearchInput({
+  onClear,
+  boxClassName,
+  className,
+  ...rest
+}: InputHTMLAttributes<HTMLInputElement> & { value: string; onClear: () => void; boxClassName?: string }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <div className={cn('relative', boxClassName)}>
+      <Input ref={ref} className={cn(rest.value && 'pr-8', className)} {...rest} />
+      {rest.value && (
+        <button
+          type="button"
+          aria-label={t('Clear')}
+          title={t('Clear')}
+          onClick={() => {
+            onClear();
+            ref.current?.focus();
+          }}
+          className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-md p-1 text-muted transition hover:bg-surface-2 hover:text-fg"
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(
   { className, id, ...rest },
   ref,

@@ -43,6 +43,7 @@ import {
   Modal,
   PageHeader,
   Pagination,
+  SearchInput,
   Select,
   Skeleton,
   Switch,
@@ -988,11 +989,12 @@ export default function OcrPage() {
           />
           <div className="relative min-w-[14rem] flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
-            <Input
+            <SearchInput
               className="pl-9"
               placeholder={t('Search title or ID…')}
               value={search}
               onChange={(e) => (setSearch(e.target.value), setPage(1))}
+              onClear={() => (setSearch(''), setPage(1))}
             />
           </div>
         </div>

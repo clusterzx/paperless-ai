@@ -14,6 +14,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  SearchInput,
   Select,
   Skeleton,
   Tabs,
@@ -786,11 +787,13 @@ export default function MetadataPage() {
           }
           actions={
             <>
-              <Input
+              <SearchInput
                 value={find}
                 onChange={(e) => setFind(e.target.value)}
+                onClear={() => setFind('')}
                 placeholder={t('Find…')}
-                className="h-8 w-48 text-sm"
+                boxClassName="w-48"
+                className="h-8 text-sm"
                 aria-label={t('Find')}
               />
               {selected.size > 1 && (

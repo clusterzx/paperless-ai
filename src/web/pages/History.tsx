@@ -21,11 +21,11 @@ import {
   Button,
   Card,
   EmptyState,
-  Input,
   LinkButton,
   Modal,
   PageHeader,
   Pagination,
+  SearchInput,
   Select,
   Skeleton,
   Switch,
@@ -268,12 +268,16 @@ export default function HistoryPage() {
         <div className="flex flex-wrap items-center gap-2 p-4">
           <div className="relative min-w-[14rem] flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
-            <Input
+            <SearchInput
               className="pl-9"
               placeholder={t('Search title, correspondent, type or ID…')}
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
+                setPage(1);
+              }}
+              onClear={() => {
+                setSearch('');
                 setPage(1);
               }}
             />
