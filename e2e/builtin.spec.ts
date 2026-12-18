@@ -470,6 +470,13 @@ test('searches with tag:, title: … and completes names', async ({ page }) => {
   await expect(box).toBeFocused();
   await expect(page.getByRole('button', { name: 'Clear search' })).toHaveCount(0);
   await expect(page.getByLabel('Search understood as')).toHaveCount(0);
+  // "Reset filters" empties the search and the filters at once.
+  await box.fill('tag:urlaub');
+  await expect(page.getByLabel('Search understood as')).toBeVisible();
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(box).toHaveValue('');
+  await expect(page).not.toHaveURL(/[?&]q=/);
+  await expect(page.getByRole('button', { name: 'Reset filters' })).toBeDisabled();
 });
 
 test('shows a monetary field as amount and currency and saves it in the stored form', async ({ page }) => {
@@ -525,6 +532,10 @@ test('sorts tags by name and by number of documents', async ({ page }) => {
   }
   expect((await appRequest(page).post('/api/tags', { data: { name: 'aaa-sort' } })).ok()).toBe(true);
   await page.goto('/metadata?kind=tags');
+  // The x of a find field empties it.
+  await page.getByLabel('Find').fill('gibtesnicht');
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(page.getByLabel('Find')).toHaveValue('');
   await page.getByLabel('Find').fill('-sort');
   const order = async () =>
     await page
