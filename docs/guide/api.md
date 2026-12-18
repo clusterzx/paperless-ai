@@ -26,18 +26,19 @@ The REST API is documented at `/api-docs` (OpenAPI) of your instance.
 
 ## Chat suggestions
 
-`GET /api/rag/suggestions` returns starter questions for the archive chat, written by the AI from the archive the key can read (see [Ask your archive](ask-your-archive.md)). Apps show them instead of fixed examples.
+`GET /api/rag/suggestions` returns starter questions for the archive chat, written by the AI from documents the suggestion filters of the key's user match within the libraries it can read, and checked by the search (see [Ask your archive](ask-your-archive.md)). Apps show them instead of fixed examples, with the source document below.
 
 ```json
-{ "suggestions": [{ "text": "What is the cancellation deadline for my electricity contract?", "category": "calendar" }] }
+{ "suggestions": [{ "text": "Why do I have to pay €180 extra?", "category": "document", "source": { "documentId": 412, "title": "Utility statement 2025", "correspondent": "Vonovia" } }] }
 ```
 
 - **Permission:** `chat`, like `POST /api/rag/chat`. `409` while *Ask your archive* is off.
 - **Capability:** `features.ragSuggestions` in `GET /api/session` says whether the feature is on (*Settings → Ask your archive → Suggested questions*). When it is off, skip the call and show your own examples.
-- `limit`: 1–10, default 5. `lang`: a two-letter ISO 639-1 code (`de`, `fr`, …); without it the preferred language of `Accept-Language` (highest `q`) when it has a two-letter code, else `en`. Another value is a `400`.
+- `limit`: 1–5, default 5. Fewer come back when fewer questions passed the check. `lang`: a two-letter ISO 639-1 code (`de`, `fr`, …); without it the preferred language of `Accept-Language` (highest `q`) when it has a two-letter code, else `en`. Another value is a `400`.
 - `category`: `correspondent`, `document`, `calendar` or `general` – for an icon.
-- The answer is immediate and never waits for the AI. An empty list means the feature is off, the archive is empty, or the questions for this language and these libraries are still being written: show your own examples then and ask again a little later (the web interface asks every 5 seconds for a minute).
-- Administrators: `POST /api/rag/suggestions/regenerate` writes all stored questions again (in the background).
+- The answer is immediate and never waits for the AI. An empty list means the feature is off, the filters match no document, no question passed the check, or the questions are still being written: show your own examples then and ask again a little later (the web interface asks every 5 seconds for a minute).
+- Filters of the own account: `GET /api/rag/suggestions/filters` (with the names to choose from), `PUT /api/rag/suggestions/filters`, and `POST /api/rag/suggestions/preview` with the same body for the number of matching documents and deadlines (no tokens). Same permission `chat`; the legacy API key has no account and uses the defaults.
+- Administrators: `POST /api/rag/suggestions/regenerate` writes the questions of everyone who opened the chat in the last 14 days again (in the background).
 
 ## Sync clients
 

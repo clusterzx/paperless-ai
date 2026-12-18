@@ -2,10 +2,14 @@ import { readableLibraries } from '../access/scope.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import type { ChatStreamEvent, RagSource, RagSuggestion } from '../../shared/api.js';
+import type { ChatStreamEvent, RagSource, RagSuggestion, RagSuggestionPreview, RagSuggestionSettings } from '../../shared/api.js';
 import type { Services } from '../http/app.js';
 import { HttpProblem, sendEventStream } from '../http/helpers.js';
-import { requestLanguage, suggestionScope } from '../rag/suggestions.js';
+import { filtersSchema, requestLanguage } from '../rag/suggestions.js';
+import type { AccessScope } from '../access/scope.js';
+
+/** The account of a caller (null for the legacy API key, which has none). */
+const userIdOf = (access: AccessScope): number | null => (access.principal.kind === 'user' ? access.principal.userId : null);
 
 const filters = z
   .object({
@@ -64,9 +68,9 @@ export const ragRoutes =
       {
         schema: {
           description:
-            'Starter questions for the archive chat, written by the AI from the archive of the caller (stored, never waits for the AI). Empty when the feature is off, the archive is empty or the questions are still being written: show own examples then.',
+            'Starter questions for the archive chat, written by the AI from documents the own suggestion filters match and checked by the search (stored, never waits for the AI). Each names its source document. Empty when the feature is off, nothing matches or the questions are still being written: show own examples then.',
           querystring: z.object({
-            limit: z.coerce.number().int().default(5).transform((n) => Math.min(10, Math.max(1, n))),
+            limit: z.coerce.number().int().default(5).transform((n) => Math.min(5, Math.max(1, n))),
             lang: z
               .string()
               .regex(/^[a-zA-Z]{2}$/, 'a two-letter ISO 639-1 language code')
@@ -78,7 +82,39 @@ export const ragRoutes =
       async (req): Promise<{ suggestions: RagSuggestion[] }> => {
         requireEnabled();
         const lang = requestLanguage(req.query.lang, req.headers['accept-language']);
-        return { suggestions: rag.suggestions.get(suggestionScope(readableLibraries(req.access!), lang), req.query.limit) };
+        return {
+          suggestions: rag.suggestions.get({ userId: userIdOf(req.access!), libraries: readableLibraries(req.access!), lang }, req.query.limit),
+        };
+      },
+    );
+
+    app.get(
+      '/api/rag/suggestions/filters',
+      { schema: { description: 'The own filters of the chat suggestions and the names to choose from.' } },
+      async (req): Promise<RagSuggestionSettings> => {
+        requireEnabled();
+        return rag.suggestions.settings(userIdOf(req.access!), readableLibraries(req.access!));
+      },
+    );
+
+    app.put(
+      '/api/rag/suggestions/filters',
+      { schema: { description: 'Save the own filters of the chat suggestions.', body: filtersSchema } },
+      async (req): Promise<RagSuggestionSettings> => {
+        requireEnabled();
+        const userId = userIdOf(req.access!);
+        if (userId === null) throw new HttpProblem(400, 'Only an account has its own suggestion filters');
+        rag.suggestions.saveFilters(userId, req.body);
+        return rag.suggestions.settings(userId, readableLibraries(req.access!));
+      },
+    );
+
+    app.post(
+      '/api/rag/suggestions/preview',
+      { schema: { description: 'How many documents and deadlines filters match – from the index, no tokens.', body: filtersSchema } },
+      async (req): Promise<RagSuggestionPreview> => {
+        requireEnabled();
+        return rag.suggestions.preview(readableLibraries(req.access!), req.body);
       },
     );
 

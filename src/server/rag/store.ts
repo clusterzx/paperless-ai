@@ -14,6 +14,8 @@ export interface RagDocumentMeta {
   documentType: string | null;
   tags: string[];
   created: string | null;
+  /** When the document was added to the archive (YYYY-MM-DD). */
+  added?: string | null;
   /** Library of the built-in archive (null in companion mode): searches of a scope filter by it. */
   libraryId?: number | null;
 }
@@ -26,6 +28,75 @@ const IN_LIBS = 'library_id IN (SELECT value FROM json_each(?))';
 /** The library condition of a query on rag_documents (nothing for all documents) and its parameters. */
 function libraryScope(libs: LibraryFilter, join: 'WHERE' | 'AND' = 'WHERE'): { where: string; params: string[] } {
   return libs ? { where: `${join} ${IN_LIBS}`, params: [JSON.stringify(libs)] } : { where: '', params: [] };
+}
+
+/** "only these" / "all except these" names (`except` without names: no restriction). */
+export interface NameSelection {
+  mode: 'only' | 'except';
+  values: string[];
+}
+
+/** Which documents the chat suggestions are written from (rag/suggestions.ts). */
+export interface DocumentSelection {
+  libs?: LibraryFilter;
+  /** Added on or after this day (YYYY-MM-DD); documents indexed before the date was stored count by their date. */
+  addedFrom?: string | null;
+  documentTypes?: NameSelection;
+  tags?: NameSelection;
+  correspondents?: NameSelection;
+  /** Only correspondents with at least this many documents in the libraries (above 1 also leaves out documents without one). */
+  minPerCorrespondent?: number;
+  /** Only these documents. */
+  ids?: number[];
+}
+
+export interface MatchingDocument {
+  id: number;
+  title: string;
+  correspondent: string | null;
+  documentType: string | null;
+  added: string | null;
+  contentHash: string;
+}
+
+const TAG_SEP = 'char(31)';
+
+function selectionWhere(f: DocumentSelection): { where: string; params: (string | number)[] } {
+  const where: string[] = [];
+  const params: (string | number)[] = [];
+  if (f.libs) {
+    where.push(IN_LIBS);
+    params.push(JSON.stringify(f.libs));
+  }
+  if (f.ids) {
+    where.push('id IN (SELECT value FROM json_each(?))');
+    params.push(JSON.stringify(f.ids));
+  }
+  if (f.addedFrom) {
+    where.push('COALESCE(added, created) >= ?');
+    params.push(f.addedFrom);
+  }
+  const names = (column: string, sel: NameSelection | undefined) => {
+    if (!sel || (sel.mode === 'except' && !sel.values.length)) return;
+    if (sel.mode === 'only') where.push(`${column} IN (SELECT value FROM json_each(?))`);
+    else where.push(`(${column} IS NULL OR ${column} NOT IN (SELECT value FROM json_each(?)))`);
+    params.push(JSON.stringify(sel.values));
+  };
+  names('document_type', f.documentTypes);
+  names('correspondent', f.correspondents);
+  if (f.tags && !(f.tags.mode === 'except' && !f.tags.values.length)) {
+    const any = `EXISTS (SELECT 1 FROM json_each(?) t WHERE instr(${TAG_SEP} || tags || ${TAG_SEP}, ${TAG_SEP} || t.value || ${TAG_SEP}) > 0)`;
+    where.push(f.tags.mode === 'only' ? any : `NOT ${any}`);
+    params.push(JSON.stringify(f.tags.values));
+  }
+  if ((f.minPerCorrespondent ?? 1) > 1) {
+    where.push(
+      `correspondent IN (SELECT correspondent FROM rag_documents WHERE correspondent IS NOT NULL${f.libs ? ` AND ${IN_LIBS}` : ''} GROUP BY correspondent HAVING COUNT(*) >= ?)`,
+    );
+    if (f.libs) params.push(JSON.stringify(f.libs));
+    params.push(f.minPerCorrespondent!);
+  }
+  return { where: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
 }
 
 /** A document of the index with the metadata lists and prompts show. */
@@ -75,9 +146,9 @@ export class RagStore {
   }
 
   /** id → modified/hash/meta of all indexed documents (for change detection). */
-  indexedDocuments(): Map<number, { modified: string | null; meta: string; contentHash: string; libraryId: number | null }> {
+  indexedDocuments(): Map<number, { modified: string | null; meta: string; contentHash: string; libraryId: number | null; added: string | null }> {
     const rows = this.db
-      .prepare('SELECT id, modified, content_hash, title, correspondent, document_type, tags, created, library_id FROM rag_documents')
+      .prepare('SELECT id, modified, content_hash, title, correspondent, document_type, tags, created, library_id, added FROM rag_documents')
       .all() as {
       id: number;
       modified: string | null;
@@ -88,6 +159,7 @@ export class RagStore {
       tags: string;
       created: string | null;
       library_id: number | null;
+      added: string | null;
     }[];
     return new Map(
       rows.map((r) => [
@@ -95,6 +167,7 @@ export class RagStore {
         {
           modified: r.modified,
           libraryId: r.library_id,
+          added: r.added,
           contentHash: r.content_hash,
           meta: metaLine({ title: r.title, correspondent: r.correspondent, documentType: r.document_type, tags: splitTags(r.tags), created: r.created }),
         },
@@ -109,10 +182,10 @@ export class RagStore {
       this.deleteDocumentRows(doc.id);
       this.db
         .prepare(
-          `INSERT INTO rag_documents (id, library_id, modified, content_hash, title, correspondent, document_type, tags, created, chunk_count, indexed_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO rag_documents (id, library_id, modified, content_hash, title, correspondent, document_type, tags, created, added, chunk_count, indexed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(doc.id, doc.libraryId ?? null, doc.modified, doc.contentHash, doc.title, doc.correspondent, doc.documentType, doc.tags.join('\u001f'), doc.created, chunks.length, Date.now());
+        .run(doc.id, doc.libraryId ?? null, doc.modified, doc.contentHash, doc.title, doc.correspondent, doc.documentType, doc.tags.join('\u001f'), doc.created, doc.added ?? null, chunks.length, Date.now());
       const insertChunk = this.db.prepare('INSERT INTO rag_chunks (document_id, idx, text) VALUES (?, ?, ?)');
       const insertFts = this.db.prepare('INSERT INTO rag_fts (rowid, meta, body) VALUES (?, ?, ?)');
       const meta = metaLine(doc);
@@ -145,6 +218,11 @@ export class RagStore {
   setLibrary(documentId: number, libraryId: number | null): void {
     this.cache.clear();
     this.db.prepare('UPDATE rag_documents SET library_id = ? WHERE id = ?').run(libraryId, documentId);
+  }
+
+  /** The date the document was added to the archive (filled in for documents indexed before it was stored). */
+  setAdded(documentId: number, added: string | null): void {
+    this.db.prepare('UPDATE rag_documents SET added = ? WHERE id = ?').run(added, documentId);
   }
 
   /** Ids of the indexed documents of some libraries (cached until the index changes). */
@@ -332,7 +410,7 @@ export class RagStore {
     return new Map(ids.map((id) => [id, (stmt.get(id) as { created: string | null } | undefined)?.created ?? null]));
   }
 
-  /** Most recent documents with their metadata (sample titles, the overview of the chat suggestions). */
+  /** Most recent documents with their metadata (sample titles). */
   recentDocuments(limit: number, libs?: LibraryFilter): RecentDocument[] {
     const scope = libraryScope(libs);
     return this.db
@@ -353,23 +431,41 @@ export class RagStore {
     );
   }
 
-  /** The most frequent correspondents / document types, most documents first. */
-  topValues(column: 'correspondent' | 'document_type', limit: number, libs?: LibraryFilter): string[] {
+  /** The tags of the indexed documents, sorted (choices of the chat suggestion filters). */
+  distinctTags(libs?: LibraryFilter): string[] {
     const scope = libraryScope(libs, 'AND');
-    return (
-      this.db
-        .prepare(
-          `SELECT ${column} AS v FROM rag_documents WHERE ${column} IS NOT NULL AND ${column} != '' ${scope.where}
-           GROUP BY ${column} ORDER BY COUNT(*) DESC, ${column} LIMIT ?`,
-        )
-        .all(...scope.params, limit) as { v: string }[]
-    ).map((r) => r.v);
+    const tags = new Set<string>();
+    for (const r of this.db.prepare(`SELECT DISTINCT tags FROM rag_documents WHERE tags != '' ${scope.where}`).all(...scope.params) as { tags: string }[])
+      for (const t of splitTags(r.tags)) tags.add(t);
+    return [...tags].sort((a, b) => a.localeCompare(b));
   }
 
-  /** Number of indexed documents the libraries hold (all documents for `null`). */
-  countDocuments(libs?: LibraryFilter): number {
-    const scope = libraryScope(libs);
-    return (this.db.prepare(`SELECT COUNT(*) AS c FROM rag_documents ${scope.where}`).get(...scope.params) as { c: number }).c;
+  /** Documents the chat suggestion filters match, the most recently added first. */
+  matchingDocuments(f: DocumentSelection, limit?: number): MatchingDocument[] {
+    const q = selectionWhere(f);
+    return this.db
+      .prepare(
+        `SELECT id, title, correspondent, document_type AS documentType, COALESCE(added, created) AS added, content_hash AS contentHash
+         FROM rag_documents ${q.where} ORDER BY COALESCE(added, created) DESC, id DESC${limit ? ' LIMIT ?' : ''}`,
+      )
+      .all(...q.params, ...(limit ? [limit] : [])) as MatchingDocument[];
+  }
+
+  /** Number of documents the chat suggestion filters match. */
+  countMatching(f: DocumentSelection): number {
+    const q = selectionWhere(f);
+    return (this.db.prepare(`SELECT COUNT(*) AS c FROM rag_documents ${q.where}`).get(...q.params) as { c: number }).c;
+  }
+
+  /** Which of the documents are indexed and in the libraries. */
+  existingDocuments(ids: number[], libs?: LibraryFilter): Set<number> {
+    if (!ids.length) return new Set();
+    const scope = libraryScope(libs, 'AND');
+    return new Set(
+      (this.db.prepare(`SELECT id FROM rag_documents WHERE id IN (SELECT value FROM json_each(?)) ${scope.where}`).all(JSON.stringify(ids), ...scope.params) as { id: number }[]).map(
+        (r) => r.id,
+      ),
+    );
   }
 
   stats(): { documents: number; chunks: number; embedded: number } {

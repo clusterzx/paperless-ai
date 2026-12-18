@@ -131,6 +131,10 @@ const ENTRIES: Entry[] = [
   ['POST', '/api/rag/chat', chat],
   ['POST', '/api/rag/search', chat],
   ['GET', '/api/rag/suggestions', chat],
+  // The own filters of the suggestions and their preview (no tokens).
+  ['GET', '/api/rag/suggestions/filters', chat],
+  ['PUT', '/api/rag/suggestions/filters', chat],
+  ['POST', '/api/rag/suggestions/preview', chat],
   ['POST', '/api/chat/document/:id', chat],
   ['GET', '/chat/init', chat],
   ['GET', '/chat/init/:id', chat],

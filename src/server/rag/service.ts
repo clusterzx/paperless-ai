@@ -94,7 +94,15 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
   constructor(private readonly ctx: AppContext) {
     super();
     this.store = new RagStore(ctx.indexDb);
-    this.suggestions = new RagSuggestions(ctx, this.store);
+    // The check of the suggested questions: the search of the chat, within the libraries of the audience.
+    this.suggestions = new RagSuggestions(ctx, this.store, async (question, libraries, limit) => {
+      const scope: AccessScope = {
+        principal: { kind: 'system', task: 'rag-suggestions' },
+        libraries: libraries ? new Map(libraries.map((id) => [id, 'viewer' as const])) : null,
+        scopes: null,
+      };
+      return (await this.search(question, { limit, scope })).documents.map((d) => d.documentId);
+    });
     this.lastSyncAt = ctx.repos.kv.get<number>('rag_last_sync') ?? null;
     ctx.config.on('change', (next, prev) => this.onConfigChange(next, prev));
   }
@@ -396,7 +404,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     const withLibraries = client.capabilities.libraries;
     const [docs, meta] = await Promise.all([
       client.listDocuments({
-        fields: ['id', 'title', 'modified', 'created', 'correspondent', 'document_type', 'tags', ...(withLibraries ? ['library_id'] : [])],
+        fields: ['id', 'title', 'modified', 'created', 'added', 'correspondent', 'document_type', 'tags', ...(withLibraries ? ['library_id'] : [])],
         ordering: '-added',
         pageSize: 1000,
       }),
@@ -415,6 +423,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
       documentType: d.document_type != null ? typeNames.get(d.document_type) ?? null : null,
       tags: (d.tags ?? []).map((t) => tagNames.get(t)).filter((t): t is string => Boolean(t) && !internalTags.has(normalizeName(t!))),
       created: datePart(d.created_date ?? d.created),
+      added: datePart(d.added),
       libraryId: withLibraries ? (d.library_id ?? null) : null,
     });
 
@@ -433,8 +442,12 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
       const m = describe(d);
       const prev = indexed.get(d.id);
       if (full || !prev || prev.modified !== m.modified || prev.meta !== metaLine(m)) toUpdate.push(m);
-      // Moved to another library (or indexed before libraries were stored): the passages stay.
-      else if (prev.libraryId !== (m.libraryId ?? null)) this.store.setLibrary(d.id, m.libraryId ?? null);
+      else {
+        // Moved to another library (or indexed before libraries were stored): the passages stay.
+        if (prev.libraryId !== (m.libraryId ?? null)) this.store.setLibrary(d.id, m.libraryId ?? null);
+        // Indexed before the date it was added was stored.
+        if (prev.added !== (m.added ?? null)) this.store.setAdded(d.id, m.added ?? null);
+      }
     }
     let removed = 0;
     for (const id of indexed.keys()) {
@@ -461,6 +474,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
         // processed tag): the passages and their embeddings stay.
         if (!full && prev && prev.contentHash === contentHash && prev.meta === metaLine(m)) {
           this.store.touchDocument(m.id, m.modified, m.libraryId ?? null);
+          if (prev.added !== (m.added ?? null)) this.store.setAdded(m.id, m.added ?? null);
           unchanged++;
           continue;
         }

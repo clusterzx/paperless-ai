@@ -463,8 +463,9 @@ export const configSchema = z.object({
       /** Let the AI extract search keywords/synonyms/translations from each question. */
       queryExpansion: bool(true),
       /**
-       * Starter questions for the chat written by the AI from the archive (GET /api/rag/suggestions).
-       * Off by default: costs tokens (one request per library set and language, refreshed when the archive changes).
+       * Starter questions for the chat, written by the AI from excerpts of the documents each user's
+       * filters match and checked by the search (GET /api/rag/suggestions). Off by default: costs tokens
+       * (one request per update, only for users who opened the chat in the last 14 days).
        */
       suggestions: bool(false),
       /** Number of document passages handed to the model. */

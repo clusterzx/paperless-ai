@@ -47,6 +47,7 @@ import { useAsync, useInterval, useLocalStorage } from '../lib/hooks';
 import { cn, formatNumber, timeAgo } from '../lib/format';
 import { lang, t, tr } from '../lib/i18n';
 import { useSession } from '../lib/session';
+import { SuggestionFiltersDialog } from '../components/SuggestionFilters';
 
 interface Conversation {
   id: string;
@@ -83,12 +84,12 @@ const SUGGESTION_POLL_MS = 5000;
 const SUGGESTION_POLLS = 12;
 
 /**
- * Starter questions: the ones the AI wrote from the archive when the feature is on and they are
- * ready (the server answers at once from its store), otherwise the examples. A first visit starts
- * the writing on the server – the page asks again for a minute and shows them as soon as they are
- * there.
+ * Starter questions: the ones the AI wrote from the documents the own filters match, when the
+ * feature is on and they are ready (the server answers at once from its store), otherwise the
+ * examples. A first visit (or new filters) starts the writing on the server – the page asks again for
+ * a minute and shows them as soon as they are there.
  */
-function useSuggestions(): RagSuggestion[] {
+function useSuggestions(): { suggestions: RagSuggestion[]; generated: boolean; reload: () => void } {
   const { session } = useSession();
   const enabled = Boolean(session?.features.ragSuggestions);
   const [polls, setPolls] = useState(0);
@@ -109,7 +110,15 @@ function useSuggestions(): RagSuggestion[] {
     },
     waiting ? SUGGESTION_POLL_MS : null,
   );
-  return res.data?.suggestions.length ? res.data.suggestions : EXAMPLES;
+  const generated = Boolean(res.data?.suggestions.length);
+  return {
+    suggestions: generated ? res.data!.suggestions : EXAMPLES,
+    generated,
+    reload: () => {
+      setPolls(0);
+      void res.reload();
+    },
+  };
 }
 
 function IndexPanel({ status, onAction }: { status: RagStatus | undefined; onAction: () => void }) {
@@ -327,7 +336,10 @@ export default function AskPage() {
   const status = useAsync(() => get<RagStatus>('/api/rag/status'), []);
   useInterval(() => void status.reload(), status.data?.state === 'indexing' ? 2000 : 15_000);
 
-  const suggestions = useSuggestions();
+  const { session } = useSession();
+  const { suggestions, generated, reload: reloadSuggestions } = useSuggestions();
+  const [suggestionFilters, setSuggestionFilters] = useState(false);
+  const canFilterSuggestions = Boolean(session?.features.ragSuggestions && session.user);
   const active = conversations.find((c) => c.id === activeId) ?? null;
   const chat = useChatStream('/api/rag/chat', active?.messages ?? []);
   const activeFilters = useMemo(() => Object.fromEntries(Object.entries(filters).filter(([, v]) => v)), [filters]);
@@ -507,21 +519,63 @@ export default function AskPage() {
                 footer={composerFooter}
               />
             </div>
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {suggestions.map((s) => (
-                <button
-                  key={s.text}
-                  onClick={() => ask(s.text)}
-                  className="group inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/80 px-3.5 py-1.5 text-left text-[13px] text-muted shadow-xs backdrop-blur transition hover:border-accent/40 hover:text-fg"
+            {generated ? (
+              <div className="mt-5 grid gap-2 sm:grid-cols-2">
+                {suggestions.map((s) => (
+                  <button
+                    key={s.text}
+                    onClick={() => ask(s.text)}
+                    className="group flex items-start gap-2.5 rounded-2xl border border-border bg-surface/80 px-3.5 py-2.5 text-left shadow-xs backdrop-blur transition hover:border-accent/40"
+                  >
+                    <span className="mt-0.5 shrink-0 text-faint transition group-hover:text-accent [&_svg]:size-3.5">
+                      {CATEGORY_ICON[s.category]}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] text-fg">{s.text}</span>
+                      {s.source && (
+                        <span className="mt-0.5 block truncate text-xs text-faint">
+                          {[s.source.title, s.source.correspondent].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
+                    </span>
+                    <ArrowUpRight className="mt-0.5 size-3.5 shrink-0 text-faint transition group-hover:text-accent" />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {suggestions.map((s) => (
+                  <button
+                    key={s.text}
+                    onClick={() => ask(s.text)}
+                    className="group inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/80 px-3.5 py-1.5 text-left text-[13px] text-muted shadow-xs backdrop-blur transition hover:border-accent/40 hover:text-fg"
+                  >
+                    <span className="shrink-0 text-faint transition group-hover:text-accent [&_svg]:size-3.5">
+                      {CATEGORY_ICON[s.category]}
+                    </span>
+                    {s.text}
+                    <ArrowUpRight className="size-3.5 shrink-0 text-faint transition group-hover:text-accent" />
+                  </button>
+                ))}
+              </div>
+            )}
+            {canFilterSuggestions && (
+              <div className="mt-3 flex justify-center">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<SlidersHorizontal className="size-3.5" />}
+                  onClick={() => setSuggestionFilters(true)}
                 >
-                  <span className="shrink-0 text-faint transition group-hover:text-accent [&_svg]:size-3.5">
-                    {CATEGORY_ICON[s.category]}
-                  </span>
-                  {s.text}
-                  <ArrowUpRight className="size-3.5 shrink-0 text-faint transition group-hover:text-accent" />
-                </button>
-              ))}
-            </div>
+                  {t('Suggestion filters')}
+                </Button>
+              </div>
+            )}
+            <SuggestionFiltersDialog
+              open={suggestionFilters}
+              onClose={() => setSuggestionFilters(false)}
+              onSaved={reloadSuggestions}
+            />
           </div>
         </div>
       ) : (

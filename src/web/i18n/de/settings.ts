@@ -291,10 +291,11 @@ const de: Record<string, string> = {
   'One short additional AI request per question extracts keywords, synonyms and translations (e.g. “rental agreement” → “Mietvertrag”). Noticeably better results; turn off for very slow local models.':
     'Eine kurze zusätzliche KI-Anfrage pro Frage ermittelt Stichwörter, Synonyme und Übersetzungen (z. B. „Mietvertrag“ → „rental agreement“). Spürbar bessere Ergebnisse; bei sehr langsamen lokalen Modellen abschalten.',
   'Suggested questions': 'Vorgeschlagene Fragen',
-  'The AI writes starter questions for the chat from your archive (recent documents, correspondents, upcoming dates). Costs extra tokens: one request per language and set of libraries, repeated only when the archive changed – at most every 6 hours.':
-    'Die KI schreibt aus deinem Archiv Einstiegsfragen für den Chat (neue Dokumente, Korrespondenten, anstehende Termine). Kostet zusätzliche Tokens: eine Anfrage pro Sprache und Bibliotheken, wiederholt nur, wenn sich das Archiv geändert hat – höchstens alle 6 Stunden.',
+  'The AI reads excerpts of recent documents and suggests questions it can answer from them; the search checks each one. Every user chooses their documents in the chat (“Suggestion filters”). Costs extra tokens: one request per update, only for users who opened the chat in the last 14 days, only when their documents changed – at most every 6 hours. Users with the same filters and libraries share their suggestions.':
+    'Die KI liest Auszüge neuer Dokumente und schlägt Fragen vor, die sie daraus beantworten kann; die Suche prüft jede davon. Jeder Nutzer wählt seine Dokumente im Chat („Filter für Vorschläge“). Kostet zusätzliche Tokens: eine Anfrage pro Aktualisierung, nur für Nutzer, die den Chat in den letzten 14 Tagen geöffnet haben, nur wenn sich ihre Dokumente geändert haben – höchstens alle 6 Stunden. Nutzer mit gleichen Filtern und Bibliotheken teilen sich ihre Vorschläge.',
   'Regenerate suggestions now': 'Vorschläge jetzt neu schreiben',
-  'The questions are being written – the chat shows them in a moment.': 'Die Fragen werden geschrieben – der Chat zeigt sie gleich.',
+  'The questions are being written – the chat shows them in a moment.':
+    'Die Fragen werden geschrieben – der Chat zeigt sie gleich.',
   'Automatic – no text or poor text': 'Automatisch – kein oder schlechter Text',
   'Recommended. Before the AI analysis, documents without text or with garbled text are read with OCR.':
     'Empfohlen. Vor der KI-Analyse werden Dokumente ohne Text oder mit verstümmeltem Text per OCR gelesen.',

@@ -20,7 +20,8 @@ function createConfigOnlyContext(config: DeepPartial<AppConfig>): { ctx: AppCont
 }
 import { MockLlm, type ChatRequestInfo } from '../helpers/mockLlm.js';
 import { RagService } from '../../src/server/rag/service.js';
-import { suggestionScope } from '../../src/server/rag/suggestions.js';
+import { audience, audienceId } from '../../src/server/rag/suggestions.js';
+import { DEFAULT_RAG_SUGGESTION_FILTERS, type RagSuggestionFilters } from '../../src/shared/api.js';
 import { estimateTokens } from '../../src/server/ai/tokens.js';
 
 const LONG_CONTENT = Array.from(
@@ -640,12 +641,16 @@ describe('RAG without embeddings (keyword only)', () => {
 });
 
 describe('RAG chat suggestions (#1059)', () => {
-  const ALL_EN = suggestionScope(null, 'en');
+  const ANY_TIME: RagSuggestionFilters = { ...DEFAULT_RAG_SUGGESTION_FILTERS, addedWithinDays: null };
+  const AUDIENCE = audienceId(audience(null, ANY_TIME, 'en'));
   let h: Harness;
+  let userKey: Record<string, string>;
+  let otherKey: Record<string, string>;
   const isSuggestionRequest = (r: { body?: unknown }) => systemOf(r as { body: unknown }).startsWith('You write starter questions');
   const suggestionRequests = () => h.llm.chatRequests().filter(isSuggestionRequest);
-  const getSuggestions = (query = '', headers: Record<string, string> = h.apiKeyHeaders()) =>
-    h.inject({ method: 'GET', url: `/api/rag/suggestions${query}`, headers });
+  const getSuggestions = (query = '', headers: Record<string, string> = userKey) => h.inject({ method: 'GET', url: `/api/rag/suggestions${query}`, headers });
+  const preview = async (filters: Partial<RagSuggestionFilters>) =>
+    (await h.inject({ method: 'POST', url: '/api/rag/suggestions/preview', headers: userKey, payload: { ...ANY_TIME, ...filters } })).json();
 
   beforeAll(async () => {
     h = await createHarness({ embedding: 'none' });
@@ -653,15 +658,25 @@ describe('RAG chat suggestions (#1059)', () => {
     h.llm.reply((req) => {
       if (!req.system.startsWith('You write starter questions')) return chatHandler(req);
       const suggestions = [
-        { text: 'What did City Power charge me in March 2024?', category: 'correspondent' },
-        { text: '1. When does my car insurance renew?', category: 'document' },
-        { text: 'what did city power charge me in march 2024?', category: 'correspondent' },
-        { text: 'Which contracts do I have?', category: 'contracts' },
-        { text: `  ${'Very long question '.repeat(20)}  `, category: 'general' },
-        ...Array.from({ length: 8 }, (_, i) => ({ text: `Question number ${i + 1}?`, category: 'general' })),
+        // Passes: the search finds document 1 for it.
+        { text: 'How much did City Power charge for electricity in March 2024?', category: 'correspondent', documentId: 1 },
+        // A second one about document 1: one question per document.
+        { text: 'What was the electricity invoice total of City Power?', category: 'document', documentId: 1 },
+        // Passes: document 2.
+        { text: '1. What is the annual premium of my Allianz car insurance?', category: 'contracts', documentId: 2 },
+        // The search finds document 3, not the named document 2: dropped.
+        { text: 'When is my checkup at the Dr. Smith medical practice?', category: 'calendar', documentId: 2 },
+        // Nothing in the archive answers it: dropped.
+        { text: 'Which zebra crossings were repainted?', category: 'general', documentId: 4 },
+        // A document the AI was not shown: dropped.
+        { text: 'What does document 99 say?', category: 'general', documentId: 99 },
       ];
       return { content: JSON.stringify({ suggestions }), usage: { prompt_tokens: 700, completion_tokens: 300 } };
     });
+    const userId = h.ctx.repos.users.create('asker', 'x', 'admin');
+    userKey = { 'x-api-key': h.ctx.repos.apiKeys.create(userId, { name: 'chat', scopes: ['chat'] }).key };
+    const otherId = h.ctx.repos.users.create('other', 'x', 'admin');
+    otherKey = { 'x-api-key': h.ctx.repos.apiKeys.create(otherId, { name: 'chat', scopes: ['chat'] }).key };
   });
   afterAll(() => h.close());
 
@@ -675,106 +690,141 @@ describe('RAG chat suggestions (#1059)', () => {
     expect(suggestionRequests()).toHaveLength(0);
   });
 
-  it('writes nothing for an empty archive', async () => {
+  it('writes nothing ahead: switching on or building the index costs no request while nobody opened the chat', async () => {
     h.ctx.config.update({ rag: { suggestions: true } });
-    expect((await getSuggestions()).json()).toEqual({ suggestions: [] });
+    await h.rag.sync();
     await h.rag.suggestions.idle();
     expect(suggestionRequests()).toHaveLength(0);
-    expect(await h.rag.suggestions.refresh(ALL_EN)).toBe('empty');
   });
 
-  it('writes the default batch once the index is built, then serves it from the store', async () => {
-    await h.rag.sync(); // the index changed: the default batch (all:en) is written right away
+  it('every user has own filters, with the names of the index to choose from and a preview without tokens', async () => {
+    const settings = (await h.inject({ method: 'GET', url: '/api/rag/suggestions/filters', headers: userKey })).json();
+    expect(settings.filters).toEqual(DEFAULT_RAG_SUGGESTION_FILTERS);
+    expect(settings.options).toEqual({ documentTypes: ['Contract', 'Invoice'], tags: ['Energy'], correspondents: ['Allianz', 'City Power'] });
+
+    // The seeded documents were added in 2024: the default period (30 days) matches none.
+    expect(await preview({ addedWithinDays: 30 })).toEqual({ documents: 0, deadlines: 0 });
+    expect(await preview({})).toEqual({ documents: 4, deadlines: 0 });
+    expect(await preview({ documentTypes: { mode: 'only', values: ['Invoice'] } })).toMatchObject({ documents: 1 });
+    expect(await preview({ documentTypes: { mode: 'except', values: ['Invoice'] } })).toMatchObject({ documents: 3 });
+    expect(await preview({ tags: { mode: 'except', values: ['Energy'] } })).toMatchObject({ documents: 3 });
+    expect(await preview({ correspondents: { mode: 'only', values: ['Allianz', 'City Power'] } })).toMatchObject({ documents: 2 });
+    expect(await preview({ minDocumentsPerCorrespondent: 2 })).toMatchObject({ documents: 0 });
+    expect((await h.inject({ method: 'POST', url: '/api/rag/suggestions/preview', headers: userKey, payload: { ...ANY_TIME, addedWithinDays: 12 } })).statusCode).toBe(400);
+    expect(suggestionRequests()).toHaveLength(0);
+
+    // The legacy key has no account to keep filters for.
+    expect((await h.inject({ method: 'PUT', url: '/api/rag/suggestions/filters', headers: h.apiKeyHeaders(), payload: ANY_TIME })).statusCode).toBe(400);
+    // Nothing matches the default filters: no request.
+    expect((await getSuggestions('', h.apiKeyHeaders())).json()).toEqual({ suggestions: [] });
+    await h.rag.suggestions.idle();
+    expect(suggestionRequests()).toHaveLength(0);
+  });
+
+  it('writes the questions in the background from excerpts and shows only those the search confirms', async () => {
+    const saved = await h.inject({ method: 'PUT', url: '/api/rag/suggestions/filters', headers: userKey, payload: { ...ANY_TIME, tags: { mode: 'except', values: [] } } });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().filters).toEqual(ANY_TIME);
+
+    expect((await getSuggestions('?lang=en')).json()).toEqual({ suggestions: [] }); // never waits for the AI
     await h.rag.suggestions.idle();
     expect(suggestionRequests()).toHaveLength(1);
-    const session = (await h.inject({ method: 'GET', url: '/api/session', headers: h.apiKeyHeaders() })).json();
-    expect(session.features).toMatchObject({ ragSuggestions: true });
 
-    const res = (await getSuggestions('?lang=en')).json() as { suggestions: { text: string; category: string }[] };
-    expect(res.suggestions).toHaveLength(5);
-    expect(res.suggestions.slice(0, 4)).toEqual([
-      { text: 'What did City Power charge me in March 2024?', category: 'correspondent' },
-      { text: 'When does my car insurance renew?', category: 'document' },
-      { text: 'Which contracts do I have?', category: 'general' },
-      { text: expect.stringMatching(/^Very long question/), category: 'general' },
-    ]);
-    expect(res.suggestions[3].text.length).toBeLessThanOrEqual(200);
-
-    // The prompt describes the archive from the index: correspondents, types, recent titles.
     const prompt = suggestionRequests()[0];
     const user = messagesOf(prompt).at(-1)!.content;
-    expect(user).toContain('Documents in the archive: 4');
-    expect(user).toContain('City Power');
-    expect(user).toContain('Rental agreement');
+    expect(user).toContain('[1]');
+    expect(user).toContain('Total amount 89.50 EUR'); // an excerpt, not only the title
+    expect(user).toContain('Annual premium 420 EUR');
     expect(systemOf(prompt)).toContain('in English');
     expect(prompt.body).toMatchObject({ temperature: 0.7, response_format: { type: 'json_schema' } });
     expect(h.ctx.repos.usage.stats().byFeature).toContainEqual(expect.objectContaining({ feature: 'suggestions', calls: 1 }));
+
+    const res = (await getSuggestions('?lang=en')).json();
+    expect(res.suggestions).toEqual([
+      {
+        text: 'How much did City Power charge for electricity in March 2024?',
+        category: 'correspondent',
+        source: { documentId: 1, title: 'Electricity bill', correspondent: 'City Power' },
+      },
+      {
+        text: 'What is the annual premium of my Allianz car insurance?',
+        category: 'general',
+        source: { documentId: 2, title: 'Car insurance policy', correspondent: 'Allianz' },
+      },
+    ]);
+    expect((await getSuggestions('?lang=en&limit=1')).json().suggestions).toHaveLength(1);
   });
 
-  it('slices the one stored batch by limit (1–10) without another request', async () => {
+  it('users with the same filters and libraries share their questions', async () => {
     h.llm.clearRequests();
-    expect(((await getSuggestions('?limit=50')).json() as { suggestions: unknown[] }).suggestions).toHaveLength(10);
-    expect(((await getSuggestions('?limit=0')).json() as { suggestions: unknown[] }).suggestions).toHaveLength(1);
-    expect(((await getSuggestions('?limit=3')).json() as { suggestions: unknown[] }).suggestions).toHaveLength(3);
+    await h.inject({ method: 'PUT', url: '/api/rag/suggestions/filters', headers: otherKey, payload: ANY_TIME });
+    expect((await getSuggestions('?lang=en', otherKey)).json().suggestions).toHaveLength(2);
     await h.rag.suggestions.idle();
     expect(suggestionRequests()).toHaveLength(0);
   });
 
-  it('asks the AI again only when the description of the archive changed', async () => {
+  it('asks the AI again only when the matching documents changed, at most every 6 hours', async () => {
     h.llm.clearRequests();
-    expect(await h.rag.suggestions.refresh(ALL_EN)).toBe('unchanged');
-    expect(suggestionRequests()).toHaveLength(0);
-    // A changed archive within 6 hours of the last batch: still the stored one (checked again later) …
+    expect(await h.rag.suggestions.refresh(AUDIENCE)).toBe('unchanged');
     h.paperless.addDocument({ id: 5, title: 'Gas bill', content: 'Gas supplier invoice for April.', created: '2024-04-30' });
     await h.rag.sync();
-    expect(await h.rag.suggestions.refresh(ALL_EN)).toBe('deferred');
+    expect(await h.rag.suggestions.refresh(AUDIENCE)).toBe('deferred');
     expect(suggestionRequests()).toHaveLength(0);
-    // … unless an admin asks for new ones.
+    // A document the filters leave out changes nothing.
+    await h.inject({ method: 'PUT', url: '/api/rag/suggestions/filters', headers: otherKey, payload: { ...ANY_TIME, documentTypes: { mode: 'only', values: ['Invoice'] } } });
+    await getSuggestions('?lang=en', otherKey);
+    await h.rag.suggestions.idle();
+    h.llm.clearRequests();
+    const invoices = audienceId(audience(null, { ...ANY_TIME, documentTypes: { mode: 'only', values: ['Invoice'] } }, 'en'));
+    h.paperless.addDocument({ id: 6, title: 'Water bill', content: 'Water supplier invoice for May.', created: '2024-05-31' });
+    await h.rag.sync();
+    expect(await h.rag.suggestions.refresh(invoices)).toBe('unchanged');
+
+    // An admin can ask for new ones now.
     const regen = await h.inject({ method: 'POST', url: '/api/rag/suggestions/regenerate', headers: h.apiKeyHeaders() });
     expect(regen.statusCode).toBe(200);
+    expect(regen.json().batches).toBe(3); // also the audience of the legacy key (default filters), which matches nothing
     await h.rag.suggestions.idle();
-    expect(suggestionRequests()).toHaveLength(1);
-    expect(messagesOf(suggestionRequests()[0]).at(-1)!.content).toContain('Gas bill');
+    expect(suggestionRequests()).toHaveLength(2);
+    expect(suggestionRequests().some((r) => messagesOf(r).at(-1)!.content.includes('Gas bill'))).toBe(true);
   });
 
   it('writes a change made within the 6 hours once they have passed, without a request', async () => {
     h.llm.clearRequests();
-    h.paperless.addDocument({ id: 6, title: 'Water bill', content: 'Water supplier invoice for May.', created: '2024-05-31' });
+    h.paperless.addDocument({ id: 7, title: 'Phone bill', content: 'Phone provider invoice for June.', created: '2024-06-30' });
     await h.rag.sync();
-    // The last batch was written 6 hours minus 100 ms ago.
-    const batch = h.ctx.repos.kv.get<{ generatedAt: number }>('rag_suggestions:all:en')!;
-    h.ctx.repos.kv.set('rag_suggestions:all:en', { ...batch, generatedAt: Date.now() - 6 * 3_600_000 + 100 });
-    expect(await h.rag.suggestions.refresh(ALL_EN)).toBe('deferred');
+    const key = `rag_suggestions:${AUDIENCE}`;
+    const batch = h.ctx.repos.kv.get<{ generatedAt: number }>(key)!;
+    h.ctx.repos.kv.set(key, { ...batch, generatedAt: Date.now() - 6 * 3_600_000 + 100 });
+    expect(await h.rag.suggestions.refresh(AUDIENCE)).toBe('deferred');
     await waitFor(() => suggestionRequests().length === 1);
     await h.rag.suggestions.idle();
-    expect(messagesOf(suggestionRequests()[0]).at(-1)!.content).toContain('Water bill');
+    expect(messagesOf(suggestionRequests()[0]).at(-1)!.content).toContain('Phone bill');
   });
 
-  it('answers a new language at once with an empty list and writes its batch in the background (?lang=, then Accept-Language)', async () => {
-    h.llm.clearRequests();
-    expect((await getSuggestions('?lang=english')).statusCode).toBe(400);
-    expect((await getSuggestions('', { ...h.apiKeyHeaders(), 'accept-language': 'de-DE,de;q=0.9,en;q=0.8' })).json()).toEqual({ suggestions: [] });
-    await h.rag.suggestions.idle();
-    expect(suggestionRequests()).toHaveLength(1);
-    expect(systemOf(suggestionRequests()[0])).toContain('in German');
-    expect(((await getSuggestions('?lang=DE')).json() as { suggestions: unknown[] }).suggestions).toHaveLength(5);
+  it('only keeps audiences up to date that opened the chat in the last 14 days', async () => {
+    const audiences = h.ctx.repos.kv.get<Record<string, { seenAt: number }>>('rag_suggestions_audiences')!;
+    for (const a of Object.values(audiences)) a.seenAt = Date.now() - 15 * 24 * 3_600_000;
+    h.ctx.repos.kv.set('rag_suggestions_audiences', audiences);
+    expect(h.rag.suggestions.regenerate()).toBe(0);
   });
 
-  it('keeps the batches but serves none when switched off again', async () => {
+  it('keeps the questions but serves none when switched off again', async () => {
     h.ctx.config.update({ rag: { suggestions: false } });
     expect((await getSuggestions()).json()).toEqual({ suggestions: [] });
     expect((await h.inject({ method: 'POST', url: '/api/rag/suggestions/regenerate', headers: h.apiKeyHeaders() })).statusCode).toBe(409);
     h.ctx.config.update({ rag: { suggestions: true } });
-    expect(((await getSuggestions()).json() as { suggestions: unknown[] }).suggestions).toHaveLength(5);
+    expect((await getSuggestions()).json().suggestions.length).toBeGreaterThan(0);
   });
 
   it('needs the chat scope (not read), and is refused while the chat is disabled', async () => {
     const adminId = h.ctx.repos.users.create('keyadmin', 'x', 'admin');
-    const chatKey = h.ctx.repos.apiKeys.create(adminId, { name: 'chat', scopes: ['chat'] }).key;
     const readKey = h.ctx.repos.apiKeys.create(adminId, { name: 'read', scopes: ['read'] }).key;
-    expect((await getSuggestions('', { 'x-api-key': chatKey })).statusCode).toBe(200);
-    expect((await getSuggestions('', { 'x-api-key': readKey })).statusCode).toBe(403);
-    expect((await h.inject({ method: 'POST', url: '/api/rag/suggestions/regenerate', headers: { 'x-api-key': chatKey } })).statusCode).toBe(403);
+    expect((await getSuggestions('', userKey)).statusCode).toBe(200);
+    for (const url of ['/api/rag/suggestions', '/api/rag/suggestions/filters']) {
+      expect((await h.inject({ method: 'GET', url, headers: { 'x-api-key': readKey } })).statusCode, url).toBe(403);
+    }
+    expect((await h.inject({ method: 'POST', url: '/api/rag/suggestions/regenerate', headers: userKey })).statusCode).toBe(403);
     h.ctx.config.update({ rag: { enabled: false } });
     try {
       expect((await getSuggestions()).statusCode).toBe(409);

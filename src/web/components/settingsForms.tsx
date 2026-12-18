@@ -1385,7 +1385,7 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
           <Switch
             label={t('Suggested questions')}
             description={t(
-              'The AI writes starter questions for the chat from your archive (recent documents, correspondents, upcoming dates). Costs extra tokens: one request per language and set of libraries, repeated only when the archive changed – at most every 6 hours.',
+              'The AI reads excerpts of recent documents and suggests questions it can answer from them; the search checks each one. Every user chooses their documents in the chat (“Suggestion filters”). Costs extra tokens: one request per update, only for users who opened the chat in the last 14 days, only when their documents changed – at most every 6 hours. Users with the same filters and libraries share their suggestions.',
             )}
             checked={r.suggestions}
             locked={locked['rag.suggestions']}

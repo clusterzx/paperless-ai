@@ -426,11 +426,69 @@ export interface DashboardData {
 export const RAG_SUGGESTION_CATEGORIES = ['correspondent', 'document', 'calendar', 'general'] as const;
 export type RagSuggestionCategory = (typeof RAG_SUGGESTION_CATEGORIES)[number];
 
+/** The document a suggested question was written from (and that the search finds for it). */
+export interface RagSuggestionSource {
+  documentId: number;
+  title: string;
+  correspondent: string | null;
+}
+
 /** A starter question for the archive chat (GET /api/rag/suggestions). */
 export interface RagSuggestion {
   text: string;
   /** What the question is about – UIs show a fitting icon. */
   category: RagSuggestionCategory;
+  /** Missing only in the static examples of a UI. */
+  source?: RagSuggestionSource;
+}
+
+/** "only these" or "all except these" names; `except` with no names is everything. */
+export interface RagSuggestionNameFilter {
+  mode: 'only' | 'except';
+  values: string[];
+}
+
+/** Periods offered for "Added within" (days; null: any time). */
+export const RAG_SUGGESTION_PERIODS = [7, 30, 90, 365, null] as const;
+/** Periods offered for upcoming deadlines (days; 0: none). */
+export const RAG_SUGGESTION_DEADLINE_PERIODS = [0, 7, 14, 30, 90] as const;
+
+/** Which documents the suggested questions of a user are written from – set by each user. */
+export interface RagSuggestionFilters {
+  addedWithinDays: (typeof RAG_SUGGESTION_PERIODS)[number];
+  documentTypes: RagSuggestionNameFilter;
+  tags: RagSuggestionNameFilter;
+  correspondents: RagSuggestionNameFilter;
+  /** Only correspondents with at least this many documents in the archive (1: all, also documents without one). */
+  minDocumentsPerCorrespondent: number;
+  /** At most this many suggested questions per correspondent. */
+  maxPerCorrespondent: number;
+  /** Upcoming deadlines of the calendar within this many days (0: none). */
+  deadlinesWithinDays: (typeof RAG_SUGGESTION_DEADLINE_PERIODS)[number];
+}
+
+export const DEFAULT_RAG_SUGGESTION_FILTERS: RagSuggestionFilters = {
+  addedWithinDays: 30,
+  documentTypes: { mode: 'except', values: [] },
+  tags: { mode: 'except', values: [] },
+  correspondents: { mode: 'except', values: [] },
+  minDocumentsPerCorrespondent: 1,
+  maxPerCorrespondent: 1,
+  deadlinesWithinDays: 30,
+};
+
+/** GET /api/rag/suggestions/filters: the own filters and the names to choose from. */
+export interface RagSuggestionSettings {
+  filters: RagSuggestionFilters;
+  options: { documentTypes: string[]; tags: string[]; correspondents: string[] };
+  /** Whether the calendar is switched on (the deadlines filter is shown only then). */
+  calendar: boolean;
+}
+
+/** POST /api/rag/suggestions/preview: what filters match – from the index, no tokens. */
+export interface RagSuggestionPreview {
+  documents: number;
+  deadlines: number;
 }
 
 export interface RagStatus {

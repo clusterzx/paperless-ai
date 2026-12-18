@@ -31,11 +31,32 @@ Memory: the vector index keeps one byte per dimension and passage in RAM (a docu
 
 **Smart search terms** (on by default, `RAG_QUERY_EXPANSION=false` to disable): before searching, the AI adds a few search terms to the question – synonyms, names and translations into the language of your archive. This costs one short extra AI call per question and noticeably improves the hit rate, especially when you ask in a different language than your documents are written in.
 
-**Suggested questions** (off by default): the chat page shows starter questions that the AI wrote from your archive – about your correspondents, your recent documents and, with the calendar on, upcoming dates – instead of the general examples. They cost tokens, so they are opt-in (*Settings → Ask your archive*):
+**Suggested questions** (off by default): the chat page shows starter questions about your own documents instead of the general examples – "Why do I have to pay €180 extra?" instead of "Summarize my latest bill", with the source below it (*Utility statement 2025 · Vonovia*). They cost tokens, so the admin switches them on for the instance (*Settings → Ask your archive*). How they are made:
 
-- One AI request (about 1–2k input tokens) writes ten questions per language and per set of libraries. Users who can read the same libraries share them.
-- The questions are kept and written again only when the overview of the archive changed – at most every 6 hours, at least every 7 days so that upcoming dates stay current. Comparing the overview costs no tokens; tagging old documents changes nothing.
-- Opening the chat never waits for the AI. Until the questions are ready, the general examples are shown.
+1. **Filter:** only the documents you want suggestions for.
+2. **Read:** the AI gets short excerpts of these documents, not just their titles.
+3. **Check:** the AI writes about 20 questions and names the source document of each one. The search of the chat then looks for that document; if it does not find it, the question is dropped.
+4. **Show:** the best 5 at most. If only two are good, only two are shown.
+
+Every user sets their own filters under *Suggestion filters* below the questions:
+
+| Filter | Options | Default |
+| --- | --- | --- |
+| Added within | 7 / 30 / 90 days, 1 year, any time | 30 days |
+| Document types | only these / all except these | all |
+| Tags | only these / all except these | all |
+| Correspondents | only these / all except these | all |
+| Minimum documents per correspondent | 1, 2, 3, 5 … | 1 |
+| Maximum suggestions per correspondent | 1 – 5 | 1 |
+| Upcoming deadlines (with the calendar on) | none, next 7 / 14 / 30 / 90 days | next 30 days |
+
+The period and the document types are shown first, the rest under *Advanced*. A live preview shows how many documents match ("14 documents") without using tokens.
+
+- The questions are updated per user only when the documents matching their filters changed, at most every 6 hours, with one AI request per update (excerpts of up to 20 documents, about 3–4k input tokens).
+- Only for users who opened the chat in the last 14 days – everyone else costs nothing.
+- Users with the same filters and the same library access share their suggestions, so an instance where nobody changes the filters needs no extra requests.
+- Opening the chat never waits for the AI: the questions are prepared in the background; until then the general examples are shown.
+- The check uses the existing search, not the chat model (with embeddings, one embedding per question).
 - *Regenerate suggestions now* writes them again at once. The tokens are listed under the usage feature `suggestions`.
 - Apps fetch them with [`GET /api/rag/suggestions`](api.md#chat-suggestions).
 

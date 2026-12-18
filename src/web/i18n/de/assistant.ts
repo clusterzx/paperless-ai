@@ -1,6 +1,27 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
   // pages/Ask.tsx
+  'Suggestion filters': 'Filter für Vorschläge',
+  // components/SuggestionFilters.tsx
+  '90 days': '90 Tage',
+  'Any time': 'Beliebig',
+  'Next 14 days': 'Nächste 14 Tage',
+  'Next 90 days': 'Nächste 90 Tage',
+  'All except these': 'Alle außer diesen',
+  'Only these': 'Nur diese',
+  'Choose…': 'Auswählen …',
+  'None excluded': 'Keine ausgeschlossen',
+  'The AI reads excerpts of the documents these filters match and suggests questions it can answer from them.':
+    'Die KI liest Auszüge der Dokumente, auf die diese Filter passen, und schlägt Fragen vor, die sie daraus beantworten kann.',
+  'Added within': 'Hinzugefügt in den letzten',
+  'Minimum documents per correspondent': 'Mindestens Dokumente pro Korrespondent',
+  'Maximum suggestions per correspondent': 'Höchstens Vorschläge pro Korrespondent',
+  'Upcoming deadlines': 'Anstehende Fristen',
+  'Deadlines from the calendar have their own period.': 'Fristen aus dem Kalender haben einen eigenen Zeitraum.',
+  '{n} deadlines': '{n} Fristen',
+  'no suggestions with these filters': 'keine Vorschläge mit diesen Filtern',
+  'Counting…': 'Wird gezählt …',
+  Advanced: 'Erweitert',
   'When did I sign my rental agreement?': 'Wann habe ich meinen Mietvertrag unterschrieben?',
   'What was the amount of the last electricity bill?': 'Wie hoch war die letzte Stromrechnung?',
   'Which documents mention my health insurance?': 'Welche Dokumente erwähnen meine Krankenversicherung?',

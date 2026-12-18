@@ -110,44 +110,50 @@ describe('library isolation', () => {
     expect(prompts.filter(leaks)).toEqual([]);
   });
 
-  it('the chat suggestions of the member are written only from the readable library – the batch is shared by library set', async () => {
-    // Dates within the next 90 days (the analysed ones are in 2030).
+  it('the chat suggestions of the member are written only from the readable library – stored per audience', async () => {
+    // Deadlines within the next 30 days (the analysed ones are in 2030).
     const soon = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
     h.ctx.repos.calendar.addEvent(foreign, 'Quokka Kontoauszug März', { title: 'Quokka Kündigungsfrist', date: soon, time: null, kind: 'deadline' });
     h.ctx.repos.calendar.addEvent(own, 'Wasserrechnung März', { title: 'Wasser bezahlen', date: soon, time: null, kind: 'due' });
     h.ctx.config.update({ rag: { suggestions: true } });
     try {
       h.llm.requests.length = 0;
-      h.llm.reply(JSON.stringify({ suggestions: [{ text: 'Wie hoch war die Wasserrechnung im März?', category: 'document' }] }));
+      // The AI names both documents; for the member only the own one was in the prompt.
+      h.llm.reply(() =>
+        JSON.stringify({
+          suggestions: [
+            { text: 'Wie hoch ist der Saldo bei der Quokka Bank?', category: 'document', documentId: foreign },
+            { text: 'Wie hoch war die Wasserrechnung der Stadtwerke?', category: 'document', documentId: own },
+          ],
+        }),
+      );
       for (const headers of [{ cookie: admin }, { cookie: member }]) {
-        await h.inject({ method: 'GET', url: '/api/rag/suggestions?lang=de', headers });
+        expect((await h.inject({ method: 'GET', url: '/api/rag/suggestions?lang=de', headers })).json()).toEqual({ suggestions: [] });
       }
       await h.rag.suggestions.idle();
       const prompts = h.llm.chatRequests().map((r) => JSON.stringify(r.body));
-      // Switching on writes the default batch (all libraries, English); then the admin's (all, German)
-      // and the member's (their library, German).
-      expect(prompts).toHaveLength(3);
-      expect(prompts.filter(leaks)).toHaveLength(2);
-      const forAdmin = prompts.find(leaks)!;
-      expect(forAdmin).toContain('Quokka Kündigungsfrist'); // the upcoming dates of the calendar are part of it
+      // One request per audience (admin: all libraries; member: their library) – nothing written ahead for others.
+      expect(prompts).toHaveLength(2);
+      expect(prompts.filter(leaks)).toHaveLength(1);
+      expect(prompts.find(leaks)!).toContain('Quokka Kündigungsfrist'); // the deadlines of the calendar are part of it
       const forMember = prompts.find((p) => !leaks(p))!;
       expect(forMember).toContain('Wasser bezahlen');
+      expect(forMember).toContain('Betrag 42 EUR'); // an excerpt of the document, not only its title
 
-      // The batch of the admin (which names the other library) can never reach the member.
-      h.llm.reply((req) =>
-        JSON.stringify({
-          suggestions: [{ text: leaks(req.user) ? 'Wie hoch ist der Saldo bei der Quokka Bank?' : 'Wann ist das Wasser zu zahlen?', category: 'general' }],
-        }),
-      );
-      expect(h.rag.suggestions.regenerate()).toBe(3);
-      await h.rag.suggestions.idle();
       for (const headers of [{ cookie: member }, memberKey]) {
         const res = await h.inject({ method: 'GET', url: '/api/rag/suggestions?lang=de', headers });
         expect(res.statusCode).toBe(200);
         expect(leaks(res.body)).toBe(false);
+        expect(res.json().suggestions.map((s: { source: { documentId: number } }) => s.source.documentId)).toEqual([own]);
       }
-      const forAdminNow = await h.inject({ method: 'GET', url: '/api/rag/suggestions?lang=de', headers: { cookie: admin } });
-      expect(leaks(forAdminNow.body)).toBe(true);
+      const forAdmin = await h.inject({ method: 'GET', url: '/api/rag/suggestions?lang=de', headers: { cookie: admin } });
+      expect(leaks(forAdmin.body)).toBe(true);
+
+      // The names to filter by and the preview count only the readable library.
+      const settings = await h.inject({ method: 'GET', url: '/api/rag/suggestions/filters', headers: { cookie: member } });
+      expect(leaks(settings.body)).toBe(false);
+      const preview = await h.inject({ method: 'POST', url: '/api/rag/suggestions/preview', headers: { cookie: member }, payload: settings.json().filters });
+      expect(preview.json()).toEqual({ documents: 1, deadlines: 1 });
     } finally {
       h.ctx.config.update({ rag: { suggestions: false } });
     }

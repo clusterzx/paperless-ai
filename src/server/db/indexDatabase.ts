@@ -53,6 +53,15 @@ const INDEX_MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 2,
+    // When the document was added to the archive (YYYY-MM-DD): the period of the chat suggestions.
+    name: 'rag documents added',
+    sql: `
+      ALTER TABLE rag_documents ADD COLUMN added TEXT;
+      CREATE INDEX rag_documents_added ON rag_documents(added);
+    `,
+  },
 ];
 
 export function openIndexDatabase(file: string): Db {

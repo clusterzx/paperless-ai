@@ -256,15 +256,23 @@ question ─▶ query analysis with the LLM (standalone query for follow-ups + s
   differ from earlier versions, so updates never re-embed by themselves. An index made without the
   prompts its model now gets automatically keeps them off until the admin switches
   (`POST /api/rag/embedding-prompts`, `kv.rag_prompts_accepted`).
-* Chat suggestions (`rag/suggestions.ts`, `rag.suggestions`, off by default): starter questions the
-  AI writes from an overview of the archive built from `rag_documents` and the calendar (document
-  count, frequent correspondents/types, 15 recent documents, dates of the next 90 days). One batch of
-  10 per set of readable libraries and language, stored as `kv.rag_suggestions:<libs>:<lang>`; the
-  keys asked for are listed in `kv.rag_suggestions_keys` (plus `all:en` always). Requests are answered
-  from the store at once and enqueue missing batches; a single background worker writes them one
-  after the other. A batch is written again only when the hash of its overview changed – at most
-  every 6 hours (a change within that time is checked again when it has passed), at least every
-  7 days (a daily check) – or by `POST /api/rag/suggestions/regenerate`.
+* Chat suggestions (`rag/suggestions.ts`, `rag.suggestions`, off by default): filter → read →
+  check → show. The documents come from `rag_documents` with the filters of the user
+  (`kv.rag_suggestion_filters:<userId>`: added within – `rag_documents.added`, index migration 2 –,
+  document types, tags, correspondents with only/except, minimum documents per correspondent) plus
+  calendar deadlines of their own period. The AI reads excerpts (first passages, ~150 tokens each, up
+  to 20 documents spread over the correspondents) and writes 20 questions, each naming its source
+  document; `RagService.search` (not the chat model) checks each one and drops it unless the source
+  document is among the first 5 hits. The best 5 by that rank are kept, at most
+  `maxPerCorrespondent` per correspondent and one per document. Stored per audience – sorted readable
+  libraries + normalised filters + language, hashed – as `kv.rag_suggestions:<audience>`; the
+  audiences with when someone of them last opened the chat are in `kv.rag_suggestions_audiences`.
+  Only audiences seen in the last 14 days are written (index changes after 10 min of quiet, a daily
+  check, requests every 10 min) and only when the fingerprint of their matching documents and
+  deadlines changed, at most every 6 hours; requests are answered from the store at once and a single
+  background worker writes one audience after the other. New filters start at most one new audience
+  per user every 10 minutes. `POST /api/rag/suggestions/regenerate` (admin) writes all active
+  audiences again; `POST /api/rag/suggestions/preview` counts what filters match without tokens.
 
 ## HTTP API & security
 
