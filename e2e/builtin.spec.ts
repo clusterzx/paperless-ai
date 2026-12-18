@@ -464,6 +464,12 @@ test('searches with tag:, title: … and completes names', async ({ page }) => {
   // A name that does not exist says so.
   await box.fill('tag:gibtesnicht');
   await expect(page.getByLabel('Search understood as')).toContainText('No tag “gibtesnicht”');
+  // The x next to the help empties the box (only shown while there is something to empty).
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await expect(box).toHaveValue('');
+  await expect(box).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Clear search' })).toHaveCount(0);
+  await expect(page.getByLabel('Search understood as')).toHaveCount(0);
 });
 
 test('shows a monetary field as amount and currency and saves it in the stored form', async ({ page }) => {
