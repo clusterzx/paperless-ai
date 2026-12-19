@@ -177,6 +177,48 @@ function bindNumber(draft: Config, set: Setter, locked: Locked, path: string) {
   return { value: Number(getIn(draft, path) ?? 0), onChange: (v: number) => set(path, v), disabled: Boolean(locked[path]) };
 }
 
+/** Number input whose empty field means "inherit" (null) – e.g. the chat model limits. */
+function OptionalNumberInput({
+  value,
+  onChange,
+  disabled,
+  placeholder,
+  min,
+  max,
+  step,
+}: {
+  value: number | null;
+  onChange: (v: number | null) => void;
+  disabled?: boolean;
+  placeholder?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+}) {
+  const [text, setText] = useState(value === null ? '' : String(value));
+  const [shown, setShown] = useState(value);
+  if (!Object.is(value, shown)) {
+    setShown(value);
+    if (text.trim() === '' || Number(text) !== value) setText(value === null ? '' : String(value));
+  }
+  return (
+    <Input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      placeholder={placeholder}
+      disabled={disabled}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        if (e.target.value.trim() === '') onChange(null);
+        else if (Number.isFinite(e.target.valueAsNumber)) onChange(e.target.valueAsNumber);
+      }}
+    />
+  );
+}
+
 export function FormGrid({ children, className }: { children: ReactNode; className?: string }) {
   return <div className={cn('grid gap-5 sm:grid-cols-2', className)}>{children}</div>;
 }
@@ -1250,6 +1292,17 @@ function EmbeddingPromptFields({ draft, set, locked }: SectionProps) {
 
 export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps & { localEmbeddings: boolean }) {
   const r = draft.rag;
+  const test = useTest();
+  const chatUrlHint =
+    r.chatProvider === 'openai'
+      ? t('Not used for OpenAI – choose OpenAI-compatible for another endpoint.')
+      : t('Empty: the address from the AI settings (Ollama URL, endpoint or base URL of the provider).');
+  const chatKeyHint = r.chatProvider === 'ollama' ? t('Ollama does not use an API key here.') : t('Empty: the key from the AI settings.');
+  const inheritHint = t('Empty: the value from the AI settings.');
+  const chatTokenHint =
+    r.chatProvider === 'ollama'
+      ? t('Empty: the context size (num_ctx) from the AI settings. For Ollama this sets num_ctx.')
+      : inheritHint;
   const hints: Record<Config['rag']['embeddingProvider'], string> = {
     local: t('Built-in multilingual model (runs on the CPU, no external service). Default: Xenova/multilingual-e5-small'),
     ollama: t('Uses the Ollama URL from the AI settings. Default: nomic-embed-text (run "ollama pull nomic-embed-text")'),
@@ -1354,6 +1407,103 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
             locked={locked['rag.queryExpansion']}
             onChange={(v) => set('rag.queryExpansion', v)}
           />
+          <details className="rounded-xl border border-border bg-surface-2/50 px-4 py-3">
+            <summary className="cursor-pointer text-sm font-medium text-fg select-none">
+              {t('Separate AI provider for the chat (optional)')}
+            </summary>
+            <p className="mt-3 text-sm text-muted">
+              {t(
+                'Document processing keeps the AI provider and model from the AI settings. Set a provider, model, address or key here to use another model for the chat and its smart search terms – e.g. a stronger reasoning model for questions while a fast model processes the documents. Everything left empty uses the AI settings.',
+              )}
+            </p>
+            <FormGrid className="mt-4">
+              <Field
+                label={t('Chat provider')}
+                locked={locked['rag.chatProvider']}
+                hint={t('Empty: the provider from the AI settings.')}
+              >
+                <Select {...bind(draft, set, locked, 'rag.chatProvider')}>
+                  <option value="">{t('Same as AI provider')}</option>
+                  {PROVIDERS.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field
+                label={t('Chat model (optional)')}
+                locked={locked['rag.chatModel']}
+                hint={t('Empty: the model from the AI settings (or of the provider selected above).')}
+              >
+                <Input placeholder={t('Default')} {...bind(draft, set, locked, 'rag.chatModel')} />
+              </Field>
+              <Field label={t('Chat base URL (optional)')} locked={locked['rag.chatBaseUrl']} hint={chatUrlHint}>
+                <Input placeholder="http://ollama:11434" {...bind(draft, set, locked, 'rag.chatBaseUrl')} />
+              </Field>
+              <Field label={t('Chat API key (optional)')} locked={locked['rag.chatApiKey']} hint={chatKeyHint}>
+                <SecretInput
+                  value={r.chatApiKey}
+                  onChange={(v) => set('rag.chatApiKey', v)}
+                  disabled={Boolean(locked['rag.chatApiKey'])}
+                />
+              </Field>
+            </FormGrid>
+            <FormGrid className="mt-4 lg:grid-cols-4">
+              <Field label={t('Chat context window (tokens)')} locked={locked['rag.chatTokenLimit']} hint={chatTokenHint}>
+                <OptionalNumberInput
+                  min={1024}
+                  placeholder={String(draft.ai.tokenLimit)}
+                  value={r.chatTokenLimit}
+                  onChange={(v) => set('rag.chatTokenLimit', v)}
+                  disabled={Boolean(locked['rag.chatTokenLimit'])}
+                />
+              </Field>
+              <Field label={t('Chat answer tokens')} locked={locked['rag.chatResponseTokens']} hint={inheritHint}>
+                <OptionalNumberInput
+                  min={100}
+                  placeholder={String(draft.ai.responseTokens)}
+                  value={r.chatResponseTokens}
+                  onChange={(v) => set('rag.chatResponseTokens', v)}
+                  disabled={Boolean(locked['rag.chatResponseTokens'])}
+                />
+              </Field>
+              <Field
+                label={t('Chat temperature')}
+                locked={locked['rag.chatTemperature']}
+                hint={t('Empty: the value from the AI settings. Low values = consistent results.')}
+              >
+                <OptionalNumberInput
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  placeholder={String(draft.ai.temperature)}
+                  value={r.chatTemperature}
+                  onChange={(v) => set('rag.chatTemperature', v)}
+                  disabled={Boolean(locked['rag.chatTemperature'])}
+                />
+              </Field>
+              <Field label={t('Chat timeout (seconds)')} locked={locked['rag.chatTimeoutSeconds']} hint={inheritHint}>
+                <OptionalNumberInput
+                  min={10}
+                  placeholder={String(draft.ai.timeoutSeconds)}
+                  value={r.chatTimeoutSeconds}
+                  onChange={(v) => set('rag.chatTimeoutSeconds', v)}
+                  disabled={Boolean(locked['rag.chatTimeoutSeconds'])}
+                />
+              </Field>
+            </FormGrid>
+            <div className="mt-4">
+              <Button
+                icon={<Plug className="size-4" />}
+                loading={test.busy}
+                onClick={() => test.run(() => post<ConnectionTestResult>('/api/settings/test-rag-chat', { rag: draft.rag }))}
+              >
+                {t('Test chat AI connection')}
+              </Button>
+              <TestResult result={test.result} />
+            </div>
+          </details>
         </>
       )}
     </div>
