@@ -1,118 +1,166 @@
 /**
- * #1141: "Ask your archive" can use its own AI provider/model (answers and query analysis);
- * empty values fall back to the AI settings. The environment variables RAG_CHAT_* set them.
+ * #1141: "Ask your archive" can use its own AI provider/model (`rag.chat`, same schema as `ai`).
+ * When `rag.chatLlmEnabled` is true, nothing is inherited from `ai`. The environment variables
+ * RAG_CHAT_* configure it.
  */
 import { describe, expect, it } from 'vitest';
 import { configSchema } from '../../src/server/config/schema.js';
 import { configFromEnv } from '../../src/server/config/legacy.js';
-import { activeModel, chatAi, hasChatAiOverride } from '../../src/server/ai/factory.js';
+import { activeModel, aiConfigProblem, chatAi, hasChatAiOverride } from '../../src/server/ai/factory.js';
 
 const cfg = (rag: Record<string, unknown> = {}, ai: Record<string, unknown> = {}) => configSchema.parse({ rag, ai });
 
 describe('separate chat AI provider', () => {
-  it('uses the AI settings unchanged when no override is set', () => {
+  it('uses the AI settings unchanged when chatLlmEnabled is false', () => {
     const base = { provider: 'custom', custom: { baseUrl: 'http://main/v1', apiKey: 'main-key', model: 'small' } };
-    const c = cfg({}, base);
+    const c = cfg({ chatLlmEnabled: false, chat: { provider: 'ollama', ollama: { model: 'big' } } }, base);
     expect(hasChatAiOverride(c.rag)).toBe(false);
     expect(chatAi(c)).toBe(c.ai);
   });
 
-  it('overrides the model of the same provider', () => {
-    const c = cfg(
-      { chatModel: 'big' },
-      { provider: 'custom', custom: { baseUrl: 'http://main/v1', apiKey: 'main-key', model: 'small' } },
-    );
-    const ai = chatAi(c);
-    expect(activeModel(ai)).toBe('big');
-    expect(ai.custom).toMatchObject({ baseUrl: 'http://main/v1', apiKey: 'main-key', model: 'big' });
-    // The primary AI settings stay the same.
-    expect(activeModel(c.ai)).toBe('small');
+  it('uses the same schema defaults as the main AI settings', () => {
+    const c = cfg();
+    expect(c.rag.chatLlmEnabled).toBe(false);
+    expect(c.rag.chat).toEqual(c.ai);
   });
 
-  it('switches provider, address, key and model', () => {
+  it('returns rag.chat directly when enabled without inheriting from ai', () => {
     const c = cfg(
-      { chatProvider: 'ollama', chatBaseUrl: 'http://big:11434', chatModel: 'qwen3:27b' },
-      { provider: 'custom', custom: { baseUrl: 'http://main/v1', apiKey: 'main-key', model: 'small' } },
-    );
-    const ai = chatAi(c);
-    expect(ai.provider).toBe('ollama');
-    expect(ai.ollama).toMatchObject({ url: 'http://big:11434', model: 'qwen3:27b' });
-
-    const custom = cfg(
       {
-        chatProvider: 'custom',
-        chatBaseUrl: 'http://second/v1',
-        chatApiKey: 'second-key',
-        chatModel: 'reasoner',
+        chatLlmEnabled: true,
+        chat: {
+          provider: 'ollama',
+          ollama: { url: 'http://big:11434', model: 'qwen3:27b', contextSize: 0, think: 'off', keepAlive: '10m', unloadWhenIdle: true },
+          tokenLimit: 64_000,
+          responseTokens: 4000,
+          temperature: 0,
+          timeoutSeconds: 600,
+        },
       },
-      { provider: 'openai', openai: { apiKey: 'sk-main', model: 'gpt-6-luna' } },
+      {
+        provider: 'custom',
+        custom: { baseUrl: 'http://main/v1', apiKey: 'main-key', model: 'small', extraBody: '{"foo":1}' },
+        tokenLimit: 32_000,
+        responseTokens: 500,
+        temperature: 0.9,
+        timeoutSeconds: 60,
+      },
     );
-    expect(chatAi(custom)).toMatchObject({
-      provider: 'custom',
-      custom: { baseUrl: 'http://second/v1', apiKey: 'second-key', model: 'reasoner' },
-      // Limits and temperature still come from the AI settings.
-      tokenLimit: custom.ai.tokenLimit,
-      temperature: custom.ai.temperature,
+    const ai = chatAi(c);
+    expect(hasChatAiOverride(c.rag)).toBe(true);
+    expect(ai).toBe(c.rag.chat);
+    expect(ai.provider).toBe('ollama');
+    expect(ai.ollama).toMatchObject({
+      url: 'http://big:11434',
+      model: 'qwen3:27b',
+      contextSize: 0,
+      think: 'off',
+      keepAlive: '10m',
+      unloadWhenIdle: true,
     });
+    expect(ai.custom).toMatchObject({ baseUrl: '', apiKey: '', model: '', extraBody: '' });
+    // The primary AI settings stay untouched.
+    expect(activeModel(c.ai)).toBe('small');
+    expect(c.ai.tokenLimit).toBe(32_000);
   });
 
-  it('keeps empty fields of the selected provider from the AI settings', () => {
+  it('does not inherit custom extraBody, apiKey or baseUrl from the primary provider', () => {
     const c = cfg(
-      { chatProvider: 'anthropic', chatModel: 'claude-opus-5-5' },
-      { provider: 'custom', anthropic: { apiKey: 'sk-ant', baseUrl: 'https://gateway.example.com' } },
+      {
+        chatLlmEnabled: true,
+        chat: {
+          provider: 'custom',
+          custom: { baseUrl: 'http://second/v1', model: 'reasoner' },
+        },
+      },
+      {
+        provider: 'custom',
+        custom: { baseUrl: 'http://main/v1', apiKey: 'main-key', model: 'small', extraBody: '{"enable_thinking":false}' },
+      },
     );
-    expect(chatAi(c).anthropic).toMatchObject({
-      apiKey: 'sk-ant',
-      baseUrl: 'https://gateway.example.com',
-      model: 'claude-opus-5-5',
+    expect(chatAi(c).custom).toEqual({
+      baseUrl: 'http://second/v1',
+      apiKey: '',
+      model: 'reasoner',
+      extraBody: '',
     });
   });
 
-  it('overrides the model limits, and inherits them where not set', () => {
-    const limits = { tokenLimit: 32_000, responseTokens: 1000, temperature: 0.2, timeoutSeconds: 300 };
+  it('does not inherit missing key or URL from the primary provider', () => {
     const c = cfg(
-      { chatModel: 'big', chatTokenLimit: 200_000, chatResponseTokens: 8000, chatTemperature: 0.7, chatTimeoutSeconds: 600 },
-      { custom: { baseUrl: 'http://main/v1', model: 'small' }, ...limits },
+      { chatLlmEnabled: true, chat: { provider: 'anthropic' } },
+      { provider: 'anthropic', anthropic: { apiKey: 'sk-ant', baseUrl: 'https://gateway.example.com', model: 'claude-main' } },
     );
-    expect(chatAi(c)).toMatchObject({
-      tokenLimit: 200_000,
-      responseTokens: 8000,
-      temperature: 0.7,
-      timeoutSeconds: 600,
-    });
-    // Only one limit set: the others stay from the AI settings.
-    const one = cfg({ chatTemperature: 0 }, { custom: { baseUrl: 'http://main/v1', model: 'small' }, ...limits });
-    expect(chatAi(one)).toMatchObject({ tokenLimit: 32_000, responseTokens: 1000, temperature: 0, timeoutSeconds: 300 });
-    // The primary AI settings are untouched.
-    expect(c.ai).toMatchObject(limits);
-    // For Ollama the chat context window sets num_ctx; an inherited one keeps the AI settings' size.
-    const ollama = cfg({ chatProvider: 'ollama' }, { provider: 'ollama', ollama: { contextSize: 16_384 }, ...limits });
-    expect(chatAi(ollama).ollama.contextSize).toBe(16_384);
-    expect(chatAi({ ...ollama, rag: { ...ollama.rag, chatTokenLimit: 64_000 } }).ollama.contextSize).toBe(64_000);
+    expect(aiConfigProblem(chatAi(c))).toBe('Anthropic API key is missing');
   });
 
-  it('reads the environment variables RAG_CHAT_*', () => {
+  it('reads the environment variables RAG_CHAT_* into rag.chat', () => {
     const res = configFromEnv({
+      RAG_CHAT_LLM_ENABLED: 'yes',
       RAG_CHAT_AI_PROVIDER: 'Ollama',
       RAG_CHAT_BASE_URL: 'http://big:11434',
-      RAG_CHAT_API_KEY: 'secret',
       RAG_CHAT_MODEL: 'qwen3:27b',
       RAG_CHAT_TOKEN_LIMIT: '64000',
       RAG_CHAT_RESPONSE_TOKENS: '4000',
       RAG_CHAT_TEMPERATURE: '0.5',
       RAG_CHAT_TIMEOUT_SECONDS: '600',
+      RAG_CHAT_OLLAMA_CONTEXT_SIZE: '0',
+      RAG_CHAT_OLLAMA_THINK: 'off',
+      RAG_CHAT_OLLAMA_KEEP_ALIVE: '5m',
+      RAG_CHAT_OLLAMA_UNLOAD_WHEN_IDLE: 'yes',
     });
     expect(res.values.rag).toMatchObject({
-      chatProvider: 'ollama',
-      chatBaseUrl: 'http://big:11434',
-      chatApiKey: 'secret',
-      chatModel: 'qwen3:27b',
-      chatTokenLimit: 64_000,
-      chatResponseTokens: 4000,
-      chatTemperature: 0.5,
-      chatTimeoutSeconds: 600,
+      chatLlmEnabled: true,
+      chat: {
+        provider: 'ollama',
+        ollama: {
+          url: 'http://big:11434',
+          model: 'qwen3:27b',
+          contextSize: 0,
+          think: 'off',
+          keepAlive: '5m',
+          unloadWhenIdle: true,
+        },
+        tokenLimit: 64_000,
+        responseTokens: 4000,
+        temperature: 0.5,
+        timeoutSeconds: 600,
+      },
     });
     // Empty variables are ignored (the stored/UI value stays).
     expect(configFromEnv({ RAG_CHAT_MODEL: '' }).values.rag).toBeUndefined();
+
+    // API key, custom extraBody and Azure API version.
+    const customEnv = configFromEnv({
+      RAG_CHAT_AI_PROVIDER: 'custom',
+      RAG_CHAT_BASE_URL: 'http://second/v1',
+      RAG_CHAT_API_KEY: 'sk-custom-chat',
+      RAG_CHAT_MODEL: 'reasoner',
+      RAG_CHAT_CUSTOM_EXTRA_BODY: '{"top_k":20}',
+    });
+    expect(customEnv.values.rag).toMatchObject({
+      chat: {
+        provider: 'custom',
+        custom: { baseUrl: 'http://second/v1', apiKey: 'sk-custom-chat', model: 'reasoner', extraBody: '{"top_k":20}' },
+      },
+    });
+    const azureEnv = configFromEnv({
+      RAG_CHAT_AI_PROVIDER: 'azure',
+      RAG_CHAT_BASE_URL: 'https://my.openai.azure.com',
+      RAG_CHAT_API_KEY: 'az-key',
+      RAG_CHAT_MODEL: 'my-deploy',
+      RAG_CHAT_AZURE_API_VERSION: '2025-01-01-preview',
+    });
+    expect(azureEnv.values.rag).toMatchObject({
+      chat: {
+        provider: 'azure',
+        azure: {
+          endpoint: 'https://my.openai.azure.com',
+          apiKey: 'az-key',
+          deployment: 'my-deploy',
+          apiVersion: '2025-01-01-preview',
+        },
+      },
+    });
   });
 });
