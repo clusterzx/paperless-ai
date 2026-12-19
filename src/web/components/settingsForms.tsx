@@ -282,20 +282,33 @@ function extraBodyError(value: string): string | null {
   }
 }
 
-export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiBase: ApiBase }) {
+export function AiSection({
+  draft,
+  set,
+  locked,
+  apiBase,
+  prefix = 'ai',
+  modelsPath,
+  testPath,
+}: SectionProps & { apiBase: ApiBase; prefix?: 'ai' | 'rag.chat'; modelsPath?: string; testPath?: string }) {
   const test = useTest();
   const [models, setModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelError, setModelError] = useState<string | null>(null);
-  const provider = draft.ai.provider;
-  const modelPath = MODEL_PATHS[provider];
+  const ai = prefix === 'rag.chat' ? draft.rag.chat : draft.ai;
+  const p = (sub: string) => `${prefix}.${sub}`;
+  const datalistId = prefix === 'rag.chat' ? 'rag-chat-model-suggestions' : 'model-suggestions';
+  const resolvedModelsPath = modelsPath ?? `/api/${apiBase}/models`;
+  const resolvedTestPath = testPath ?? `/api/${apiBase}/test-ai`;
+  const provider = ai.provider;
+  const modelPath = p(MODEL_PATHS[provider].slice('ai.'.length));
 
   /** The models of the account; `quiet` (when the section opens): no error shown, no spinner. */
   const loadModels = async (quiet = false) => {
     if (!quiet) setLoadingModels(true);
     setModelError(null);
     try {
-      const res = await post<{ models: string[]; error?: string }>(`/api/${apiBase}/models`, { ai: draft.ai });
+      const res = await post<{ models: string[]; error?: string }>(resolvedModelsPath, { ai });
       setModels(res.models);
       if (quiet) return;
       if (res.error) setModelError(res.error);
@@ -312,20 +325,20 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
     if (provider !== 'azure') void loadModels(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider]);
-  const retirement = provider === 'openai' || provider === 'custom' ? retirementOf(modelOf(draft.ai)) : null;
+  const retirement = provider === 'openai' || provider === 'custom' ? retirementOf(modelOf(ai)) : null;
 
   const suggestions = models;
   const modelInput = (label: string, placeholder: string, hint?: ReactNode) => (
     <Field label={label} locked={locked[modelPath]} hint={modelError ? <span className="text-danger">{modelError}</span> : hint}>
       <div className="flex gap-2">
-        <Input list="model-suggestions" placeholder={placeholder} {...bind(draft, set, locked, modelPath)} />
+        <Input list={datalistId} placeholder={placeholder} {...bind(draft, set, locked, modelPath)} />
         {provider !== 'azure' && (
           <Button onClick={() => void loadModels()} loading={loadingModels} title={t('Load the models offered by the provider')}>
             {t('Load')}
           </Button>
         )}
       </div>
-      <datalist id="model-suggestions">
+      <datalist id={datalistId}>
         {suggestions.map((m) => (
           <option key={m} value={m} />
         ))}
@@ -361,43 +374,43 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
   return (
     <div className="space-y-6">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5" role="radiogroup" aria-label={t('AI provider')}>
-        {PROVIDERS.map((p) => (
+        {PROVIDERS.map((prov) => (
           <button
-            key={p.id}
+            key={prov.id}
             type="button"
             role="radio"
-            aria-checked={provider === p.id}
-            disabled={Boolean(locked['ai.provider'])}
+            aria-checked={provider === prov.id}
+            disabled={Boolean(locked[p('provider')])}
             onClick={() => {
-              set('ai.provider', p.id);
+              set(p('provider'), prov.id);
               setModels([]);
               test.clear();
             }}
             className={cn(
               'flex items-start gap-3 rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed',
-              provider === p.id
+              provider === prov.id
                 ? 'border-accent bg-accent-soft/60 ring-4 ring-accent/15'
                 : 'border-border bg-surface hover:border-border-strong',
             )}
           >
-            <span className={cn('mt-0.5', provider === p.id ? 'text-accent' : 'text-faint')}>{p.icon}</span>
+            <span className={cn('mt-0.5', provider === prov.id ? 'text-accent' : 'text-faint')}>{prov.icon}</span>
             <span className="min-w-0">
-              <span className="block text-sm font-semibold text-fg">{p.label}</span>
-              <span className="mt-0.5 block text-xs text-muted">{p.description}</span>
+              <span className="block text-sm font-semibold text-fg">{prov.label}</span>
+              <span className="mt-0.5 block text-xs text-muted">{prov.description}</span>
             </span>
           </button>
         ))}
       </div>
-      {locked['ai.provider'] && <Badge tone="warn">{t('Provider set by {name}', { name: locked['ai.provider'] })}</Badge>}
+      {locked[p('provider')] && <Badge tone="warn">{t('Provider set by {name}', { name: locked[p('provider')] })}</Badge>}
 
       <FormGrid>
         {provider === 'openai' && (
           <>
-            <Field label={t('API key')} locked={locked['ai.openai.apiKey']}>
+            <Field label={t('API key')} locked={locked[p('openai.apiKey')]}>
               <SecretInput
-                value={draft.ai.openai.apiKey}
-                onChange={(v) => set('ai.openai.apiKey', v)}
-                disabled={Boolean(locked['ai.openai.apiKey'])}
+                value={ai.openai.apiKey}
+                onChange={(v) => set(p('openai.apiKey'), v)}
+                disabled={Boolean(locked[p('openai.apiKey')])}
                 placeholder="sk-…"
               />
             </Field>
@@ -412,11 +425,11 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
         )}
         {provider === 'anthropic' && (
           <>
-            <Field label={t('API key')} locked={locked['ai.anthropic.apiKey']} hint={t('console.anthropic.com → API keys')}>
+            <Field label={t('API key')} locked={locked[p('anthropic.apiKey')]} hint={t('console.anthropic.com → API keys')}>
               <SecretInput
-                value={draft.ai.anthropic.apiKey}
-                onChange={(v) => set('ai.anthropic.apiKey', v)}
-                disabled={Boolean(locked['ai.anthropic.apiKey'])}
+                value={ai.anthropic.apiKey}
+                onChange={(v) => set(p('anthropic.apiKey'), v)}
+                disabled={Boolean(locked[p('anthropic.apiKey')])}
                 placeholder="sk-ant-…"
               />
             </Field>
@@ -429,10 +442,10 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
             )}
             <Field
               label={t('Base URL (optional)')}
-              locked={locked['ai.anthropic.baseUrl']}
+              locked={locked[p('anthropic.baseUrl')]}
               hint={t('Only for an API gateway or proxy – leave empty for api.anthropic.com.')}
             >
-              <Input placeholder="https://api.anthropic.com" {...bind(draft, set, locked, 'ai.anthropic.baseUrl')} />
+              <Input placeholder="https://api.anthropic.com" {...bind(draft, set, locked, p('anthropic.baseUrl'))} />
             </Field>
           </>
         )}
@@ -440,10 +453,10 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
           <>
             <Field
               label={t('Ollama URL')}
-              locked={locked['ai.ollama.url']}
+              locked={locked[p('ollama.url')]}
               hint={t('From Docker use e.g. http://host.docker.internal:11434')}
             >
-              <Input placeholder="http://localhost:11434" {...bind(draft, set, locked, 'ai.ollama.url')} />
+              <Input placeholder="http://localhost:11434" {...bind(draft, set, locked, p('ollama.url'))} />
             </Field>
             {modelInput(
               t('Model'),
@@ -452,24 +465,24 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
             )}
             <Field
               label={t('Context size (num_ctx)')}
-              locked={locked['ai.ollama.contextSize']}
+              locked={locked[p('ollama.contextSize')]}
               hint={t(
                 'Tokens for prompt, thinking and answer. A fixed size keeps the model loaded – Ollama reloads it whenever num_ctx changes. 0 = sized per document. Larger sizes need more (V)RAM.',
               )}
             >
-              <NumberInput min={0} step={1024} {...bindNumber(draft, set, locked, 'ai.ollama.contextSize')} />
+              <NumberInput min={0} step={1024} {...bindNumber(draft, set, locked, p('ollama.contextSize'))} />
             </Field>
             <Field
               label={t('Thinking')}
-              locked={locked['ai.ollama.think']}
+              locked={locked[p('ollama.think')]}
               hint={t(
                 'For thinking models (qwen3, gpt-oss, deepseek-r1 …). Off is much faster and gives non-thinking models the whole context window.',
               )}
             >
               <Select
-                value={draft.ai.ollama.think}
-                disabled={Boolean(locked['ai.ollama.think'])}
-                onChange={(e) => set('ai.ollama.think', e.target.value)}
+                value={ai.ollama.think}
+                disabled={Boolean(locked[p('ollama.think')])}
+                onChange={(e) => set(p('ollama.think'), e.target.value)}
               >
                 <option value="auto">{t('Model default')}</option>
                 <option value="off">{t('Off')}</option>
@@ -481,17 +494,17 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
             </Field>
             <Field
               label={t('Keep model loaded (optional)')}
-              locked={locked['ai.ollama.keepAlive']}
+              locked={locked[p('ollama.keepAlive')]}
               hint={t('Ollama keep_alive, e.g. "5m", "1h" or "0" to unload right after each request.')}
             >
-              <Input placeholder={t('Ollama default')} {...bind(draft, set, locked, 'ai.ollama.keepAlive')} />
+              <Input placeholder={t('Ollama default')} {...bind(draft, set, locked, p('ollama.keepAlive'))} />
             </Field>
             <div className="sm:col-span-2">
               <Switch
                 label={t('Unload the model when the queue is empty')}
-                checked={draft.ai.ollama.unloadWhenIdle}
-                locked={locked['ai.ollama.unloadWhenIdle']}
-                onChange={(v) => set('ai.ollama.unloadWhenIdle', v)}
+                checked={ai.ollama.unloadWhenIdle}
+                locked={locked[p('ollama.unloadWhenIdle')]}
+                onChange={(v) => set(p('ollama.unloadWhenIdle'), v)}
               />
             </div>
           </>
@@ -500,26 +513,26 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
           <>
             <Field
               label={t('Base URL')}
-              locked={locked['ai.custom.baseUrl']}
+              locked={locked[p('custom.baseUrl')]}
               hint={t(
                 'OpenAI-compatible endpoint including the version, e.g. https://api.deepseek.com/v1 or https://openrouter.ai/api/v1',
               )}
             >
-              <Input placeholder="https://api.example.com/v1" {...bind(draft, set, locked, 'ai.custom.baseUrl')} />
+              <Input placeholder="https://api.example.com/v1" {...bind(draft, set, locked, p('custom.baseUrl'))} />
             </Field>
-            <Field label={t('API key')} locked={locked['ai.custom.apiKey']} hint={t('Leave empty if the endpoint needs no key.')}>
+            <Field label={t('API key')} locked={locked[p('custom.apiKey')]} hint={t('Leave empty if the endpoint needs no key.')}>
               <SecretInput
-                value={draft.ai.custom.apiKey}
-                onChange={(v) => set('ai.custom.apiKey', v)}
-                disabled={Boolean(locked['ai.custom.apiKey'])}
+                value={ai.custom.apiKey}
+                onChange={(v) => set(p('custom.apiKey'), v)}
+                disabled={Boolean(locked[p('custom.apiKey')])}
               />
             </Field>
             {modelInput(t('Model'), 'deepseek-chat')}
             <Field
               className="sm:col-span-2"
               label={t('Extra request parameters (optional)')}
-              locked={locked['ai.custom.extraBody']}
-              error={extraBodyError(draft.ai.custom.extraBody)}
+              locked={locked[p('custom.extraBody')]}
+              error={extraBodyError(ai.custom.extraBody)}
               hint={
                 <>
                   {tr(
@@ -536,26 +549,26 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
                 rows={3}
                 className="font-mono text-xs"
                 placeholder='{"top_k": 20}'
-                {...bind(draft, set, locked, 'ai.custom.extraBody')}
+                {...bind(draft, set, locked, p('custom.extraBody'))}
               />
             </Field>
           </>
         )}
         {provider === 'azure' && (
           <>
-            <Field label={t('Endpoint')} locked={locked['ai.azure.endpoint']}>
-              <Input placeholder="https://my-resource.openai.azure.com" {...bind(draft, set, locked, 'ai.azure.endpoint')} />
+            <Field label={t('Endpoint')} locked={locked[p('azure.endpoint')]}>
+              <Input placeholder="https://my-resource.openai.azure.com" {...bind(draft, set, locked, p('azure.endpoint'))} />
             </Field>
-            <Field label={t('API key')} locked={locked['ai.azure.apiKey']}>
+            <Field label={t('API key')} locked={locked[p('azure.apiKey')]}>
               <SecretInput
-                value={draft.ai.azure.apiKey}
-                onChange={(v) => set('ai.azure.apiKey', v)}
-                disabled={Boolean(locked['ai.azure.apiKey'])}
+                value={ai.azure.apiKey}
+                onChange={(v) => set(p('azure.apiKey'), v)}
+                disabled={Boolean(locked[p('azure.apiKey')])}
               />
             </Field>
             {modelInput(t('Deployment name'), 'my-deployment')}
-            <Field label={t('API version')} locked={locked['ai.azure.apiVersion']}>
-              <Input placeholder="2024-10-21" {...bind(draft, set, locked, 'ai.azure.apiVersion')} />
+            <Field label={t('API version')} locked={locked[p('azure.apiVersion')]}>
+              <Input placeholder="2024-10-21" {...bind(draft, set, locked, p('azure.apiVersion'))} />
             </Field>
           </>
         )}
@@ -566,23 +579,23 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
         <FormGrid className="mt-4 lg:grid-cols-4">
           <Field
             label={t('Context window (tokens)')}
-            locked={locked['ai.tokenLimit']}
+            locked={locked[p('tokenLimit')]}
             hint={t('Long documents are truncated to fit.')}
           >
-            <NumberInput min={1024} {...bindNumber(draft, set, locked, 'ai.tokenLimit')} />
+            <NumberInput min={1024} {...bindNumber(draft, set, locked, p('tokenLimit'))} />
           </Field>
-          <Field label={t('Answer tokens')} locked={locked['ai.responseTokens']} hint={t("Reserved for the model's answer.")}>
-            <NumberInput min={100} {...bindNumber(draft, set, locked, 'ai.responseTokens')} />
+          <Field label={t('Answer tokens')} locked={locked[p('responseTokens')]} hint={t("Reserved for the model's answer.")}>
+            <NumberInput min={100} {...bindNumber(draft, set, locked, p('responseTokens'))} />
           </Field>
-          <Field label={t('Temperature')} locked={locked['ai.temperature']} hint={t('Low values = consistent results.')}>
-            <NumberInput min={0} max={2} step={0.1} {...bindNumber(draft, set, locked, 'ai.temperature')} />
+          <Field label={t('Temperature')} locked={locked[p('temperature')]} hint={t('Low values = consistent results.')}>
+            <NumberInput min={0} max={2} step={0.1} {...bindNumber(draft, set, locked, p('temperature'))} />
           </Field>
           <Field
             label={t('Timeout (seconds)')}
-            locked={locked['ai.timeoutSeconds']}
+            locked={locked[p('timeoutSeconds')]}
             hint={t('The whole request. With a local model this includes loading the model and reading the document before the first word.')}
           >
-            <NumberInput min={10} {...bindNumber(draft, set, locked, 'ai.timeoutSeconds')} />
+            <NumberInput min={10} {...bindNumber(draft, set, locked, p('timeoutSeconds'))} />
           </Field>
         </FormGrid>
       </details>
@@ -591,7 +604,7 @@ export function AiSection({ draft, set, locked, apiBase }: SectionProps & { apiB
         <Button
           icon={<Plug className="size-4" />}
           loading={test.busy}
-          onClick={() => test.run(() => post<ConnectionTestResult>(`/api/${apiBase}/test-ai`, { ai: draft.ai }))}
+          onClick={() => test.run(() => post<ConnectionTestResult>(resolvedTestPath, { ai }))}
         >
           {t('Test AI connection')}
         </Button>
@@ -1356,6 +1369,28 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
           />
         </>
       )}
+      <div className="space-y-4 rounded-xl border border-border bg-surface-2/50 px-4 py-4">
+        <Switch
+          label={t('Separate AI provider for the chat')}
+          description={t(
+            'Document processing keeps the AI provider and model from the AI settings. When enabled, the chat and its smart search terms use only the settings below – nothing is inherited from the main AI settings.',
+          )}
+          checked={r.chatLlmEnabled}
+          locked={locked['rag.chatLlmEnabled']}
+          onChange={(v) => set('rag.chatLlmEnabled', v)}
+        />
+        {r.chatLlmEnabled && (
+          <AiSection
+            draft={draft}
+            set={set}
+            locked={locked}
+            apiBase="settings"
+            prefix="rag.chat"
+            modelsPath="/api/settings/rag-chat-models"
+            testPath="/api/settings/test-rag-chat"
+          />
+        )}
+      </div>
     </div>
   );
 }

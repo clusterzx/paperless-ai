@@ -73,7 +73,7 @@ export const ragRoutes =
       { schema: { body: z.object({ question: z.string().min(1).max(20_000), history: z.array(chatTurn).max(50).default([]), filters }) } },
       async (req, reply) => {
         requireEnabled();
-        ctx.llm(); // fail fast (before streaming) if the AI provider is not configured
+        ctx.chatLlm(); // fail fast (before streaming) if the chat AI provider is not configured
         await sendEventStream<ChatStreamEvent>(req, reply, (signal) => rag.chat(req.body.question, req.body.history, { filters: req.body.filters, signal, scope: req.access! }));
       },
     );

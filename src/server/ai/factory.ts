@@ -149,6 +149,20 @@ export function createLlmClient(ai: AppConfig['ai']): LlmClient {
   }
 }
 
+/** True when "Ask your archive" has its own AI provider enabled (#1141). */
+export function hasChatAiOverride(rag: AppConfig['rag']): boolean {
+  return rag.chatLlmEnabled;
+}
+
+/**
+ * The AI settings for the "Ask your archive" chat and its query analysis (#1141).
+ * When `rag.chatLlmEnabled` is false, the primary AI settings are returned unchanged.
+ * When enabled, `rag.chat` is returned as-is (nothing is inherited from `ai`).
+ */
+export function chatAi(cfg: AppConfig): AppConfig['ai'] {
+  return cfg.rag.chatLlmEnabled ? cfg.rag.chat : cfg.ai;
+}
+
 export interface EmbeddingSpec {
   provider: AppConfig['rag']['embeddingProvider'];
   model: string;
