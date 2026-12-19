@@ -250,6 +250,15 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'RAG_QUERY_PROMPT', path: 'rag.queryPrompt', parse: (v) => v },
   { env: 'RAG_DOCUMENT_PROMPT', path: 'rag.documentPrompt', parse: (v) => v },
   { env: 'RAG_QUERY_EXPANSION', path: 'rag.queryExpansion', parse: b },
+  // Separate AI provider/model for the chat and its query analysis (#1141); empty = AI settings.
+  { env: 'RAG_CHAT_AI_PROVIDER', path: 'rag.chatProvider', parse: (v) => v.trim().toLowerCase() },
+  { env: 'RAG_CHAT_BASE_URL', path: 'rag.chatBaseUrl', parse: s },
+  { env: 'RAG_CHAT_API_KEY', path: 'rag.chatApiKey', parse: s },
+  { env: 'RAG_CHAT_MODEL', path: 'rag.chatModel', parse: s },
+  { env: 'RAG_CHAT_TOKEN_LIMIT', path: 'rag.chatTokenLimit', parse: i },
+  { env: 'RAG_CHAT_RESPONSE_TOKENS', path: 'rag.chatResponseTokens', parse: i },
+  { env: 'RAG_CHAT_TEMPERATURE', path: 'rag.chatTemperature', parse: (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined) },
+  { env: 'RAG_CHAT_TIMEOUT_SECONDS', path: 'rag.chatTimeoutSeconds', parse: i },
 
   { env: 'OCR_ENABLED', path: 'ocr.enabled', parse: b },
   { env: 'OCR_MODE', path: 'ocr.mode', parse: (v) => v.trim().toLowerCase() },

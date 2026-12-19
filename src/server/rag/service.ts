@@ -12,7 +12,7 @@ import { Cron } from 'croner';
 import type { ChatStreamEvent, ChatTurn, RagSource, RagStatus } from '../../shared/api.js';
 import type { AppContext } from '../context.js';
 import type { AppConfig } from '../config/schema.js';
-import { contextBudget, createRemoteEmbeddingClient, embeddingConnection, embeddingSpec, legacyEmbeddingPrompts } from '../ai/factory.js';
+import { chatAi, contextBudget, createRemoteEmbeddingClient, embeddingConnection, embeddingSpec, legacyEmbeddingPrompts } from '../ai/factory.js';
 import {
   applyDocumentPrompt,
   applyQueryPrompt,
@@ -815,7 +815,7 @@ Rules:
   async analyzeQuery(question: string, history: ChatTurn[] = [], signal?: AbortSignal, scope?: AccessScope): Promise<{ query: string; keywords: string[] }> {
     const fallback = { query: question, keywords: [] as string[] };
     try {
-      const llm = this.ctx.llm();
+      const llm = this.ctx.chatLlm();
       const titles = this.store.sampleTitles(12, scope ? readableLibraries(scope) : null);
       const convo = history
         .slice(-6)
@@ -854,7 +854,7 @@ Return JSON {"query": string, "keywords": string[]}:
    */
   async *chat(question: string, history: ChatTurn[], opts: { filters?: SearchFilters; signal?: AbortSignal; scope?: AccessScope } = {}): AsyncGenerator<ChatStreamEvent> {
     if (!this.enabled) throw new Error('The document chat (RAG) is disabled in the settings');
-    const llm = this.ctx.llm();
+    const llm = this.ctx.chatLlm();
     const signal = opts.signal;
     const cleanHistory = history.filter((t) => t.content?.trim()).slice(-10);
 
@@ -878,8 +878,9 @@ Return JSON {"query": string, "keywords": string[]}:
     yield { type: 'sources', sources };
 
     const cfg = this.cfg;
-    const contextWindow = contextBudget(cfg.ai);
-    const maxAnswer = Math.min(Math.max(cfg.ai.responseTokens, 2000), Math.floor(contextWindow / 4));
+    const ai = chatAi(cfg);
+    const contextWindow = contextBudget(ai);
+    const maxAnswer = Math.min(Math.max(ai.responseTokens, 2000), Math.floor(contextWindow / 4));
     const system = this.systemPrompt();
     let historyBudget = Math.min(3000, Math.floor(contextWindow * 0.15));
     const historyMsgs: ChatMessage[] = [];
@@ -908,7 +909,7 @@ Return JSON {"query": string, "keywords": string[]}:
     let text = '';
     const started = Date.now();
     for await (const chunk of llm.stream([{ role: 'system', content: system }, ...historyMsgs, { role: 'user', content: user }], {
-      temperature: Math.min(cfg.ai.temperature, 0.4),
+      temperature: Math.min(ai.temperature, 0.4),
       maxTokens: maxAnswer,
       signal,
     })) {

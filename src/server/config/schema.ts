@@ -37,6 +37,8 @@ function isJsonObjectOrEmpty(value: string): boolean {
   }
 }
 const bool = (def: boolean) => z.boolean().default(def);
+/** Optional whole number; null = inherit the value from the AI settings. */
+const optionalInt = (min: number, max: number) => z.coerce.number().int().min(min).max(max).nullable().default(null);
 const tagList = z
   .array(z.string().trim().min(1).max(128))
   .default([])
@@ -166,6 +168,8 @@ export const AI_PROVIDERS = ['openai', 'anthropic', 'ollama', 'custom', 'azure']
 /** Thinking of Ollama models: auto = the model's default, levels for models such as gpt-oss. */
 export const OLLAMA_THINK = ['auto', 'off', 'on', 'low', 'medium', 'high'] as const;
 export const EMBEDDING_PROVIDERS = ['local', 'openai', 'ollama', 'custom', 'azure', 'none'] as const;
+/** AI provider of the "Ask your archive" chat: empty = the one in the AI settings. */
+export const RAG_CHAT_PROVIDERS = ['', ...AI_PROVIDERS] as const;
 
 export const configSchema = z.object({
   version: z.literal(1).default(1),
@@ -466,6 +470,19 @@ export const configSchema = z.object({
        */
       queryPrompt: z.string().max(1000).default(''),
       documentPrompt: z.string().max(1000).default(''),
+      /**
+       * Separate AI provider for the "Ask your archive" chat (answers and smart search terms), #1141.
+       * Empty fields fall back to the AI settings; empty provider = the provider of the AI settings.
+       */
+      chatProvider: z.enum(RAG_CHAT_PROVIDERS).default(''),
+      chatBaseUrl: str(),
+      chatApiKey: str(),
+      chatModel: str(),
+      /** Model limits of the chat provider; null = the value from the AI settings. */
+      chatTokenLimit: optionalInt(1024, 10_000_000),
+      chatResponseTokens: optionalInt(100, 200_000),
+      chatTemperature: z.coerce.number().min(0).max(2).nullable().default(null),
+      chatTimeoutSeconds: optionalInt(10, 3600),
       /** Keep the index in sync automatically. */
       autoSync: bool(true),
       /** Let the AI extract search keywords/synonyms/translations from each question. */
@@ -620,6 +637,7 @@ export type PromptWizardAnswers = z.output<typeof promptWizardSchema>;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 export type OllamaThink = (typeof OLLAMA_THINK)[number];
 export type EmbeddingProvider = (typeof EMBEDDING_PROVIDERS)[number];
+export type RagChatProvider = (typeof RAG_CHAT_PROVIDERS)[number];
 
 export type DeepPartial<T> = T extends (infer U)[] ? U[] : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
 
@@ -638,6 +656,7 @@ export const SECRET_PATHS = [
   'archive.builtin.mailOAuth.google.clientSecret',
   'ocr.vision.apiKey',
   'rag.embeddingApiKey',
+  'rag.chatApiKey',
   'backup.password',
 ] as const;
 

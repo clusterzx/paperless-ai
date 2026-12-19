@@ -149,6 +149,87 @@ export function createLlmClient(ai: AppConfig['ai']): LlmClient {
   }
 }
 
+/** True when "Ask your archive" has its own provider, model, address or key (#1141). */
+export function hasChatAiOverride(rag: AppConfig['rag']): boolean {
+  return Boolean(
+    rag.chatProvider ||
+      rag.chatBaseUrl ||
+      rag.chatApiKey ||
+      rag.chatModel ||
+      rag.chatTokenLimit !== null ||
+      rag.chatResponseTokens !== null ||
+      rag.chatTemperature !== null ||
+      rag.chatTimeoutSeconds !== null,
+  );
+}
+
+/**
+ * The AI settings for the "Ask your archive" chat and its query analysis: the AI settings of the
+ * instance, with the optional overrides of the RAG settings applied (#1141). Fields left empty use
+ * the values of the AI settings (of the selected provider).
+ */
+export function chatAi(cfg: AppConfig): AppConfig['ai'] {
+  const r = cfg.rag;
+  if (!hasChatAiOverride(r)) return cfg.ai;
+  const a = cfg.ai;
+  const base: AppConfig['ai'] = {
+    ...a,
+    provider: r.chatProvider || a.provider,
+    tokenLimit: r.chatTokenLimit ?? a.tokenLimit,
+    responseTokens: r.chatResponseTokens ?? a.responseTokens,
+    temperature: r.chatTemperature ?? a.temperature,
+    timeoutSeconds: r.chatTimeoutSeconds ?? a.timeoutSeconds,
+  };
+  const model = r.chatModel;
+  const url = r.chatBaseUrl;
+  const key = r.chatApiKey;
+  switch (base.provider) {
+    case 'openai':
+      return { ...base, openai: { ...a.openai, apiKey: key || a.openai.apiKey, model: model || a.openai.model } };
+    case 'anthropic':
+      return {
+        ...base,
+        anthropic: {
+          ...a.anthropic,
+          apiKey: key || a.anthropic.apiKey,
+          model: model || a.anthropic.model,
+          baseUrl: url || a.anthropic.baseUrl,
+        },
+      };
+    case 'ollama':
+      return {
+        ...base,
+        // For Ollama the context window is num_ctx (otherwise the fixed size of the AI settings caps it).
+        ollama: {
+          ...a.ollama,
+          url: url || a.ollama.url,
+          model: model || a.ollama.model,
+          contextSize: r.chatTokenLimit ?? a.ollama.contextSize,
+        },
+      };
+    case 'custom':
+      return {
+        ...base,
+        custom: {
+          ...a.custom,
+          baseUrl: url || a.custom.baseUrl,
+          apiKey: key || a.custom.apiKey,
+          model: model || a.custom.model,
+        },
+      };
+    case 'azure':
+      return {
+        ...base,
+        azure: {
+          ...a.azure,
+          endpoint: url || a.azure.endpoint,
+          apiKey: key || a.azure.apiKey,
+          deployment: model || a.azure.deployment,
+        },
+      };
+  }
+}
+
 export interface EmbeddingSpec {
   provider: AppConfig['rag']['embeddingProvider'];
   model: string;
