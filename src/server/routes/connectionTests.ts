@@ -95,18 +95,18 @@ export async function testPaperlessConnection(rawUrl: string, token: string): Pr
 export async function testAiConnection(
   ctx: AppContext,
   ai: DeepPartial<AppConfig['ai']> | AppConfig['ai'],
-  /** trusted: a logged-in user runs the test (see storedPaperlessToken). */
-  opts: { modelsOnly?: boolean; trusted?: boolean } = {},
+  /** trusted: a logged-in user runs the test (see storedPaperlessToken). base: stored AI config to merge masked secrets against. */
+  opts: { modelsOnly?: boolean; trusted?: boolean; base?: AppConfig['ai'] } = {},
 ): Promise<ConnectionTestResult> {
+  const stored = opts.base ?? ctx.cfg.ai;
   let merged: AppConfig['ai'];
   try {
-    merged = configSchema.shape.ai.parse(deepMerge(structuredClone(ctx.cfg.ai), withoutMaskedSecrets(ai)));
+    merged = configSchema.shape.ai.parse(deepMerge(structuredClone(stored), withoutMaskedSecrets(ai)));
   } catch (err) {
     return { ok: false, message: `Invalid AI settings: ${describeError(err)}` };
   }
   if (opts.trusted === false) {
     // Stored keys stay bound to their endpoint (see storedPaperlessToken).
-    const stored = ctx.cfg.ai;
     const own = withoutMaskedSecrets(ai) as DeepPartial<AppConfig['ai']>;
     if (!own.custom?.apiKey && !sameServer(merged.custom.baseUrl, stored.custom.baseUrl)) merged.custom.apiKey = '';
     if (!own.azure?.apiKey && !sameServer(merged.azure.endpoint, stored.azure.endpoint)) merged.azure.apiKey = '';

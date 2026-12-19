@@ -250,15 +250,19 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'RAG_QUERY_PROMPT', path: 'rag.queryPrompt', parse: (v) => v },
   { env: 'RAG_DOCUMENT_PROMPT', path: 'rag.documentPrompt', parse: (v) => v },
   { env: 'RAG_QUERY_EXPANSION', path: 'rag.queryExpansion', parse: b },
-  // Separate AI provider/model for the chat and its query analysis (#1141); empty = AI settings.
-  { env: 'RAG_CHAT_AI_PROVIDER', path: 'rag.chatProvider', parse: (v) => v.trim().toLowerCase() },
-  { env: 'RAG_CHAT_BASE_URL', path: 'rag.chatBaseUrl', parse: s },
-  { env: 'RAG_CHAT_API_KEY', path: 'rag.chatApiKey', parse: s },
-  { env: 'RAG_CHAT_MODEL', path: 'rag.chatModel', parse: s },
-  { env: 'RAG_CHAT_TOKEN_LIMIT', path: 'rag.chatTokenLimit', parse: i },
-  { env: 'RAG_CHAT_RESPONSE_TOKENS', path: 'rag.chatResponseTokens', parse: i },
-  { env: 'RAG_CHAT_TEMPERATURE', path: 'rag.chatTemperature', parse: (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined) },
-  { env: 'RAG_CHAT_TIMEOUT_SECONDS', path: 'rag.chatTimeoutSeconds', parse: i },
+  // Separate AI provider/model for the chat and its query analysis (#1141).
+  { env: 'RAG_CHAT_LLM_ENABLED', path: 'rag.chatLlmEnabled', parse: b },
+  { env: 'RAG_CHAT_AI_PROVIDER', path: 'rag.chat.provider', parse: (v) => v.trim().toLowerCase() },
+  { env: 'RAG_CHAT_TOKEN_LIMIT', path: 'rag.chat.tokenLimit', parse: i },
+  { env: 'RAG_CHAT_RESPONSE_TOKENS', path: 'rag.chat.responseTokens', parse: i },
+  { env: 'RAG_CHAT_TEMPERATURE', path: 'rag.chat.temperature', parse: (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined) },
+  { env: 'RAG_CHAT_TIMEOUT_SECONDS', path: 'rag.chat.timeoutSeconds', parse: i },
+  { env: 'RAG_CHAT_OLLAMA_CONTEXT_SIZE', path: 'rag.chat.ollama.contextSize', parse: i },
+  { env: 'RAG_CHAT_OLLAMA_THINK', path: 'rag.chat.ollama.think', parse: parseThink },
+  { env: 'RAG_CHAT_OLLAMA_KEEP_ALIVE', path: 'rag.chat.ollama.keepAlive', parse: s },
+  { env: 'RAG_CHAT_OLLAMA_UNLOAD_WHEN_IDLE', path: 'rag.chat.ollama.unloadWhenIdle', parse: b },
+  { env: 'RAG_CHAT_CUSTOM_EXTRA_BODY', path: 'rag.chat.custom.extraBody', parse: s },
+  { env: 'RAG_CHAT_AZURE_API_VERSION', path: 'rag.chat.azure.apiVersion', parse: s },
 
   { env: 'OCR_ENABLED', path: 'ocr.enabled', parse: b },
   { env: 'OCR_MODE', path: 'ocr.mode', parse: (v) => v.trim().toLowerCase() },
@@ -340,6 +344,35 @@ export function configFromEnv(env: Env): EnvMappingResult {
     if (parsed === undefined) continue;
     set(values, m.path, parsed);
     paths.set(m.path, m.env);
+  }
+  // Map the shorthand RAG_CHAT_MODEL / RAG_CHAT_BASE_URL / RAG_CHAT_API_KEY onto the selected chat provider.
+  const chatProviderRaw = env.RAG_CHAT_AI_PROVIDER?.trim().toLowerCase() || 'openai';
+  const chatMap: Record<string, { model?: string; url?: string; key?: string }> = {
+    openai: { model: 'rag.chat.openai.model', key: 'rag.chat.openai.apiKey' },
+    anthropic: { model: 'rag.chat.anthropic.model', url: 'rag.chat.anthropic.baseUrl', key: 'rag.chat.anthropic.apiKey' },
+    ollama: { model: 'rag.chat.ollama.model', url: 'rag.chat.ollama.url' },
+    custom: { model: 'rag.chat.custom.model', url: 'rag.chat.custom.baseUrl', key: 'rag.chat.custom.apiKey' },
+    azure: { model: 'rag.chat.azure.deployment', url: 'rag.chat.azure.endpoint', key: 'rag.chat.azure.apiKey' },
+  };
+  const target = chatMap[chatProviderRaw];
+  if (target) {
+    const shorthand: [string, string | undefined][] = [
+      ['RAG_CHAT_MODEL', target.model],
+      ['RAG_CHAT_BASE_URL', target.url],
+      ['RAG_CHAT_API_KEY', target.key],
+    ];
+    for (const [envName, cfgPath] of shorthand) {
+      if (!cfgPath) continue;
+      const raw = env[envName];
+      if (raw === undefined) continue;
+      const val = raw.trim();
+      if (!val) {
+        empty.push(envName);
+        continue;
+      }
+      set(values, cfgPath, val);
+      paths.set(cfgPath, envName);
+    }
   }
   return { values: values as DeepPartial<AppConfig>, paths, empty };
 }

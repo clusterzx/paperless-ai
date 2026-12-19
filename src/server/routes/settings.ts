@@ -132,11 +132,13 @@ export const settingsRoutes =
             const res = await testAiConnection(ctx, next.ai);
             if (!res.ok) return reply.code(400).send({ error: res.message, step: 'ai', canForce: true });
           }
-          // A separate provider/model for the chat (#1141) is checked as well when it changed.
-          const nextChat = chatAi(next);
-          if (hasChatAiOverride(next.rag) && JSON.stringify(nextChat) !== JSON.stringify(chatAi(prev))) {
-            const res = await testAiConnection(ctx, nextChat);
-            if (!res.ok) return reply.code(400).send({ error: `Chat model: ${res.message}`, step: 'rag-chat', canForce: true });
+          // A separate provider/model for the chat (#1141) is checked as well when enabled and changed.
+          if (hasChatAiOverride(next.rag)) {
+            const nextChat = chatAi(next);
+            if (!hasChatAiOverride(prev.rag) || JSON.stringify(nextChat) !== JSON.stringify(chatAi(prev))) {
+              const res = await testAiConnection(ctx, nextChat, { base: next.rag.chat });
+              if (!res.ok) return reply.code(400).send({ error: `Chat model: ${res.message}`, step: 'rag-chat', canForce: true });
+            }
           }
         }
 
@@ -181,11 +183,19 @@ export const settingsRoutes =
 
     app.post(
       '/api/settings/test-rag-chat',
-      { config: { auth: 'session' }, schema: { body: z.object({ rag: z.record(z.string(), z.unknown()) }) } },
+      { config: { auth: 'session' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } },
+      async (req) => testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, { base: ctx.cfg.rag.chat }),
+    );
+
+    app.post(
+      '/api/settings/rag-chat-models',
+      { config: { auth: 'session' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } },
       async (req) => {
-        const patch = withoutMaskedSecrets(req.body.rag) as DeepPartial<AppConfig['rag']>;
-        const rag = configSchema.shape.rag.parse(deepMerge(structuredClone(ctx.cfg.rag), patch));
-        return testAiConnection(ctx, chatAi({ ...ctx.cfg, rag }));
+        const res = await testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, {
+          modelsOnly: true,
+          base: ctx.cfg.rag.chat,
+        });
+        return { models: (res.details?.models as string[] | undefined) ?? [], error: res.ok ? undefined : res.message };
       },
     );
 

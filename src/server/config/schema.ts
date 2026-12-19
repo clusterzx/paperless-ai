@@ -37,8 +37,6 @@ function isJsonObjectOrEmpty(value: string): boolean {
   }
 }
 const bool = (def: boolean) => z.boolean().default(def);
-/** Optional whole number; null = inherit the value from the AI settings. */
-const optionalInt = (min: number, max: number) => z.coerce.number().int().min(min).max(max).nullable().default(null);
 const tagList = z
   .array(z.string().trim().min(1).max(128))
   .default([])
@@ -168,8 +166,55 @@ export const AI_PROVIDERS = ['openai', 'anthropic', 'ollama', 'custom', 'azure']
 /** Thinking of Ollama models: auto = the model's default, levels for models such as gpt-oss. */
 export const OLLAMA_THINK = ['auto', 'off', 'on', 'low', 'medium', 'high'] as const;
 export const EMBEDDING_PROVIDERS = ['local', 'openai', 'ollama', 'custom', 'azure', 'none'] as const;
-/** AI provider of the "Ask your archive" chat: empty = the one in the AI settings. */
-export const RAG_CHAT_PROVIDERS = ['', ...AI_PROVIDERS] as const;
+
+/** Schema shared by the primary AI provider (`ai`) and the optional separate chat provider (`rag.chat`). */
+export const aiSchema = z
+  .object({
+    provider: z.enum(AI_PROVIDERS).default('openai'),
+    openai: z.object({ apiKey: str(), model: str(DEFAULT_OPENAI_MODEL) }).prefault({}),
+    /** Claude via Anthropic's Messages API. baseUrl: empty = api.anthropic.com (or a gateway/proxy). */
+    anthropic: z.object({ apiKey: str(), model: str(DEFAULT_ANTHROPIC_MODEL), baseUrl: str() }).prefault({}),
+    ollama: z
+      .object({
+        url: str(DEFAULT_OLLAMA_URL),
+        model: str(DEFAULT_OLLAMA_MODEL),
+        keepAlive: str(),
+        /**
+         * num_ctx sent with every request. Ollama reloads the model whenever num_ctx changes, so a
+         * fixed size keeps it loaded. 0 = sized per request (in powers of two).
+         */
+        contextSize: z.coerce
+          .number()
+          .int()
+          .min(0)
+          .max(1_048_576)
+          .refine((v) => v === 0 || v >= 2048, 'Use 0 (automatic) or at least 2048 tokens')
+          .default(DEFAULT_OLLAMA_CONTEXT),
+        think: z.enum(OLLAMA_THINK).default('auto'),
+        /** Unload the model from memory as soon as the processing queue is empty. */
+        unloadWhenIdle: bool(false),
+      })
+      .prefault({}),
+    custom: z
+      .object({
+        baseUrl: str(),
+        apiKey: str(),
+        model: str(),
+        /** JSON object merged into every chat request, e.g. {"chat_template_kwargs": {"enable_thinking": false}}. */
+        extraBody: z.string().trim().default('').refine(isJsonObjectOrEmpty, 'Must be a JSON object, e.g. {"top_k": 20}'),
+      })
+      .prefault({}),
+    azure: z
+      .object({ endpoint: str(), apiKey: str(), deployment: str(), apiVersion: str(DEFAULT_AZURE_API_VERSION) })
+      .prefault({}),
+    /** Context window of the model in tokens. */
+    tokenLimit: z.coerce.number().int().min(1024).max(10_000_000).default(128_000),
+    /** Tokens reserved for the model's answer. */
+    responseTokens: z.coerce.number().int().min(100).max(200_000).default(1000),
+    temperature: z.coerce.number().min(0).max(2).default(0.2),
+    timeoutSeconds: z.coerce.number().int().min(10).max(3600).default(300),
+  })
+  .prefault({});
 
 export const configSchema = z.object({
   version: z.literal(1).default(1),
@@ -342,53 +387,7 @@ export const configSchema = z.object({
       failedRetentionDays: z.coerce.number().int().min(1).max(3650).default(365),
     })
     .prefault({}),
-  ai: z
-    .object({
-      provider: z.enum(AI_PROVIDERS).default('openai'),
-      openai: z.object({ apiKey: str(), model: str(DEFAULT_OPENAI_MODEL) }).prefault({}),
-      /** Claude via Anthropic's Messages API. baseUrl: empty = api.anthropic.com (or a gateway/proxy). */
-      anthropic: z.object({ apiKey: str(), model: str(DEFAULT_ANTHROPIC_MODEL), baseUrl: str() }).prefault({}),
-      ollama: z
-        .object({
-          url: str(DEFAULT_OLLAMA_URL),
-          model: str(DEFAULT_OLLAMA_MODEL),
-          keepAlive: str(),
-          /**
-           * num_ctx sent with every request. Ollama reloads the model whenever num_ctx changes, so a
-           * fixed size keeps it loaded. 0 = sized per request (in powers of two).
-           */
-          contextSize: z.coerce
-            .number()
-            .int()
-            .min(0)
-            .max(1_048_576)
-            .refine((v) => v === 0 || v >= 2048, 'Use 0 (automatic) or at least 2048 tokens')
-            .default(DEFAULT_OLLAMA_CONTEXT),
-          think: z.enum(OLLAMA_THINK).default('auto'),
-          /** Unload the model from memory as soon as the processing queue is empty. */
-          unloadWhenIdle: bool(false),
-        })
-        .prefault({}),
-      custom: z
-        .object({
-          baseUrl: str(),
-          apiKey: str(),
-          model: str(),
-          /** JSON object merged into every chat request, e.g. {"chat_template_kwargs": {"enable_thinking": false}}. */
-          extraBody: z.string().trim().default('').refine(isJsonObjectOrEmpty, 'Must be a JSON object, e.g. {"top_k": 20}'),
-        })
-        .prefault({}),
-      azure: z
-        .object({ endpoint: str(), apiKey: str(), deployment: str(), apiVersion: str(DEFAULT_AZURE_API_VERSION) })
-        .prefault({}),
-      /** Context window of the model in tokens. */
-      tokenLimit: z.coerce.number().int().min(1024).max(10_000_000).default(128_000),
-      /** Tokens reserved for the model's answer. */
-      responseTokens: z.coerce.number().int().min(100).max(200_000).default(1000),
-      temperature: z.coerce.number().min(0).max(2).default(0.2),
-      timeoutSeconds: z.coerce.number().int().min(10).max(3600).default(300),
-    })
-    .prefault({}),
+  ai: aiSchema,
   processing: z
     .object({
       /** Scan Paperless automatically on the schedule below. */
@@ -472,17 +471,10 @@ export const configSchema = z.object({
       documentPrompt: z.string().max(1000).default(''),
       /**
        * Separate AI provider for the "Ask your archive" chat (answers and smart search terms), #1141.
-       * Empty fields fall back to the AI settings; empty provider = the provider of the AI settings.
+       * When enabled, `rag.chat` is used exclusively (nothing is inherited from `ai`).
        */
-      chatProvider: z.enum(RAG_CHAT_PROVIDERS).default(''),
-      chatBaseUrl: str(),
-      chatApiKey: str(),
-      chatModel: str(),
-      /** Model limits of the chat provider; null = the value from the AI settings. */
-      chatTokenLimit: optionalInt(1024, 10_000_000),
-      chatResponseTokens: optionalInt(100, 200_000),
-      chatTemperature: z.coerce.number().min(0).max(2).nullable().default(null),
-      chatTimeoutSeconds: optionalInt(10, 3600),
+      chatLlmEnabled: bool(false),
+      chat: aiSchema,
       /** Keep the index in sync automatically. */
       autoSync: bool(true),
       /** Let the AI extract search keywords/synonyms/translations from each question. */
@@ -637,7 +629,6 @@ export type PromptWizardAnswers = z.output<typeof promptWizardSchema>;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 export type OllamaThink = (typeof OLLAMA_THINK)[number];
 export type EmbeddingProvider = (typeof EMBEDDING_PROVIDERS)[number];
-export type RagChatProvider = (typeof RAG_CHAT_PROVIDERS)[number];
 
 export type DeepPartial<T> = T extends (infer U)[] ? U[] : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
 
@@ -656,7 +647,10 @@ export const SECRET_PATHS = [
   'archive.builtin.mailOAuth.google.clientSecret',
   'ocr.vision.apiKey',
   'rag.embeddingApiKey',
-  'rag.chatApiKey',
+  'rag.chat.openai.apiKey',
+  'rag.chat.anthropic.apiKey',
+  'rag.chat.custom.apiKey',
+  'rag.chat.azure.apiKey',
   'backup.password',
 ] as const;
 
