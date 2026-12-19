@@ -29,6 +29,8 @@ An index built before this existed keeps working unchanged after an update. If i
 
 Memory: the vector index keeps one byte per dimension and passage in RAM (a document has about one passage per 1,000 characters) – e.g. 100,000 passages need ≈ 40 MB with the local model (384 dimensions) and ≈ 155 MB with `text-embedding-3-small` (1,536 dimensions).
 
+**A model of its own for the chat:** the background document processing uses the AI provider and model from *Settings → AI provider*. *Settings → Ask your archive* has an optional *Separate AI provider for the chat*: provider, model, base URL and API key (`RAG_CHAT_AI_PROVIDER`, `RAG_CHAT_MODEL`, `RAG_CHAT_BASE_URL`, `RAG_CHAT_API_KEY`). They apply to the answers and to the smart search terms. The context window, answer tokens, temperature and timeout of the chat can be set there too (`RAG_CHAT_TOKEN_LIMIT`, `RAG_CHAT_RESPONSE_TOKENS`, `RAG_CHAT_TEMPERATURE`, `RAG_CHAT_TIMEOUT_SECONDS`); fields left empty use the AI settings. With Ollama as chat provider, the context window sets `num_ctx`. So a fast, inexpensive model can process the documents while a stronger reasoning model answers the questions.
+
 **Smart search terms** (on by default, `RAG_QUERY_EXPANSION=false` to disable): before searching, the AI adds a few search terms to the question – synonyms, names and translations into the language of your archive. This costs one short extra AI call per question and noticeably improves the hit rate, especially when you ask in a different language than your documents are written in.
 
 Retrieval quality, measured with `npx tsx e2e/rag-eval/run.ts` (49 German/English documents, 27 questions in both languages; “hit@k” = the right document is among the first k sources the AI sees):
