@@ -496,6 +496,7 @@ export const documentRoutes =
         },
       },
       async (req, reply) => {
+        ctx.chatLlm(); // fail fast (before streaming) if the chat AI provider is not configured
         await sendEventStream<ChatStreamEvent>(req, reply, (signal) => documentChat(ctx, req.params.id, req.body.message, req.body.history, signal, req.access!));
       },
     );
@@ -529,6 +530,7 @@ export const documentRoutes =
       '/chat/message',
       { schema: { hide: true, body: z.object({ documentId: z.coerce.number().int().positive(), message: z.string().min(1).max(20_000) }) } },
       async (req, reply) => {
+        ctx.chatLlm(); // fail fast (before streaming) if the chat AI provider is not configured
         const key = historyKey(req.body.documentId, who(req.principal));
         const entry = legacyHistory.get(key) ?? { turns: [], at: Date.now() };
         let answer = '';

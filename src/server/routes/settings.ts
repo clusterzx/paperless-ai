@@ -20,6 +20,7 @@ import { sharedOllamaContext, testVision } from '../ocr/vision.js';
 import { OCR_QUALITY_PRESETS } from '../../shared/ocr.js';
 import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
+import { chatAi, hasChatAiOverride } from '../ai/factory.js';
 import { storedPaperlessToken, testAiConnection, testPaperlessConnection, withoutMaskedSecrets } from './connectionTests.js';
 import { describeOidcError, discover, oidcUsable, passwordLoginAllowed } from '../oidc.js';
 
@@ -131,6 +132,14 @@ export const settingsRoutes =
             const res = await testAiConnection(ctx, next.ai);
             if (!res.ok) return reply.code(400).send({ error: res.message, step: 'ai', canForce: true });
           }
+          // A separate provider/model for the chat (#1141) is checked as well when enabled and changed.
+          if (hasChatAiOverride(next.rag)) {
+            const nextChat = chatAi(next);
+            if (!hasChatAiOverride(prev.rag) || JSON.stringify(nextChat) !== JSON.stringify(chatAi(prev))) {
+              const res = await testAiConnection(ctx, nextChat, { base: next.rag.chat });
+              if (!res.ok) return reply.code(400).send({ error: `Chat model: ${res.message}`, step: 'rag-chat', canForce: true });
+            }
+          }
         }
 
         ctx.config.update(patch);
@@ -170,6 +179,24 @@ export const settingsRoutes =
       '/api/settings/test-ai',
       { config: { auth: 'session' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } },
       async (req) => testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>),
+    );
+
+    app.post(
+      '/api/settings/test-rag-chat',
+      { config: { auth: 'session' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } },
+      async (req) => testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, { base: ctx.cfg.rag.chat }),
+    );
+
+    app.post(
+      '/api/settings/rag-chat-models',
+      { config: { auth: 'session' }, schema: { body: z.object({ ai: z.record(z.string(), z.unknown()) }) } },
+      async (req) => {
+        const res = await testAiConnection(ctx, req.body.ai as DeepPartial<AppConfig['ai']>, {
+          modelsOnly: true,
+          base: ctx.cfg.rag.chat,
+        });
+        return { models: (res.details?.models as string[] | undefined) ?? [], error: res.ok ? undefined : res.message };
+      },
     );
 
     app.post(
