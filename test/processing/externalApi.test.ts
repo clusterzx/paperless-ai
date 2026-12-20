@@ -13,6 +13,16 @@ describe('runTransform', () => {
     expect(await runTransform('return undefined', data)).toBeUndefined();
   });
 
+  it('runs a body that starts with a helper function, and a function with a semicolon after it', async () => {
+    expect(await runTransform('function names(d) { return d.items.map((i) => i.name) }\nreturn names(data).join(", ")', data)).toBe('ACME, Globex');
+    expect(await runTransform('(d) => d.items.length;', data)).toBe(2);
+    expect(await runTransform('d => d.items[1];  ;\n', data)).toEqual({ name: 'Globex' });
+    // An expression that is no function is a body (without return: nothing).
+    expect(await runTransform('data.items.length', data)).toBeUndefined();
+    // A real syntax error is reported as it is.
+    await expect(runTransform('return (', data)).rejects.toThrow(/Transform failed/);
+  });
+
   it('stops endless transforms – synchronous and asynchronous – without blocking the server', async () => {
     let ticks = 0;
     const timer = setInterval(() => ticks++, 20);

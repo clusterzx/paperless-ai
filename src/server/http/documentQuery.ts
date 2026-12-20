@@ -112,6 +112,7 @@ export function toRow(d: ArchiveDocument, states: DocumentsRepo, snippet?: strin
     library_id: d.library_id ?? null,
     custom_fields: d.custom_fields ?? [],
     status: (states.get(d.id)?.status as DocumentRow['status']) ?? null,
+    note_count: Array.isArray(d.notes) ? d.notes.length : 0,
     original_sha256: sums?.original ?? null,
     archive_sha256: sums?.archive ?? null,
     sha256: (sums?.file !== undefined ? sums.file : (sums?.archive ?? sums?.original)) ?? null,

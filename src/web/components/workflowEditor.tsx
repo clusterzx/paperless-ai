@@ -1,27 +1,35 @@
 /**
- * Editor of a workflow: When (trigger) / If (conditions, nested groups) / Then (actions), dry run
- * against a document, and the run log (docs/standalone/workflows.md §10).
+ * Editor of a workflow: When (trigger) / If (conditions, nested groups) / Then (actions) as a list,
+ * or the canvas of a graph (workflowCanvas.tsx); dry run against a document, and the run log
+ * (docs/standalone/workflows.md §10).
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, FlaskConical, ListTree, Play, Plus, RotateCcw, Trash2, Undo2, X } from 'lucide-react';
-import type { LibraryCandidates, LibraryInfo, LibraryPrompt, PromptLibrary, UserInfo, GroupInfo } from '@shared/api';
-import { EVENT_KINDS } from '@shared/api';
-import type { PromptRulesInfo } from '@shared/promptRules';
-import { emptyOverrides } from '@shared/promptRules';
 import {
-  INTAKE_CHANNELS,
-  isGroup,
-  TEMPLATE_FIELDS,
+  ArrowDown,
+  ArrowUp,
+  FlaskConical,
+  LayoutList,
+  Play,
+  Plus,
+  RotateCcw,
+  Trash2,
+  Undo2,
+  Workflow as WorkflowIcon,
+  X,
+} from 'lucide-react';
+import type { LibraryInfo, PromptLibrary } from '@shared/api';
+import type { PromptRulesInfo } from '@shared/promptRules';
+import {
+  graphToList,
+  listToGraph,
+  IRREVERSIBLE_ACTIONS,
+  workflowActions,
   type Action,
   type ActionType,
-  type Condition,
-  type ConditionGroup,
-  type ConditionType,
   type DryRunResult,
   type RunStep,
-  type Trigger,
-  type TriggerType,
   type Workflow,
+  type WorkflowCredential,
   type WorkflowDefinition,
   type WorkflowRun,
 } from '@shared/workflows';
@@ -35,17 +43,14 @@ import {
   IconButton,
   Input,
   Modal,
-  NumberInput,
   Select,
   Skeleton,
   Switch,
-  TagInput,
-  Textarea,
   useConfirm,
   useToast,
 } from './ui';
 import { DocumentPicker } from './DocumentPicker';
-import { OverridesForm } from './promptRules';
+import { emptyGraph, WorkflowCanvas, type CanvasRun } from './workflowCanvas';
 import { del, errorMessage, get, post, put } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { cn, formatDate, timeAgo } from '../lib/format';
@@ -54,824 +59,19 @@ import { useSession } from '../lib/session';
 import { t } from '../lib/i18n';
 import { statusLabel } from '../lib/labels';
 
-export const TRIGGER_LABELS: Record<TriggerType, string> = {
-  'document.added': t('A document was added'),
-  'analysis.before': t('Before the AI analysis'),
-  'document.processed': t('After the AI analysis'),
-  'document.updated': t('A document was changed'),
-  'document.version_added': t('A new version was added'),
-  schedule: t('On a schedule'),
-  'date.reached': t('A date is reached'),
-  manual: t('Only when started by hand'),
-};
+import {
+  ACTION_LABELS,
+  ActionEditor,
+  GroupEditor,
+  TriggerEditor,
+  TRIGGER_LABELS,
+  triggerSummary,
+  newAction,
+  useDirectory,
+  type EditorData,
+} from './workflowForms';
 
-const CONDITION_LABELS: Record<ConditionType, string> = {
-  tags: t('Tags'),
-  correspondent: t('Correspondent'),
-  document_type: t('Document type'),
-  storage_path: t('Storage path'),
-  owner: t('Owner'),
-  custom_field: t('Custom field'),
-  library: t('Library'),
-  channel: t('Arrived by'),
-  mail_from: t('Mail sender'),
-  mail_subject: t('Mail subject'),
-  folder_path: t('Folder'),
-  filename: t('File name'),
-  mime_type: t('File type'),
-  page_count: t('Number of pages'),
-  text: t('Text of the document'),
-  created: t('Document date'),
-  added_within: t('Added recently'),
-  processed: t('Analysed by the AI'),
-  analysis_failed: t('Analysis failed'),
-  ai_question: t('Ask the AI'),
-};
-
-const ACTION_LABELS: Record<ActionType, string> = {
-  set_title: t('Set the title'),
-  add_tags: t('Add tags'),
-  remove_tags: t('Remove tags'),
-  set_correspondent: t('Set the correspondent'),
-  set_document_type: t('Set the document type'),
-  set_storage_path: t('Set the storage path'),
-  set_custom_field: t('Set a custom field'),
-  assign_asn: t('Assign the next ASN'),
-  set_owner: t('Set the owner'),
-  move_to_library: t('Move to a library'),
-  analyze: t('Analyse with a prompt'),
-  skip_analysis: t('Skip the AI analysis'),
-  run_ocr: t('Read with OCR'),
-  ai_extract: t('Ask the AI for a value'),
-  add_calendar_event: t('Add a calendar date'),
-  notify_email: t('Send an e-mail'),
-  notify_webhook: t('Call a webhook'),
-  notify_inapp: t('Notify in the app'),
-  move_to_trash: t('Move to the trash'),
-};
-
-const UPDATE_FIELDS = [
-  'title',
-  'tags',
-  'correspondent',
-  'document_type',
-  'created',
-  'custom_fields',
-  'archive_serial_number',
-  'library_id',
-  'version',
-];
-
-export function triggerSummary(trigger: Trigger): string {
-  switch (trigger.type) {
-    case 'document.added':
-      return trigger.channels?.length
-        ? `${TRIGGER_LABELS[trigger.type]} (${trigger.channels.join(', ')})`
-        : TRIGGER_LABELS[trigger.type];
-    case 'document.updated':
-      return trigger.fields?.length
-        ? `${TRIGGER_LABELS[trigger.type]} (${trigger.fields.join(', ')})`
-        : TRIGGER_LABELS[trigger.type];
-    case 'schedule':
-      return `${TRIGGER_LABELS.schedule} (${trigger.cron})`;
-    case 'date.reached':
-      return t('{date} {offset} days', {
-        date:
-          trigger.source === 'created'
-            ? t('Document date')
-            : trigger.source === 'calendar'
-              ? t('Calendar date')
-              : t('“{field}”', { field: trigger.field ?? '' }),
-        offset: `${trigger.offsetDays >= 0 ? '+' : ''}${trigger.offsetDays}`,
-      });
-    default:
-      return TRIGGER_LABELS[trigger.type];
-  }
-}
-
-function newCondition(type: ConditionType): Condition {
-  switch (type) {
-    case 'tags':
-      return { type, mode: 'any', names: [] };
-    case 'custom_field':
-      return { type, name: '', op: 'set' };
-    case 'library':
-      return { type, ids: [] };
-    case 'channel':
-      return { type, channels: [] };
-    case 'mail_from':
-    case 'mail_subject':
-    case 'folder_path':
-      return { type, contains: '' };
-    case 'filename':
-      return { type, pattern: '*.pdf' };
-    case 'mime_type':
-      return { type, types: ['application/pdf'] };
-    case 'page_count':
-      return { type, min: 1 };
-    case 'text':
-      return { type, contains: '' };
-    case 'created':
-      return { type };
-    case 'added_within':
-      return { type, days: 7 };
-    case 'processed':
-    case 'analysis_failed':
-      return { type, value: true };
-    case 'ai_question':
-      return { type, question: '', expect: true };
-    default:
-      return { type, names: [] } as Condition;
-  }
-}
-
-function newAction(type: ActionType): Action {
-  switch (type) {
-    case 'set_title':
-      return { type, template: '{correspondent} – {document_type} {created}' };
-    case 'add_tags':
-    case 'remove_tags':
-      return { type, names: [] };
-    case 'set_correspondent':
-    case 'set_document_type':
-    case 'set_storage_path':
-      return { type, name: null };
-    case 'set_custom_field':
-      return { type, name: '', value: '' };
-    case 'set_owner':
-      return { type, username: null };
-    case 'move_to_library':
-      return { type, libraryId: 0 };
-    case 'analyze':
-      return { type, prompt: null, overrides: emptyOverrides() };
-    case 'ai_extract':
-      return { type, question: '', field: '' };
-    case 'add_calendar_event':
-      return { type, source: 'created', offsetDays: 14, title: t('Follow up: {title}'), kind: 'deadline' };
-    case 'notify_email':
-      return { type, to: [], users: [], groups: [], subject: '{title}', body: t('A workflow found this document.') };
-    case 'notify_webhook':
-      return { type, url: 'https://', preset: 'generic' };
-    case 'notify_inapp':
-      return { type, users: [], groups: [], title: '{title}', body: '' };
-    case 'move_to_trash':
-      return { type, confirm: false };
-    default:
-      return { type } as Action;
-  }
-}
-
-/** Users and groups for notifications: admins see all, owners the candidates of their library. */
-function useDirectory(libraryId: number | null, admin: boolean) {
-  return useAsync<LibraryCandidates>(
-    async (signal) => {
-      if (admin) {
-        const [users, groups] = await Promise.all([
-          get<UserInfo[]>('/api/users', signal),
-          get<GroupInfo[]>('/api/groups', signal),
-        ]);
-        return {
-          users: users
-            .filter((u) => !u.disabled)
-            .map((u) => ({ id: u.id, name: u.displayName ? `${u.displayName} (${u.username})` : u.username })),
-          groups: groups.map((g) => ({ id: g.id, name: g.name })),
-        };
-      }
-      if (libraryId === null) return { users: [], groups: [] };
-      return get<LibraryCandidates>(`/api/libraries/${libraryId}/candidates`, signal);
-    },
-    [libraryId, admin],
-  );
-}
-
-function Chips<T extends string>({
-  options,
-  value,
-  onChange,
-  labels,
-}: {
-  options: readonly T[];
-  value: T[];
-  onChange: (v: T[]) => void;
-  labels?: Partial<Record<T, string>>;
-}) {
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {options.map((o) => {
-        const on = value.includes(o);
-        return (
-          <button
-            key={o}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChange(on ? value.filter((v) => v !== o) : [...value, o])}
-            className={cn(
-              'rounded-full border px-2.5 py-0.5 text-xs transition',
-              on ? 'border-accent bg-accent-soft text-fg' : 'border-border text-muted hover:text-fg',
-            )}
-          >
-            {labels?.[o] ?? o}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function IdPicker({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: { id: number; name: string }[];
-  value: number[];
-  onChange: (v: number[]) => void;
-}) {
-  return (
-    <Field label={label}>
-      <div className="flex flex-wrap gap-1.5">
-        {options.length === 0 && <span className="text-xs text-faint">–</span>}
-        {options.map((o) => {
-          const on = value.includes(o.id);
-          return (
-            <button
-              key={o.id}
-              type="button"
-              aria-pressed={on}
-              onClick={() => onChange(on ? value.filter((v) => v !== o.id) : [...value, o.id])}
-              className={cn(
-                'rounded-full border px-2.5 py-0.5 text-xs transition',
-                on ? 'border-accent bg-accent-soft text-fg' : 'border-border text-muted hover:text-fg',
-              )}
-            >
-              {o.name}
-            </button>
-          );
-        })}
-      </div>
-    </Field>
-  );
-}
-
-interface EditorData {
-  libraries: LibraryInfo[];
-  prompts: LibraryPrompt[];
-  ruleInfo: PromptRulesInfo | null;
-  directory: LibraryCandidates;
-}
-
-// ---------------------------------------------------------------- conditions
-
-function ConditionEditor({ c, onChange, data }: { c: Condition; onChange: (c: Condition) => void; data: EditorData }) {
-  const meta = useMetadata();
-  const names = (list: string[], suggestions: string[], placeholder?: string) => (
-    <TagInput
-      value={list}
-      onChange={(v) => onChange({ ...c, names: v } as Condition)}
-      suggestions={suggestions}
-      placeholder={placeholder}
-    />
-  );
-  switch (c.type) {
-    case 'tags':
-      return (
-        <div className="grid gap-2 sm:grid-cols-[9rem_1fr]">
-          <Select
-            aria-label={t('Tag condition')}
-            value={c.mode}
-            onChange={(e) => onChange({ ...c, mode: e.target.value as 'any' })}
-          >
-            <option value="any">{t('any of')}</option>
-            <option value="all">{t('all of')}</option>
-            <option value="none">{t('none of')}</option>
-          </Select>
-          {names(
-            c.names,
-            meta.tags.map((tag) => tag.name),
-          )}
-        </div>
-      );
-    case 'correspondent':
-      return names(
-        c.names,
-        meta.correspondents.map((item) => item.name),
-        t('is one of …'),
-      );
-    case 'document_type':
-      return names(
-        c.names,
-        meta.documentTypes.map((item) => item.name),
-        t('is one of …'),
-      );
-    case 'storage_path':
-      return names(c.names, data.ruleInfo?.storagePaths ?? []);
-    case 'owner':
-      return names(c.names, data.ruleInfo?.owners ?? []);
-    case 'custom_field':
-      return (
-        <div className="grid gap-2 sm:grid-cols-[1fr_8rem_1fr]">
-          <Input
-            aria-label={t('Field')}
-            list="wf-custom-fields"
-            value={c.name}
-            placeholder={t('Field')}
-            onChange={(e) => onChange({ ...c, name: e.target.value })}
-          />
-          <Select aria-label={t('Comparison')} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as 'set' })}>
-            <option value="set">{t('is set')}</option>
-            <option value="equals">{t('equals')}</option>
-            <option value="gte">≥</option>
-            <option value="lte">≤</option>
-          </Select>
-          {c.op !== 'set' && (
-            <Input aria-label={t('Value')} value={c.value ?? ''} onChange={(e) => onChange({ ...c, value: e.target.value })} />
-          )}
-        </div>
-      );
-    case 'library':
-      return (
-        <IdPicker
-          label={t('One of')}
-          options={data.libraries.map((l) => ({ id: l.id, name: l.name }))}
-          value={c.ids}
-          onChange={(ids) => onChange({ ...c, ids })}
-        />
-      );
-    case 'channel':
-      return <Chips options={INTAKE_CHANNELS} value={c.channels} onChange={(channels) => onChange({ ...c, channels })} />;
-    case 'mail_from':
-    case 'mail_subject':
-    case 'folder_path':
-      return (
-        <Input
-          aria-label={t('contains')}
-          placeholder={t('contains …')}
-          value={c.contains}
-          onChange={(e) => onChange({ ...c, contains: e.target.value })}
-        />
-      );
-    case 'filename':
-      return (
-        <Input
-          aria-label={t('Pattern')}
-          placeholder={t('e.g. scan_*.pdf')}
-          value={c.pattern}
-          onChange={(e) => onChange({ ...c, pattern: e.target.value })}
-        />
-      );
-    case 'mime_type':
-      return (
-        <TagInput
-          value={c.types}
-          onChange={(types) => onChange({ ...c, types })}
-          suggestions={[
-            'application/pdf',
-            'image/*',
-            'image/jpeg',
-            'image/png',
-            'image/tiff',
-            'text/*',
-            'text/html',
-            'message/rfc822',
-          ]}
-        />
-      );
-    case 'page_count':
-      return (
-        <div className="grid grid-cols-2 gap-2">
-          <NumberInput aria-label={t('At least')} min={0} value={c.min ?? 0} onChange={(v) => onChange({ ...c, min: v })} />
-          <NumberInput aria-label={t('At most')} min={0} value={c.max ?? 9999} onChange={(v) => onChange({ ...c, max: v })} />
-        </div>
-      );
-    case 'text':
-      return (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Input
-            aria-label={t('Text contains')}
-            placeholder={t('contains …')}
-            value={c.contains ?? ''}
-            onChange={(e) => onChange({ ...c, contains: e.target.value || undefined })}
-          />
-          <Input
-            aria-label={t('Regular expression')}
-            placeholder={t('or matches /…/ (optional)')}
-            value={c.regex ?? ''}
-            onChange={(e) => onChange({ ...c, regex: e.target.value || undefined })}
-          />
-        </div>
-      );
-    case 'created':
-      return (
-        <div className="grid grid-cols-2 gap-2">
-          <Input
-            aria-label={t('From')}
-            type="date"
-            value={c.from ?? ''}
-            onChange={(e) => onChange({ ...c, from: e.target.value || undefined })}
-          />
-          <Input
-            aria-label={t('To')}
-            type="date"
-            value={c.to ?? ''}
-            onChange={(e) => onChange({ ...c, to: e.target.value || undefined })}
-          />
-        </div>
-      );
-    case 'added_within':
-      return <NumberInput aria-label={t('Days')} min={0} value={c.days} onChange={(days) => onChange({ ...c, days })} />;
-    case 'processed':
-    case 'analysis_failed':
-      return (
-        <Select
-          aria-label={CONDITION_LABELS[c.type]}
-          value={c.value ? 'yes' : 'no'}
-          onChange={(e) => onChange({ ...c, value: e.target.value === 'yes' })}
-        >
-          <option value="yes">{t('yes')}</option>
-          <option value="no">{t('no')}</option>
-        </Select>
-      );
-    case 'ai_question':
-      return (
-        <div className="grid gap-2 sm:grid-cols-[1fr_8rem]">
-          <Textarea
-            aria-label={t('Question')}
-            rows={2}
-            placeholder={t('e.g. Is this an invoice above 500 €?')}
-            value={c.question}
-            onChange={(e) => onChange({ ...c, question: e.target.value })}
-          />
-          <Select
-            aria-label={t('Expected answer')}
-            value={c.expect ? 'yes' : 'no'}
-            onChange={(e) => onChange({ ...c, expect: e.target.value === 'yes' })}
-          >
-            <option value="yes">{t('answer: yes')}</option>
-            <option value="no">{t('answer: no')}</option>
-          </Select>
-        </div>
-      );
-  }
-}
-
-function GroupEditor({
-  group,
-  onChange,
-  onRemove,
-  data,
-  depth = 0,
-}: {
-  group: ConditionGroup;
-  onChange: (g: ConditionGroup) => void;
-  onRemove?: () => void;
-  data: EditorData;
-  depth?: number;
-}) {
-  const [adding, setAdding] = useState<ConditionType>('tags');
-  const set = (i: number, item: Condition | ConditionGroup) =>
-    onChange({ ...group, items: group.items.map((x, j) => (j === i ? item : x)) });
-  const remove = (i: number) => onChange({ ...group, items: group.items.filter((_, j) => j !== i) });
-  return (
-    <div className={cn('space-y-2', depth > 0 && 'rounded-xl border border-dashed border-border p-3')}>
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="text-muted">{depth > 0 ? t('Group:') : t('Documents where')}</span>
-        <Select
-          aria-label={t('Combine conditions')}
-          className="w-56"
-          value={group.op}
-          onChange={(e) => onChange({ ...group, op: e.target.value as 'all' })}
-        >
-          <option value="all">{t('all of these match')}</option>
-          <option value="any">{t('any of these matches')}</option>
-        </Select>
-        {onRemove && (
-          <IconButton label={t('Remove group')} onClick={onRemove}>
-            <X className="size-4" />
-          </IconButton>
-        )}
-      </div>
-      {group.items.length === 0 && <p className="text-xs text-faint">{t('No condition: every document.')}</p>}
-      {group.items.map((item, i) =>
-        isGroup(item) ? (
-          <GroupEditor
-            key={i}
-            group={item}
-            depth={depth + 1}
-            data={data}
-            onChange={(g) => set(i, g)}
-            onRemove={() => remove(i)}
-          />
-        ) : (
-          <div key={i} className="rounded-xl bg-surface-2 p-2.5 ring-1 ring-border">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-fg">{CONDITION_LABELS[item.type]}</span>
-              <IconButton label={t('Remove condition {name}', { name: CONDITION_LABELS[item.type] })} onClick={() => remove(i)}>
-                <X className="size-3.5" />
-              </IconButton>
-            </div>
-            <ConditionEditor c={item} data={data} onChange={(c) => set(i, c)} />
-          </div>
-        ),
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Select
-          aria-label={t('Condition to add')}
-          className="w-48"
-          value={adding}
-          onChange={(e) => setAdding(e.target.value as ConditionType)}
-        >
-          {(Object.keys(CONDITION_LABELS) as ConditionType[]).map((type) => (
-            <option key={type} value={type}>
-              {CONDITION_LABELS[type]}
-            </option>
-          ))}
-        </Select>
-        <Button
-          size="sm"
-          icon={<Plus className="size-3.5" />}
-          onClick={() => onChange({ ...group, items: [...group.items, newCondition(adding)] })}
-        >
-          {t('Add condition')}
-        </Button>
-        {depth < 2 && (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<ListTree className="size-3.5" />}
-            onClick={() => onChange({ ...group, items: [...group.items, { op: group.op === 'all' ? 'any' : 'all', items: [] }] })}
-          >
-            {t('Add group')}
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------- actions
-
-function ActionEditor({
-  a,
-  onChange,
-  data,
-  wf,
-}: {
-  a: Action;
-  onChange: (a: Action) => void;
-  data: EditorData;
-  wf: WorkflowDefinition;
-}) {
-  const meta = useMetadata();
-  const template = (value: string, set: (v: string) => void, label: string) => (
-    <Field
-      label={label}
-      hint={t('Placeholders: {list}', { list: `${TEMPLATE_FIELDS.map((f) => `{${f}}`).join(' ')} {field:Name}` })}
-    >
-      <Input value={value} onChange={(e) => set(e.target.value)} />
-    </Field>
-  );
-  switch (a.type) {
-    case 'set_title':
-      return template(a.template, (template) => onChange({ ...a, template }), t('Title'));
-    case 'add_tags':
-    case 'remove_tags':
-      return (
-        <TagInput
-          value={a.names}
-          onChange={(names) => onChange({ ...a, names })}
-          suggestions={meta.tags.map((tag) => tag.name)}
-        />
-      );
-    case 'set_correspondent':
-    case 'set_document_type':
-    case 'set_storage_path': {
-      const suggestions =
-        a.type === 'set_correspondent'
-          ? meta.correspondents.map((c) => c.name)
-          : a.type === 'set_document_type'
-            ? meta.documentTypes.map((c) => c.name)
-            : (data.ruleInfo?.storagePaths ?? []);
-      return (
-        <>
-          <Input
-            list={`wf-${a.type}`}
-            aria-label={t('Name')}
-            placeholder={t('Empty: remove it')}
-            value={a.name ?? ''}
-            onChange={(e) => onChange({ ...a, name: e.target.value || null })}
-          />
-          <datalist id={`wf-${a.type}`}>
-            {suggestions.map((s) => (
-              <option key={s} value={s} />
-            ))}
-          </datalist>
-        </>
-      );
-    }
-    case 'set_custom_field':
-      return (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Input
-            aria-label={t('Field')}
-            list="wf-custom-fields"
-            placeholder={t('Field')}
-            value={a.name}
-            onChange={(e) => onChange({ ...a, name: e.target.value })}
-          />
-          <Input
-            aria-label={t('Value')}
-            placeholder={t('Value or {placeholder}')}
-            value={a.value}
-            onChange={(e) => onChange({ ...a, value: e.target.value })}
-          />
-        </div>
-      );
-    case 'set_owner':
-      return (
-        <Input
-          aria-label={t('User name')}
-          placeholder={t('Empty: no owner')}
-          value={a.username ?? ''}
-          onChange={(e) => onChange({ ...a, username: e.target.value || null })}
-        />
-      );
-    case 'move_to_library':
-      return (
-        <Select
-          aria-label={t('Target library')}
-          value={a.libraryId || ''}
-          onChange={(e) => onChange({ ...a, libraryId: Number(e.target.value) })}
-        >
-          <option value="">{t('Choose a library')}</option>
-          {data.libraries
-            .filter((l) => l.id !== wf.libraryId)
-            .map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-        </Select>
-      );
-    case 'analyze':
-      return (
-        <div className="space-y-3">
-          <Field label={t('Prompt')}>
-            <Select
-              value={a.prompt === null ? '' : String(a.prompt)}
-              onChange={(e) => onChange({ ...a, prompt: e.target.value ? Number(e.target.value) : null })}
-            >
-              <option value="">{t('The system prompt')}</option>
-              {data.prompts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <details className="rounded-lg border border-border p-3">
-            <summary className="cursor-pointer text-sm text-muted">{t('Settings for these documents')}</summary>
-            <div className="mt-3 space-y-4">
-              <OverridesForm
-                overrides={a.overrides}
-                onChange={(patch) => onChange({ ...a, overrides: { ...a.overrides, ...patch } })}
-                info={{ customFields: data.ruleInfo?.customFields ?? [], model: data.ruleInfo?.model ?? '' }}
-              />
-            </div>
-          </details>
-        </div>
-      );
-    case 'ai_extract':
-      return (
-        <div className="grid gap-2 sm:grid-cols-[1fr_12rem]">
-          <Textarea
-            aria-label={t('Question')}
-            rows={2}
-            placeholder={t('e.g. When does the contract end?')}
-            value={a.question}
-            onChange={(e) => onChange({ ...a, question: e.target.value })}
-          />
-          <Input
-            aria-label={t('Into the custom field')}
-            list="wf-custom-fields"
-            placeholder={t('Custom field')}
-            value={a.field}
-            onChange={(e) => onChange({ ...a, field: e.target.value })}
-          />
-        </div>
-      );
-    case 'add_calendar_event':
-      return (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Select
-            aria-label={t('From the date')}
-            value={a.source}
-            onChange={(e) => onChange({ ...a, source: e.target.value as 'created' })}
-          >
-            <option value="created">{t('Document date')}</option>
-            <option value="custom_field">{t('A date field')}</option>
-          </Select>
-          {a.source === 'custom_field' && (
-            <Input
-              aria-label={t('Date field')}
-              list="wf-custom-fields"
-              value={a.field ?? ''}
-              onChange={(e) => onChange({ ...a, field: e.target.value })}
-            />
-          )}
-          <NumberInput
-            aria-label={t('Days after')}
-            value={a.offsetDays}
-            onChange={(offsetDays) => onChange({ ...a, offsetDays })}
-          />
-          <Select
-            aria-label={t('Kind')}
-            value={a.kind}
-            onChange={(e) => onChange({ ...a, kind: e.target.value as typeof a.kind })}
-          >
-            {EVENT_KINDS.map((k) => (
-              <option key={k} value={k}>
-                {k}
-              </option>
-            ))}
-          </Select>
-          <Input
-            aria-label={t('Title')}
-            className="sm:col-span-2"
-            value={a.title}
-            onChange={(e) => onChange({ ...a, title: e.target.value })}
-          />
-        </div>
-      );
-    case 'notify_email':
-    case 'notify_inapp':
-      return (
-        <div className="space-y-2">
-          <IdPicker
-            label={t('Users')}
-            options={data.directory.users}
-            value={a.users}
-            onChange={(users) => onChange({ ...a, users })}
-          />
-          <IdPicker
-            label={t('Groups')}
-            options={data.directory.groups}
-            value={a.groups}
-            onChange={(groups) => onChange({ ...a, groups })}
-          />
-          {a.type === 'notify_email' && (
-            <Field label={t('More addresses')}>
-              <TagInput value={a.to} onChange={(to) => onChange({ ...a, to })} placeholder="name@example.com" />
-            </Field>
-          )}
-          {template(
-            a.type === 'notify_email' ? a.subject : a.title,
-            (v) => onChange(a.type === 'notify_email' ? { ...a, subject: v } : { ...a, title: v }),
-            a.type === 'notify_email' ? t('Subject') : t('Title'),
-          )}
-          <Field label={t('Text')}>
-            <Textarea rows={2} value={a.body} onChange={(e) => onChange({ ...a, body: e.target.value })} />
-          </Field>
-          <p className="text-xs text-faint">{t('Only people who may read the document are notified.')}</p>
-        </div>
-      );
-    case 'notify_webhook':
-      return (
-        <div className="grid gap-2 sm:grid-cols-[1fr_9rem]">
-          <Input aria-label="URL" value={a.url} onChange={(e) => onChange({ ...a, url: e.target.value })} />
-          <Select
-            aria-label={t('Format')}
-            value={a.preset}
-            onChange={(e) => onChange({ ...a, preset: e.target.value as 'generic' })}
-          >
-            <option value="generic">JSON</option>
-            <option value="ntfy">ntfy</option>
-            <option value="gotify">Gotify</option>
-          </Select>
-          <Input
-            aria-label={t('Secret')}
-            className="sm:col-span-2"
-            placeholder={t('Secret for the signature header (optional)')}
-            value={a.secret ?? ''}
-            onChange={(e) => onChange({ ...a, secret: e.target.value || undefined })}
-          />
-        </div>
-      );
-    case 'move_to_trash':
-      return (
-        <Switch
-          checked={a.confirm}
-          onChange={(confirm) => onChange({ ...a, confirm })}
-          label={t('Yes, move matching documents to the trash')}
-          description={t('They stay in the trash for the days the library keeps them.')}
-        />
-      );
-    default:
-      return <p className="text-xs text-faint">{t('No settings.')}</p>;
-  }
-}
-
+export { TRIGGER_LABELS, triggerSummary };
 // ---------------------------------------------------------------- the editor
 
 function Column({ title, children, step }: { title: string; step: string; children: ReactNode }) {
@@ -896,15 +96,19 @@ export function blankWorkflow(libraryId: number | null): WorkflowDefinition {
     actions: [],
     stopAfterMatch: false,
     allowedLibraries: [],
+    graph: null,
   };
 }
 
 export function WorkflowEditor({
   initial,
+  template,
   onSaved,
   onDeleted,
 }: {
   initial: Workflow | null;
+  /** A new workflow from a template. */
+  template?: WorkflowDefinition | null;
   onSaved: (w: Workflow) => void;
   onDeleted: () => void;
 }) {
@@ -930,9 +134,15 @@ export function WorkflowEditor({
           actions: initial.actions,
           stopAfterMatch: initial.stopAfterMatch,
           allowedLibraries: initial.allowedLibraries,
+          graph: initial.graph ?? null,
         }
-      : blankWorkflow(null),
+      : // New workflows start on the canvas, with the trigger (or a template).
+        (template ?? { ...blankWorkflow(null), graph: emptyGraph() }),
   );
+  const [view, setView] = useState<'list' | 'canvas'>(() => (!initial || initial.graph ? 'canvas' : 'list'));
+  const [shownRun, setShownRun] = useState<CanvasRun | null>(null);
+  const [focusNode, setFocusNode] = useState<{ id: string } | null>(null);
+  const [token, setToken] = useState(initial?.trigger.type === 'webhook.incoming' ? initial.trigger.token : '');
   // Owners (not admins) create workflows of their library – the first one they own by default.
   useEffect(() => {
     if (!initial && !admin && wf.libraryId === null && ownLibraries.length)
@@ -945,33 +155,26 @@ export function WorkflowEditor({
   const [saving, setSaving] = useState(false);
   const [dry, setDry] = useState(false);
   const locked = Boolean(initial?.locked);
-  /** The caller may change (and so test changes of) this workflow. */
-  const editable = !locked && (admin || (wf.libraryId !== null && ownLibraries.some((l) => l.id === wf.libraryId)));
+  /** The caller may change (and so test changes of) this workflow: administrators only. */
+  const editable = !locked && admin;
+  const others = useAsync((signal) => get<Workflow[]>('/api/workflows', signal).catch(() => [] as Workflow[]), []);
+  const credentials = useAsync(
+    (signal) => (admin ? get<WorkflowCredential[]>('/api/workflows/credentials', signal).catch(() => []) : Promise.resolve([])),
+    [admin],
+  );
   const data: EditorData = {
     libraries: libraries.data ?? [],
     prompts: prompts.data ?? [],
     ruleInfo: ruleInfo.data ?? null,
     directory: directory.data ?? { users: [], groups: [] },
+    workflows: (others.data ?? []).filter((w) => w.id !== initial?.id),
+    credentials: credentials.data ?? [],
   };
   const analysisOnly = wf.trigger.type === 'analysis.before';
   const actionTypes = (Object.keys(ACTION_LABELS) as ActionType[]).filter(
-    (type) =>
-      (!analysisOnly || type === 'analyze' || type === 'skip_analysis') &&
-      (builtin || type !== 'move_to_library') &&
-      (admin || type !== 'notify_webhook'),
+    (type) => (!analysisOnly || type === 'analyze' || type === 'skip_analysis') && (builtin || type !== 'move_to_library'),
   );
 
-  const setTrigger = (type: TriggerType) => {
-    const trigger: Trigger =
-      type === 'schedule'
-        ? { type, cron: '0 7 * * 1', limit: 200 }
-        : type === 'date.reached'
-          ? { type, source: 'created', offsetDays: 30 }
-          : type === 'document.added'
-            ? { type, channels: [] }
-            : ({ type } as Trigger);
-    setWf((w) => ({ ...w, trigger, stopAfterMatch: type === 'analysis.before' ? true : w.stopAfterMatch }));
-  };
   const setAction = (i: number, a: Action) =>
     setWf((w) => {
       const actions = w.actions.map((x, j) => (j === i ? a : x));
@@ -991,6 +194,22 @@ export function WorkflowEditor({
       return { ...w, actions };
     });
 
+  /** List → canvas: the list becomes the graph trigger → conditions → actions. */
+  const toCanvas = () => {
+    const graph = listToGraph(wf, (a) => ACTION_LABELS[a.type], { trigger: t('Trigger'), conditions: t('Conditions') });
+    setWf({ ...wf, graph, conditions: { op: 'all', items: [] }, actions: [] });
+    setView('canvas');
+  };
+  /** Canvas → list: only a graph without branches. */
+  const asList = wf.graph ? graphToList(wf.graph) : null;
+  const toList = () => {
+    if (!wf.graph || !asList) return;
+    setWf({ ...wf, ...asList, graph: null });
+    setShownRun(null);
+    setView('list');
+  };
+  const canvasPossible = wf.trigger.type !== 'analysis.before';
+
   const save = async () => {
     setSaving(true);
     try {
@@ -1001,9 +220,36 @@ export function WorkflowEditor({
       toast.success(t('Workflow saved'));
       onSaved(saved);
     } catch (err) {
-      toast.error(errorMessage(err));
+      // "graph/nodes/3/action/names …": named after the step, whose settings open.
+      const message = errorMessage(err);
+      const m = /graph\/nodes\/(\d+)\S*\s+(.*)$/s.exec(message);
+      const node = m && wf.graph ? wf.graph.nodes[Number(m[1])] : undefined;
+      if (node && m) {
+        toast.error(`${node.name}: ${m[2]}`);
+        setFocusNode({ id: node.id });
+      } else toast.error(message);
     } finally {
       setSaving(false);
+    }
+  };
+  const renewToken = async () => {
+    if (!initial) return;
+    if (
+      !(await confirm({
+        title: t('New address for the webhook?'),
+        message: t('The current address stops working at once.'),
+        confirmLabel: t('New address'),
+      }))
+    )
+      return;
+    try {
+      const saved = await post<Workflow>(`/api/workflows/${initial.id}/webhook-token`, {});
+      if (saved.trigger.type === 'webhook.incoming') {
+        setToken(saved.trigger.token);
+        setWf((w) => ({ ...w, trigger: saved.trigger }));
+      }
+    } catch (err) {
+      toast.error(errorMessage(err));
     }
   };
   const remove = async () => {
@@ -1066,192 +312,153 @@ export function WorkflowEditor({
         )}
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]">
-        <Column step="1" title={t('When')}>
-          <Select aria-label={t('Trigger')} value={wf.trigger.type} onChange={(e) => setTrigger(e.target.value as TriggerType)}>
-            {(Object.keys(TRIGGER_LABELS) as TriggerType[])
-              .filter((type) => builtin || type !== 'document.version_added')
-              .map((type) => (
-                <option key={type} value={type}>
-                  {TRIGGER_LABELS[type]}
-                </option>
-              ))}
-          </Select>
-          {wf.trigger.type === 'document.added' && (
-            <Field label={t('Only documents that arrived by')} hint={t('None selected: all.')}>
-              <Chips
-                options={INTAKE_CHANNELS}
-                value={wf.trigger.channels ?? []}
-                onChange={(channels) => setWf({ ...wf, trigger: { type: 'document.added', channels } })}
-              />
-            </Field>
-          )}
-          {wf.trigger.type === 'document.updated' && (
-            <Field
-              label={t('When one of these changed')}
-              hint={t('None selected: any change. Changes of this workflow itself never start it again.')}
-            >
-              <Chips
-                options={UPDATE_FIELDS}
-                value={wf.trigger.fields ?? []}
-                onChange={(fields) => setWf({ ...wf, trigger: { type: 'document.updated', fields } })}
-              />
-            </Field>
-          )}
-          {wf.trigger.type === 'schedule' && (
-            <>
-              <Field label={t('Schedule (cron)')} hint={t('e.g. 0 7 * * 1 = Mondays at 7:00')}>
-                <Input
-                  value={wf.trigger.cron}
-                  onChange={(e) =>
-                    setWf({ ...wf, trigger: { ...(wf.trigger as Extract<Trigger, { type: 'schedule' }>), cron: e.target.value } })
-                  }
-                />
-              </Field>
-              <Field label={t('Documents with these tags')}>
-                <TagInput
-                  value={wf.trigger.tags ?? []}
-                  onChange={(tags) =>
-                    setWf({ ...wf, trigger: { ...(wf.trigger as Extract<Trigger, { type: 'schedule' }>), tags } })
-                  }
-                  suggestions={meta.tags.map((tag) => tag.name)}
-                />
-              </Field>
-              <Field label={t('… and this search (optional)')}>
-                <Input
-                  value={wf.trigger.query ?? ''}
-                  onChange={(e) =>
-                    setWf({
-                      ...wf,
-                      trigger: { ...(wf.trigger as Extract<Trigger, { type: 'schedule' }>), query: e.target.value || undefined },
-                    })
-                  }
-                />
-              </Field>
-            </>
-          )}
-          {wf.trigger.type === 'date.reached' && (
-            <>
-              <Field label={t('Date')}>
-                <Select
-                  value={wf.trigger.source}
-                  onChange={(e) =>
-                    setWf({
-                      ...wf,
-                      trigger: {
-                        ...(wf.trigger as Extract<Trigger, { type: 'date.reached' }>),
-                        source: e.target.value as 'created',
-                      },
-                    })
-                  }
-                >
-                  <option value="created">{t('Document date')}</option>
-                  <option value="custom_field">{t('A date field')}</option>
-                  <option value="calendar">{t('A calendar date of the document')}</option>
-                </Select>
-              </Field>
-              {wf.trigger.source === 'custom_field' && (
-                <Field label={t('Date field')}>
-                  <Input
-                    list="wf-custom-fields"
-                    value={wf.trigger.field ?? ''}
-                    onChange={(e) =>
-                      setWf({
-                        ...wf,
-                        trigger: { ...(wf.trigger as Extract<Trigger, { type: 'date.reached' }>), field: e.target.value },
-                      })
-                    }
-                  />
-                </Field>
+      {(canvasPossible || view === 'canvas') && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div role="group" aria-label={t('View')} className="inline-flex rounded-xl border border-border bg-surface p-0.5">
+            <button
+              type="button"
+              aria-pressed={view === 'canvas'}
+              disabled={!canvasPossible}
+              onClick={() => view === 'list' && toCanvas()}
+              className={cn(
+                'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm',
+                view === 'canvas' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg',
               )}
-              <Field label={t('Days after the date')} hint={t('Negative: before the date.')}>
-                <NumberInput
-                  value={wf.trigger.offsetDays}
-                  onChange={(offsetDays) =>
-                    setWf({ ...wf, trigger: { ...(wf.trigger as Extract<Trigger, { type: 'date.reached' }>), offsetDays } })
-                  }
-                />
-              </Field>
-            </>
-          )}
-          {analysisOnly && (
-            <p className="text-xs text-muted">
-              {t('Shapes the analysis: which prompt and settings, or no analysis at all. This is what prompt rules are.')}
-            </p>
-          )}
-          <Switch
-            checked={wf.stopAfterMatch}
-            onChange={(stopAfterMatch) => setWf({ ...wf, stopAfterMatch })}
-            label={t('Stop after a match')}
-            description={t('Later workflows of this trigger are skipped for the document.')}
-          />
-          <Switch checked={wf.enabled} onChange={(enabled) => setWf({ ...wf, enabled })} label={t('Enabled')} />
-        </Column>
-
-        <Column step="2" title={t('If')}>
-          <GroupEditor group={wf.conditions} data={data} onChange={(conditions) => setWf({ ...wf, conditions })} />
-        </Column>
-
-        <Column step="3" title={t('Then')}>
-          {wf.actions.length === 0 && <p className="text-xs text-faint">{t('No action yet.')}</p>}
-          <ol className="space-y-2">
-            {wf.actions.map((a, i) => (
-              <li key={i} className="rounded-xl bg-surface-2 p-2.5 ring-1 ring-border">
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-fg">
-                    {i + 1}. {ACTION_LABELS[a.type]}
-                  </span>
-                  <span className="flex">
-                    <IconButton label={t('Move up')} disabled={i === 0} onClick={() => move(i, -1)}>
-                      <ArrowUp className="size-3.5" />
-                    </IconButton>
-                    <IconButton label={t('Move down')} disabled={i === wf.actions.length - 1} onClick={() => move(i, 1)}>
-                      <ArrowDown className="size-3.5" />
-                    </IconButton>
-                    <IconButton
-                      label={t('Remove action {name}', { name: ACTION_LABELS[a.type] })}
-                      onClick={() => setWf((w) => ({ ...w, actions: w.actions.filter((_, j) => j !== i) }))}
-                    >
-                      <X className="size-3.5" />
-                    </IconButton>
-                  </span>
-                </div>
-                <ActionEditor a={a} wf={wf} data={data} onChange={(x) => setAction(i, x)} />
-              </li>
-            ))}
-          </ol>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              aria-label={t('Action to add')}
-              className="w-52"
-              value={actionTypes.includes(adding) ? adding : actionTypes[0]}
-              onChange={(e) => setAdding(e.target.value as ActionType)}
             >
-              {actionTypes.map((type) => (
-                <option key={type} value={type}>
-                  {ACTION_LABELS[type]}
-                </option>
-              ))}
-            </Select>
-            <Button
-              size="sm"
-              icon={<Plus className="size-3.5" />}
-              onClick={() =>
-                setWf((w) => ({
-                  ...w,
-                  actions: [...w.actions, newAction(actionTypes.includes(adding) ? adding : actionTypes[0])],
-                }))
-              }
+              <WorkflowIcon className="size-4" /> {t('Canvas')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === 'list'}
+              disabled={view === 'canvas' && !asList}
+              title={view === 'canvas' && !asList ? t('Only a workflow without branches can be shown as a list.') : undefined}
+              onClick={() => view === 'canvas' && toList()}
+              className={cn(
+                'flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm disabled:opacity-50',
+                view === 'list' ? 'bg-accent-soft text-fg' : 'text-muted hover:text-fg',
+              )}
             >
-              {t('Add action')}
-            </Button>
+              <LayoutList className="size-4" /> {t('List')}
+            </button>
           </div>
-        </Column>
-      </div>
+          {view === 'canvas' && (
+            <span className="text-xs text-faint">{t('Click a step to set it up; drag from an output to connect steps.')}</span>
+          )}
+        </div>
+      )}
+
+      {view === 'canvas' && wf.graph ? (
+        <WorkflowCanvas
+          wf={wf}
+          setWf={setWf}
+          data={data}
+          readOnly={!editable}
+          actionTypes={actionTypes}
+          trigger={{ token, canRenew: editable && Boolean(initial && initial.id > 0), onRenew: () => void renewToken() }}
+          run={shownRun}
+          onClearRun={() => setShownRun(null)}
+          focus={focusNode}
+          toolbar={
+            <>
+              <Button size="sm" icon={<FlaskConical className="size-3.5" />} onClick={() => setDry(true)}>
+                {t('Test')}
+              </Button>
+              {initial && initial.id > 0 && <RunPicker workflowId={initial.id} onPick={setShownRun} />}
+            </>
+          }
+        />
+      ) : (
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]">
+          <Column step="1" title={t('When')}>
+            <TriggerEditor
+              wf={wf}
+              setWf={setWf}
+              token={token}
+              canRenew={editable && Boolean(initial && initial.id > 0)}
+              onRenew={() => void renewToken()}
+            />
+          </Column>
+
+          {
+            <>
+              <Column step="2" title={t('If')}>
+                <GroupEditor group={wf.conditions} data={data} onChange={(conditions) => setWf({ ...wf, conditions })} />
+              </Column>
+
+              <Column step="3" title={t('Then')}>
+                {wf.actions.length === 0 && <p className="text-xs text-faint">{t('No action yet.')}</p>}
+                <ol className="space-y-2">
+                  {wf.actions.map((a, i) => (
+                    <li key={i} className="rounded-xl bg-surface-2 p-2.5 ring-1 ring-border">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-fg">
+                          {i + 1}. {ACTION_LABELS[a.type]}
+                          <span
+                            className="font-mono text-[11px] font-normal text-faint"
+                            title={t('The output of this step in later steps')}
+                          >
+                            {`{{nodes.a${i + 1}}}`}
+                          </span>
+                          {IRREVERSIBLE_ACTIONS.includes(a.type) && (
+                            <Badge tone="warn" title={t('What this step sends cannot be undone')}>
+                              {t('cannot be undone')}
+                            </Badge>
+                          )}
+                        </span>
+                        <span className="flex">
+                          <IconButton label={t('Move up')} disabled={i === 0} onClick={() => move(i, -1)}>
+                            <ArrowUp className="size-3.5" />
+                          </IconButton>
+                          <IconButton label={t('Move down')} disabled={i === wf.actions.length - 1} onClick={() => move(i, 1)}>
+                            <ArrowDown className="size-3.5" />
+                          </IconButton>
+                          <IconButton
+                            label={t('Remove action {name}', { name: ACTION_LABELS[a.type] })}
+                            onClick={() => setWf((w) => ({ ...w, actions: w.actions.filter((_, j) => j !== i) }))}
+                          >
+                            <X className="size-3.5" />
+                          </IconButton>
+                        </span>
+                      </div>
+                      <ActionEditor a={a} id={`a${i + 1}`} wf={wf} data={data} onChange={(x) => setAction(i, x)} />
+                    </li>
+                  ))}
+                </ol>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    aria-label={t('Action to add')}
+                    className="w-52"
+                    value={actionTypes.includes(adding) ? adding : actionTypes[0]}
+                    onChange={(e) => setAdding(e.target.value as ActionType)}
+                  >
+                    {actionTypes.map((type) => (
+                      <option key={type} value={type}>
+                        {ACTION_LABELS[type]}
+                      </option>
+                    ))}
+                  </Select>
+                  <Button
+                    size="sm"
+                    icon={<Plus className="size-3.5" />}
+                    onClick={() =>
+                      setWf((w) => ({
+                        ...w,
+                        actions: [...w.actions, newAction(actionTypes.includes(adding) ? adding : actionTypes[0])],
+                      }))
+                    }
+                  >
+                    {t('Add action')}
+                  </Button>
+                </div>
+              </Column>
+            </>
+          }
+        </div>
+      )}
 
       <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-4">
         <div className="flex gap-2">
-          {initial && initial.id > 0 && !locked && (
+          {initial && initial.id > 0 && editable && (
             <Button variant="destructive" icon={<Trash2 className="size-4" />} onClick={remove}>
               {t('Delete')}
             </Button>
@@ -1261,15 +468,56 @@ export function WorkflowEditor({
           <Button icon={<FlaskConical className="size-4" />} onClick={() => setDry(true)}>
             {t('Test with a document')}
           </Button>
-          {!locked && (
+          {editable && (
             <Button variant="primary" loading={saving} disabled={!wf.name.trim()} onClick={() => void save()}>
               {t('Save workflow')}
             </Button>
           )}
         </div>
       </div>
-      {dry && <DryRunModal wf={wf} savedId={initial && !editable ? initial.id : undefined} onClose={() => setDry(false)} />}
+      {dry && (
+        <DryRunModal
+          wf={wf}
+          admin={admin}
+          savedId={initial && !editable ? initial.id : undefined}
+          onClose={() => setDry(false)}
+          onResult={(r) => setShownRun({ label: t('Test'), steps: r.steps, outputs: r.outputs })}
+        />
+      )}
     </div>
+  );
+}
+
+/** Show a past run of the workflow on the canvas. */
+function RunPicker({ workflowId, onPick }: { workflowId: number; onPick: (run: CanvasRun) => void }) {
+  const toast = useToast();
+  const runs = useAsync(
+    (signal) => get<WorkflowRun[]>(`/api/workflows/runs?workflowId=${workflowId}&limit=20`, signal),
+    [workflowId],
+  );
+  const pick = async (id: number) => {
+    try {
+      const run = await get<WorkflowRun>(`/api/workflows/runs/${id}`);
+      onPick({ label: t('Run #{id} · {status}', { id, status: statusLabel(run.status) }), steps: run.steps ?? [] });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+  if (!runs.data?.length) return null;
+  return (
+    <Select
+      aria-label={t('Show a past run')}
+      className="h-8 w-56 text-xs"
+      value=""
+      onChange={(e) => e.target.value && void pick(Number(e.target.value))}
+    >
+      <option value="">{t('Show a past run …')}</option>
+      {runs.data.map((r) => (
+        <option key={r.id} value={r.id}>
+          #{r.id} · {statusLabel(r.status)} · {timeAgo(r.finishedAt ?? r.queuedAt)}
+        </option>
+      ))}
+    </Select>
   );
 }
 
@@ -1296,11 +544,17 @@ function StepList({ steps }: { steps: RunStep[] }) {
               {statusLabel(s.status)}
             </Badge>
             <span className="text-fg">{s.name}</span>
+            {s.details.irreversible === true && (
+              <Badge tone="warn" title={t('What this step sends cannot be undone')}>
+                {t('cannot be undone')}
+              </Badge>
+            )}
             {s.durationMs !== null && s.durationMs > 50 && <span className="text-xs text-faint">{s.durationMs} ms</span>}
           </div>
-          {Object.keys(s.details).length > 0 && (
+          {Object.keys(s.details).some((k) => k !== 'irreversible') && (
             <div className="mt-1 font-mono text-[11px] break-all text-muted">
               {Object.entries(s.details)
+                .filter(([k]) => k !== 'irreversible')
                 .map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)
                 .join(' · ')}
             </div>
@@ -1312,12 +566,27 @@ function StepList({ steps }: { steps: RunStep[] }) {
 }
 
 /** `savedId`: the caller cannot change the workflow – the saved version is tested. */
-function DryRunModal({ wf, savedId, onClose }: { wf: WorkflowDefinition; savedId?: number; onClose: () => void }) {
+function DryRunModal({
+  wf,
+  admin,
+  savedId,
+  onClose,
+  onResult,
+}: {
+  wf: WorkflowDefinition;
+  admin: boolean;
+  savedId?: number;
+  onClose: () => void;
+  /** The result, for the canvas. */
+  onResult?: (r: DryRunResult) => void;
+}) {
   const meta = useMetadata();
   const [doc, setDoc] = useState<number | null>(null);
   const [result, setResult] = useState<DryRunResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [liveHttp, setLiveHttp] = useState(false);
+  const sends = workflowActions(wf).some((a) => a.type === 'http_request' && a.method !== 'GET' && a.method !== 'HEAD');
   const run = async (id: number) => {
     setDoc(id);
     setBusy(true);
@@ -1325,9 +594,11 @@ function DryRunModal({ wf, savedId, onClose }: { wf: WorkflowDefinition; savedId
     try {
       const body =
         savedId !== undefined
-          ? { documentId: id, workflowId: savedId }
-          : { documentId: id, workflow: { ...wf, name: wf.name || 'Test' } };
-      setResult(await post<DryRunResult>('/api/workflows/dry-run', body));
+          ? { documentId: id, workflowId: savedId, liveHttp: liveHttp || undefined }
+          : { documentId: id, workflow: { ...wf, name: wf.name || 'Test' }, liveHttp: liveHttp || undefined };
+      const r = await post<DryRunResult>('/api/workflows/dry-run', body);
+      setResult(r);
+      onResult?.(r);
     } catch (err) {
       setError(errorMessage(err));
       setResult(null);
@@ -1343,8 +614,19 @@ function DryRunModal({ wf, savedId, onClose }: { wf: WorkflowDefinition; savedId
         </div>
         <div className="min-w-0 space-y-3">
           <p className="text-xs text-muted">
-            {t('Nothing is changed. AI questions are really asked (and cached for this version of the document).')}
+            {t('Nothing is changed. AI questions are really asked (and cached for this version of the document).')}{' '}
+            {t('Code runs and HTTP requests that only read (GET, HEAD) are sent.')}
           </p>
+          {admin && sends && (
+            <Switch
+              checked={liveHttp}
+              onChange={setLiveHttp}
+              label={t('Also send the other HTTP requests')}
+              description={t(
+                'POST, PUT, PATCH and DELETE really reach the other service - what they change there cannot be undone.',
+              )}
+            />
+          )}
           {error && <Alert tone="danger">{error}</Alert>}
           {busy ? (
             <Skeleton className="h-40" />
@@ -1369,6 +651,14 @@ function DryRunModal({ wf, savedId, onClose }: { wf: WorkflowDefinition; savedId
                     ))}
                   </ul>
                 </div>
+              )}
+              {result.outputs && Object.keys(result.outputs).length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-sm font-semibold">{t('Outputs of the steps')}</summary>
+                  <pre className="mt-1 max-h-72 overflow-auto rounded-lg bg-surface-2 p-2 font-mono text-[11px] text-muted">
+                    {JSON.stringify({ nodes: result.outputs, vars: result.vars ?? {} }, null, 2)}
+                  </pre>
+                </details>
               )}
             </>
           ) : (
@@ -1437,7 +727,13 @@ export function RunLog({ workflowId, documentId }: { workflowId?: number; docume
               onClick={() => setOpen(open === r.id ? null : r.id)}
               aria-expanded={open === r.id}
             >
-              <Badge tone={STATUS_TONE[r.status]}>{statusLabel(r.status)}</Badge>
+              {r.status === 'queued' && r.resumeAt ? (
+                <Badge tone="info" title={formatDate(r.resumeAt, true)}>
+                  {t('waits until {time}', { time: formatDate(r.resumeAt, true) })}
+                </Badge>
+              ) : (
+                <Badge tone={STATUS_TONE[r.status]}>{statusLabel(r.status)}</Badge>
+              )}
               <span className="text-sm text-fg">
                 {workflowId ? (r.documentId ? t('Document #{id}', { id: r.documentId }) : '–') : r.workflowName}
               </span>
@@ -1463,6 +759,16 @@ export function RunLog({ workflowId, documentId }: { workflowId?: number; docume
                   >
                     {t('Run again')}
                   </Button>
+                  {r.status === 'queued' && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<X className="size-3.5" />}
+                      onClick={() => void act(`/api/workflows/runs/${r.id}/cancel`, t('Run cancelled'))}
+                    >
+                      {r.resumeAt ? t('Stop waiting') : t('Cancel')}
+                    </Button>
+                  )}
                   {r.status === 'succeeded' && (
                     <Button
                       size="sm"

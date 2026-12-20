@@ -3,8 +3,8 @@
  * /workflows, /workflows/new, /workflows/:id
  */
 import { useState } from 'react';
-import { Link, useLocation, useParams } from 'wouter';
-import { AlertTriangle, ArrowDown, ArrowUp, Plus, Workflow as WorkflowIcon } from 'lucide-react';
+import { Link, useLocation, useParams, useSearch } from 'wouter';
+import { AlertTriangle, ArrowDown, ArrowUp, LayoutTemplate, Plus, Workflow as WorkflowIcon } from 'lucide-react';
 import type { LibraryInfo } from '@shared/api';
 import type { Workflow } from '@shared/workflows';
 import { Page } from '../components/Layout';
@@ -14,6 +14,7 @@ import {
   Button,
   EmptyState,
   IconButton,
+  Modal,
   PageHeader,
   Skeleton,
   Switch,
@@ -22,6 +23,7 @@ import {
   useToast,
 } from '../components/ui';
 import { RunLog, triggerSummary, TRIGGER_LABELS, WorkflowEditor } from '../components/workflowEditor';
+import { workflowTemplates } from '../lib/workflowTemplates';
 import { errorMessage, get, patch, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { cn, timeAgo } from '../lib/format';
@@ -29,8 +31,37 @@ import { useSession } from '../lib/session';
 import { t } from '../lib/i18n';
 import { statusLabel } from '../lib/labels';
 
+/** The templates to start a workflow from. */
+function TemplateGallery({ onClose }: { onClose: () => void }) {
+  const [, navigate] = useLocation();
+  const templates = workflowTemplates(t);
+  return (
+    <Modal open onClose={onClose} size="xl" title={t('Start from a template')}>
+      <ul className="grid gap-3 sm:grid-cols-2">
+        {templates.map((tpl) => (
+          <li key={tpl.id} className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-4">
+            <h3 className="font-semibold text-fg">{tpl.title}</h3>
+            <p className="flex-1 text-sm text-muted">{tpl.description}</p>
+            <div className="flex flex-wrap gap-1">
+              {tpl.features.map((f) => (
+                <Badge key={f}>{f}</Badge>
+              ))}
+            </div>
+            <div>
+              <Button size="sm" variant="primary" onClick={() => navigate(`/workflows/new?template=${tpl.id}`)}>
+                {t('Use this template')}
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  );
+}
+
 function WorkflowList() {
   const toast = useToast();
+  const [gallery, setGallery] = useState(false);
   const { session } = useSession();
   const admin = session?.user?.role === 'admin';
   const builtin = Boolean(session?.archive?.capabilities.libraries);
@@ -40,8 +71,8 @@ function WorkflowList() {
     [builtin],
   );
   const libName = (id: number | null) => (id === null ? null : (libraries.data?.find((l) => l.id === id)?.name ?? `#${id}`));
-  const canEdit = (w: Workflow) =>
-    !w.locked && (admin || (w.libraryId !== null && libraries.data?.find((l) => l.id === w.libraryId)?.role === 'owner'));
+  // Only administrators build workflows (they can call other services and run code).
+  const canEdit = (w: Workflow) => !w.locked && admin;
   const workflows = list.data ?? [];
 
   const toggle = async (w: Workflow, enabled: boolean) => {
@@ -73,15 +104,21 @@ function WorkflowList() {
           'When something happens, if the document matches, then do something – with the AI where it helps. Every run is logged; a test shows what would change.',
         )}
         actions={
-          (admin || libraries.data?.some((l) => l.role === 'owner')) && (
-            <Link href="/workflows/new">
-              <Button variant="primary" icon={<Plus className="size-4" />}>
-                {t('New workflow')}
+          admin && (
+            <div className="flex flex-wrap gap-2">
+              <Button icon={<LayoutTemplate className="size-4" />} onClick={() => setGallery(true)}>
+                {t('From a template')}
               </Button>
-            </Link>
+              <Link href="/workflows/new">
+                <Button variant="primary" icon={<Plus className="size-4" />}>
+                  {t('New workflow')}
+                </Button>
+              </Link>
+            </div>
           )
         }
       />
+      {gallery && <TemplateGallery onClose={() => setGallery(false)} />}
       {list.error && <Alert tone="danger">{list.error}</Alert>}
       {!list.data ? (
         <Skeleton className="h-48 rounded-2xl" />
@@ -162,6 +199,14 @@ function WorkflowList() {
 function WorkflowPage({ id }: { id: string }) {
   const [, navigate] = useLocation();
   const isNew = id === 'new';
+  const search = useSearch();
+  const templateId = new URLSearchParams(search).get('template');
+  const template =
+    isNew && templateId
+      ? (workflowTemplates(t)
+          .find((x) => x.id === templateId)
+          ?.build() ?? null)
+      : null;
   const wf = useAsync((signal) => (isNew ? Promise.resolve(null) : get<Workflow>(`/api/workflows/${id}`, signal)), [id]);
   const [tab, setTab] = useState<'edit' | 'runs'>('edit');
   const locked = useAsync(
@@ -195,8 +240,9 @@ function WorkflowPage({ id }: { id: string }) {
           <Skeleton className="h-96 rounded-2xl" />
         ) : tab === 'edit' || isNew ? (
           <WorkflowEditor
-            key={initial?.id ?? 'new'}
+            key={initial?.id ?? `new-${templateId ?? ''}`}
             initial={initial ?? null}
+            template={template}
             onSaved={(w) => (isNew ? navigate(`/workflows/${w.id}`) : void wf.reload())}
             onDeleted={() => navigate('/workflows')}
           />

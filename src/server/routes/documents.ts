@@ -79,12 +79,16 @@ export const documentRoutes =
 
     app.get('/api/metadata', async (req) => {
       const scopes = await ctx.backend(req.access!).metadataScopes();
-      const metas = await Promise.all(scopes.map(async (lib) => ({ lib, meta: await ctx.metadata(lib).snapshot() })));
+      const metas = await Promise.all(
+        scopes.map(async (lib) => ({ lib, meta: await ctx.metadata(lib).snapshot(), extras: await ctx.metadata(lib).extras() })),
+      );
       const lib = (l: number | null) => (l == null ? {} : { library_id: l });
       return {
         tags: metas.flatMap(({ lib: l, meta }) => meta.tags.map((t) => ({ id: t.id, name: t.name, color: t.color, document_count: t.document_count, ...lib(l) }))),
         correspondents: metas.flatMap(({ lib: l, meta }) => meta.correspondents.map((c) => ({ id: c.id, name: c.name, document_count: c.document_count, ...lib(l) }))),
         documentTypes: metas.flatMap(({ lib: l, meta }) => meta.documentTypes.map((d) => ({ id: d.id, name: d.name, document_count: d.document_count, ...lib(l) }))),
+        // Names for the large tiles (#1128); empty where the API user cannot read them.
+        storagePaths: metas.flatMap(({ lib: l, extras }) => extras.storagePaths.map((p) => ({ id: p.id, name: p.name, ...lib(l) }))),
         // With the currency and the options, so the document page can offer the right input.
         customFields: metas.flatMap(({ lib: l, meta }) =>
           meta.customFields.map((f) => ({
@@ -492,6 +496,7 @@ export const documentRoutes =
         },
       },
       async (req, reply) => {
+        ctx.chatLlm(); // fail fast (before streaming) if the chat AI provider is not configured
         await sendEventStream<ChatStreamEvent>(req, reply, (signal) => documentChat(ctx, req.params.id, req.body.message, req.body.history, signal, req.access!));
       },
     );
@@ -525,6 +530,7 @@ export const documentRoutes =
       '/chat/message',
       { schema: { hide: true, body: z.object({ documentId: z.coerce.number().int().positive(), message: z.string().min(1).max(20_000) }) } },
       async (req, reply) => {
+        ctx.chatLlm(); // fail fast (before streaming) if the chat AI provider is not configured
         const key = historyKey(req.body.documentId, who(req.principal));
         const entry = legacyHistory.get(key) ?? { turns: [], at: Date.now() };
         let answer = '';

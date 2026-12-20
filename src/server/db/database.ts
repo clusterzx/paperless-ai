@@ -659,6 +659,39 @@ const MIGRATIONS: Migration[] = [
         DELETE FROM kv WHERE key = 'ocr_assessed_at';
       `),
   },
+  {
+    version: 30,
+    name: 'Workflows as graphs: the graph of a workflow, the node of a run step',
+    up: (db) =>
+      db.exec(`
+        -- JSON of the nodes and connections (null: the workflow is its conditions and actions)
+        ALTER TABLE workflows ADD COLUMN graph TEXT;
+        ALTER TABLE workflow_run_steps ADD COLUMN node TEXT;
+      `),
+  },
+  {
+    version: 31,
+    name: 'Workflows: waiting runs, stored credentials',
+    up: (db) =>
+      db.exec(`
+        -- A run that waits (a wait step) stays queued until resume_at; state: where it goes on (JSON)
+        ALTER TABLE workflow_runs ADD COLUMN resume_at INTEGER;
+        ALTER TABLE workflow_runs ADD COLUMN state TEXT;
+        CREATE INDEX workflow_runs_resume ON workflow_runs(resume_at) WHERE resume_at IS NOT NULL;
+        -- Credentials of HTTP requests; the secret is encrypted with the instance secret
+        CREATE TABLE workflow_credentials (
+          id INTEGER PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          kind TEXT NOT NULL,
+          field TEXT,
+          username TEXT,
+          secret_enc TEXT NOT NULL,
+          created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

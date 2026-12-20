@@ -5,7 +5,8 @@
  *
  * Messages (IPC, advanced serialization):
  *   → { type: 'init', dir, fontsDir }               ← { type: 'ready', ms, cpuMs, phases, rss } | { type: 'failed', message }
- *   → { type: 'convert', id, data, ext, pdfa }       ← { type: 'done', id, data, rss } | { type: 'failed', id, message, code }
+ *   → { type: 'convert', id, data, ext, pdfa, format } ← { type: 'done', id, data, rss } | { type: 'failed', id, message, code }
+ *   (format: 'pdf', the default, or 'odt' / 'txt' for a Writer document)
  * This file is plain JavaScript (copied into dist as it is), so it also runs from the sources.
  */
 import fs from 'node:fs';
@@ -62,7 +63,10 @@ process.on('message', async (msg) => {
       });
     } else if (msg.type === 'convert') {
       if (!converter) throw Object.assign(new Error('LibreOffice is not loaded'), { code: 'NOT_LOADED' });
-      const options = { outputFormat: 'pdf', ...(msg.pdfa ? { pdf: { pdfaLevel: 'PDF/A-2b' } } : {}) };
+      const options =
+        msg.format === 'txt' || msg.format === 'odt'
+          ? { outputFormat: msg.format }
+          : { outputFormat: 'pdf', ...(msg.pdfa ? { pdf: { pdfaLevel: 'PDF/A-2b' } } : {}) };
       const result = await converter.convert(msg.data, options, `document.${msg.ext}`);
       send({ type: 'done', id: msg.id, data: result.data, rss: process.memoryUsage().rss });
     }

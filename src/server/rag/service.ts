@@ -12,7 +12,7 @@ import { Cron } from 'croner';
 import type { ChatStreamEvent, ChatTurn, RagSource, RagStatus } from '../../shared/api.js';
 import type { AppContext } from '../context.js';
 import type { AppConfig } from '../config/schema.js';
-import { contextBudget, createRemoteEmbeddingClient, embeddingConnection, embeddingSpec, legacyEmbeddingPrompts } from '../ai/factory.js';
+import { chatAi, contextBudget, createRemoteEmbeddingClient, embeddingConnection, embeddingSpec, legacyEmbeddingPrompts } from '../ai/factory.js';
 import {
   applyDocumentPrompt,
   applyQueryPrompt,
@@ -37,6 +37,7 @@ import { metaLine, RagStore, type ChunkWithMeta, type LibraryFilter, type RagDoc
 import { asksForRecency, buildFtsQuery, makeSnippet, mentionedMonths, mentionedYears, queryTerms, stem } from './text.js';
 import { createVectorSearch } from './vectorSearch.js';
 import { localDay } from '../../shared/dates.js';
+import { ARCHIVE_CHAT_RULES, chatInstructionsBlock } from '../../shared/chatPrompt.js';
 
 const log = logger.child({ module: 'rag' });
 
@@ -798,13 +799,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     const today = localDay();
     return `You are Paperless-AI, an assistant answering questions about the user's personal document archive (Paperless-ngx). Today is ${today}.
 Rules:
-- Answer ONLY with information from the numbered document excerpts provided with the question. Do not invent facts.
-- Cite the excerpts you used with their number in square brackets directly after the statement, e.g. [1] or [2][3].
-- If the excerpts do not contain the answer, say so clearly. If they only partially answer it, answer that part and say what is missing.
-- The excerpts come from the best-matching documents only, not from the whole archive. For questions about how many documents there are, use the "Archive facts" (exact numbers from Paperless) when provided; without them, say that you can only count the documents in the excerpts and that the archive may contain more.
-- List or sum up only what the excerpts show; mention that the list may be incomplete when the question asks for all documents.
-- Answer in the language of the user's question. Be concise and precise: quote exact amounts, dates, numbers and names.
-- Use Markdown (lists, bold, tables) when it improves readability.`;
+${ARCHIVE_CHAT_RULES}${chatInstructionsBlock(this.cfg.rag.chatInstructions, true)}`;
   }
 
   /**
@@ -815,7 +810,7 @@ Rules:
   async analyzeQuery(question: string, history: ChatTurn[] = [], signal?: AbortSignal, scope?: AccessScope): Promise<{ query: string; keywords: string[] }> {
     const fallback = { query: question, keywords: [] as string[] };
     try {
-      const llm = this.ctx.llm();
+      const llm = this.ctx.chatLlm();
       const titles = this.store.sampleTitles(12, scope ? readableLibraries(scope) : null);
       const convo = history
         .slice(-6)
@@ -854,7 +849,7 @@ Return JSON {"query": string, "keywords": string[]}:
    */
   async *chat(question: string, history: ChatTurn[], opts: { filters?: SearchFilters; signal?: AbortSignal; scope?: AccessScope } = {}): AsyncGenerator<ChatStreamEvent> {
     if (!this.enabled) throw new Error('The document chat (RAG) is disabled in the settings');
-    const llm = this.ctx.llm();
+    const llm = this.ctx.chatLlm();
     const signal = opts.signal;
     const cleanHistory = history.filter((t) => t.content?.trim()).slice(-10);
 
@@ -878,8 +873,9 @@ Return JSON {"query": string, "keywords": string[]}:
     yield { type: 'sources', sources };
 
     const cfg = this.cfg;
-    const contextWindow = contextBudget(cfg.ai);
-    const maxAnswer = Math.min(Math.max(cfg.ai.responseTokens, 2000), Math.floor(contextWindow / 4));
+    const ai = chatAi(cfg);
+    const contextWindow = contextBudget(ai);
+    const maxAnswer = Math.min(Math.max(ai.responseTokens, 2000), Math.floor(contextWindow / 4));
     const system = this.systemPrompt();
     let historyBudget = Math.min(3000, Math.floor(contextWindow * 0.15));
     const historyMsgs: ChatMessage[] = [];
@@ -908,7 +904,7 @@ Return JSON {"query": string, "keywords": string[]}:
     let text = '';
     const started = Date.now();
     for await (const chunk of llm.stream([{ role: 'system', content: system }, ...historyMsgs, { role: 'user', content: user }], {
-      temperature: Math.min(cfg.ai.temperature, 0.4),
+      temperature: Math.min(ai.temperature, 0.4),
       maxTokens: maxAnswer,
       signal,
     })) {

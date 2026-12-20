@@ -1,9 +1,9 @@
 /**
  * A ZIP archive written as a stream, one file after the other (method "stored": PDFs and images
  * are compressed already). Only one file is in memory at a time. Without ZIP64: at most 65,535
- * files and 4 GB – callers stay below (`fits`).
+ * files and 4 GB; callers stay below (`fits`). And `readZipEntry`: one file of an archive.
  */
-import { crc32 } from 'node:zlib';
+import { crc32, inflateRawSync } from 'node:zlib';
 
 export interface ZipEntry {
   name: string;
@@ -80,6 +80,49 @@ export class ZipWriter {
     end.writeUInt32LE(this.offset, 16);
     return Buffer.concat([directory, end]);
   }
+}
+
+/**
+ * One file of a ZIP archive (stored or deflated), or null when it is not there or the archive is
+ * damaged. At most `maxBytes` unpacked: a larger file counts as not there.
+ */
+export function readZipEntry(zip: Uint8Array, name: string, maxBytes = 50 * 1024 * 1024): Buffer | null {
+  const buf = Buffer.from(zip.buffer, zip.byteOffset, zip.byteLength);
+  // The end record is in the last 22 bytes plus a comment of up to 64 KB.
+  let end = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return null;
+  const count = buf.readUInt16LE(end + 10);
+  let p = buf.readUInt32LE(end + 16);
+  for (let n = 0; n < count; n++) {
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) return null;
+    const method = buf.readUInt16LE(p + 10);
+    const packed = buf.readUInt32LE(p + 20);
+    const size = buf.readUInt32LE(p + 24);
+    const nameLength = buf.readUInt16LE(p + 28);
+    const skip = nameLength + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
+    const local = buf.readUInt32LE(p + 42);
+    if (buf.toString('utf8', p + 46, p + 46 + nameLength) === name) {
+      if (size > maxBytes || local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) return null;
+      const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+      if (start + packed > buf.length) return null;
+      const data = buf.subarray(start, start + packed);
+      try {
+        if (method === 0) return Buffer.from(data);
+        if (method === 8) return inflateRawSync(data, { maxOutputLength: maxBytes });
+      } catch {
+        return null;
+      }
+      return null;
+    }
+    p += 46 + skip;
+  }
+  return null;
 }
 
 /** A file name that is safe in an archive on every system: no folders, no reserved characters. */

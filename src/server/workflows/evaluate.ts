@@ -10,8 +10,11 @@ import { documentFacts, type DocumentFacts } from '../processing/promptRules.js'
 import { extractJsonObject } from '../ai/json.js';
 import { contextBudget } from '../ai/factory.js';
 import { truncateToTokens } from '../ai/tokens.js';
-import { isGroup, type Condition, type ConditionGroup, type RunStep } from '../../shared/workflows.js';
+import { isGroup, type Condition, type ConditionGroup, type RunStep, type ValueOp } from '../../shared/workflows.js';
 import { globMatch, regexTest } from '../util/patterns.js';
+import { asText, documentText, renderTemplate, renderValue, type RunContext } from './templates.js';
+
+export { documentText };
 
 /** What a run knows about its document. */
 export interface RunSubject {
@@ -29,6 +32,10 @@ export interface EvalEnv {
   /** Tokens used by AI questions (for the dry run). */
   tokens: { used: number };
   signal?: AbortSignal;
+  /** In a run: the data it collected (value conditions read it). */
+  run?: RunContext;
+  workflow?: { id: number; name: string };
+  runId?: number | null;
 }
 
 let factsCache = new WeakMap<RunSubject, Promise<DocumentFacts>>();
@@ -48,9 +55,9 @@ export function resetFactsCache(): void {
   factsCache = new WeakMap();
 }
 
-/** Text of the document the conditions and AI questions see (local OCR text wins, like the analysis). */
-export function documentText(ctx: AppContext, doc: ArchiveDocument): string {
-  return ctx.repos.ocr.localText(doc.id, doc.modified ?? null) ?? doc.content ?? '';
+/** The document of a run changed: later conditions read it again. */
+export function forgetFacts(subject: RunSubject): void {
+  factsCache.delete(subject);
 }
 
 function cost(c: Condition | ConditionGroup): number {
@@ -105,10 +112,77 @@ export function conditionLabel(c: Condition): string {
       return c.value ? 'The last analysis failed' : 'The last analysis did not fail';
     case 'ai_question':
       return `AI: ${c.question} (expected: ${c.expect ? 'yes' : 'no'})`;
+    case 'value':
+      return `${c.left} ${VALUE_OP_LABELS[c.op]}${c.op === 'empty' || c.op === 'not_empty' ? '' : ` ${c.right ?? ''}`}`;
   }
 }
 
-function numberOf(v: string | undefined | null): number | null {
+const VALUE_OP_LABELS: Record<ValueOp, string> = {
+  equals: '=',
+  not_equals: '≠',
+  contains: 'contains',
+  not_contains: 'does not contain',
+  starts_with: 'starts with',
+  ends_with: 'ends with',
+  matches: 'matches',
+  gt: '>',
+  gte: '≥',
+  lt: '<',
+  lte: '≤',
+  empty: 'is empty',
+  not_empty: 'is not empty',
+};
+
+function isEmpty(v: unknown): boolean {
+  if (v === null || v === undefined) return true;
+  if (Array.isArray(v)) return v.length === 0;
+  if (typeof v === 'object') return Object.keys(v).length === 0;
+  return asText(v).trim() === '';
+}
+
+/**
+ * Compare a value with a text (value conditions, switch cases): text without regard to case,
+ * numbers as numbers (gt … lte; dates YYYY-MM-DD as text).
+ */
+export function compareValue(left: unknown, op: ValueOp, right: string): boolean {
+  if (op === 'empty') return isEmpty(left);
+  if (op === 'not_empty') return !isEmpty(left);
+  const a = asText(left).trim();
+  const b = right.trim();
+  const al = a.toLowerCase();
+  const bl = b.toLowerCase();
+  const na = numberOf(a);
+  const nb = numberOf(b);
+  switch (op) {
+    case 'equals':
+    case 'not_equals': {
+      const same = na !== null && nb !== null ? na === nb : al === bl;
+      return op === 'equals' ? same : !same;
+    }
+    case 'contains':
+      return al.includes(bl);
+    case 'not_contains':
+      return !al.includes(bl);
+    case 'starts_with':
+      return al.startsWith(bl);
+    case 'ends_with':
+      return al.endsWith(bl);
+    case 'matches':
+      return regexTest(new RegExp(b, 'iu'), a);
+    case 'gt':
+    case 'gte':
+    case 'lt':
+    case 'lte': {
+      let cmp: number;
+      if (na !== null && nb !== null) cmp = na - nb;
+      else if (/^\d{4}-\d{2}-\d{2}/.test(a) && /^\d{4}-\d{2}-\d{2}/.test(b)) cmp = a.localeCompare(b);
+      else return false;
+      return op === 'gt' ? cmp > 0 : op === 'gte' ? cmp >= 0 : op === 'lt' ? cmp < 0 : cmp <= 0;
+    }
+  }
+}
+
+export function numberOf(v: string | undefined | null): number | null {
   if (v === undefined || v === null || v === '') return null;
   const n = Number(String(v).replace(/^[A-Z]{3}/, '').replace(',', '.'));
   return Number.isFinite(n) ? n : null;
@@ -204,6 +278,12 @@ async function evaluateOne(c: Condition, env: EvalEnv): Promise<[boolean, Record
     case 'ai_question': {
       const answer = await askAi(env, c.question);
       return [answer.answer === c.expect, { answer: answer.answer, reason: answer.reason, cached: answer.cached }];
+    }
+    case 'value': {
+      const left = await renderValue(c.left, env);
+      const right = await renderTemplate(c.right ?? '', env);
+      const shown = asText(left);
+      return [compareValue(left, c.op, right), { value: shown.length > 300 ? `${shown.slice(0, 300)}…` : shown, compared: right }];
     }
   }
 }

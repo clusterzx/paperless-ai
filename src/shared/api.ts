@@ -176,6 +176,8 @@ export interface DocumentRow extends DocumentSummary {
   library_id: number | null;
   custom_fields: CustomFieldValue[];
   status: DocumentStatus | null;
+  /** Number of notes on the document (#1128). */
+  note_count: number;
   /**
    * SHA-256 (hex) of the files of the current version; null where it is not known.
    * `sha256` is the file GET /api/documents/:id/file sends (the archived PDF if there is one).

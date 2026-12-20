@@ -5,7 +5,7 @@
  */
 import { describeError } from '../util/http.js';
 import { logger } from '../logger.js';
-import type { OfficeService } from '../office/service.js';
+import { WRITER_EXTENSIONS, type OfficeService } from '../office/service.js';
 import { inspectFile } from './files.js';
 import { kindOf, OFFICE_EXTENSIONS } from './formats.js';
 import { readTextFile } from './textFormats.js';
@@ -22,15 +22,26 @@ export interface PreparedFile {
   created?: string;
 }
 
-export type Converter = Pick<OfficeService, 'ready' | 'toPdf'>;
+export type Converter = Pick<OfficeService, 'ready' | 'toPdf'> & Partial<Pick<OfficeService, 'writerText'>>;
 
 export async function prepareFile(bytes: Uint8Array, mime: string, office: Converter | null): Promise<PreparedFile> {
   const kind = kindOf(mime);
   if (kind === 'office') {
     if (!office) throw new Error('No Office converter');
-    const pdf = await office.toPdf(bytes, OFFICE_EXTENSIONS[mime] ?? 'docx');
+    const ext = OFFICE_EXTENSIONS[mime] ?? 'docx';
+    const pdf = await office.toPdf(bytes, ext);
     const info = await inspectFile(pdf, 'application/pdf');
-    return { text: info.text, pages: info.pages, archive: pdf };
+    let text = info.text;
+    // Word and other text documents: the text from LibreOffice itself, not from the PDF, where
+    // letters can come in another order (#1111). The text of the PDF if that does not work.
+    if (WRITER_EXTENSIONS.has(ext) && office.writerText) {
+      try {
+        text = (await office.writerText(bytes, ext)) || info.text;
+      } catch (err) {
+        log.warn(`The text of the ${ext} document is read from its PDF: ${describeError(err)}`);
+      }
+    }
+    return { text, pages: info.pages, archive: pdf };
   }
   if (kind === 'text' || kind === 'html' || kind === 'mail') {
     const content = await readTextFile(bytes, mime);

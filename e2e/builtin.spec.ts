@@ -208,20 +208,34 @@ test('sets the default library for uploads and limits an API key to a library', 
   await expect(page.getByText('Default library saved')).toBeVisible();
 });
 
-test('builds a workflow, tests it and runs it on a document', async ({ page }) => {
+test('builds a workflow on the canvas, tests it and runs it on a document', async ({ page }) => {
   await login(page);
   await page.goto('/workflows/new');
   await page.getByLabel('Name', { exact: true }).fill('Strom markieren');
-  await page.getByLabel('Trigger', { exact: true }).selectOption('manual');
-  await page.getByLabel('Condition to add').selectOption('text');
-  await page.getByRole('button', { name: 'Add condition' }).click();
-  await page.getByLabel('Text contains').fill('Stadtwerke');
-  await page.getByLabel('Action to add').selectOption('add_tags');
-  await page.getByRole('button', { name: 'Add action' }).click();
-  await page.getByRole('region', { name: 'Then' }).getByRole('combobox', { name: 'Add…' }).fill('Energie');
-  await page.getByRole('region', { name: 'Then' }).getByRole('combobox', { name: 'Add…' }).press('Enter');
+  // A workflow without branches can also be shown as a list.
+  await page.getByRole('button', { name: 'List' }).click();
+  await expect(page.getByRole('region', { name: 'Then' })).toBeVisible();
+  await page.getByRole('button', { name: 'Canvas' }).click();
 
-  // Dry run: nothing is written, the planned change is shown.
+  // The trigger: a click on the node opens its settings.
+  const settings = page.getByRole('complementary', { name: 'Settings of the step' });
+  await page.locator('.react-flow__node').filter({ hasText: 'Trigger' }).click();
+  await settings.getByLabel('Trigger', { exact: true }).selectOption('manual');
+  // "+" at its output: an if/else with a text condition.
+  await page.getByRole('button', { name: 'Add a step after Trigger' }).click();
+  await page.getByRole('complementary', { name: 'Add a step' }).getByRole('button', { name: 'If / else' }).click();
+  await settings.getByLabel('Condition to add').selectOption('text');
+  await settings.getByRole('button', { name: 'Add condition' }).click();
+  await settings.getByLabel('Text contains').fill('Stadtwerke');
+  // "+" at its "yes" output: add a tag.
+  await page.getByRole('button', { name: 'Add a step after If / else (yes)' }).click();
+  await page.getByRole('complementary', { name: 'Add a step' }).getByRole('button', { name: 'Add tags' }).click();
+  await settings.getByRole('combobox', { name: 'Add…' }).fill('Energie');
+  await settings.getByRole('combobox', { name: 'Add…' }).press('Enter');
+  await expect(page.locator('.react-flow__node')).toHaveCount(3);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(2);
+
+  // Dry run: nothing is written, the planned change is shown, and on the nodes what ran.
   await page.getByRole('button', { name: 'Test with a document' }).click();
   await page
     .getByRole('dialog')
@@ -231,6 +245,7 @@ test('builds a workflow, tests it and runs it on a document', async ({ page }) =
   await expect(page.getByText('The workflow applies')).toBeVisible();
   await expect(page.getByRole('dialog').getByText('Add tags Energie')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.react-flow__node').getByLabel('ran')).toHaveCount(2);
 
   await page.getByRole('button', { name: 'Save workflow' }).click();
   await expect(page.getByText('Workflow saved')).toBeVisible();
@@ -254,6 +269,63 @@ test('builds a workflow, tests it and runs it on a document', async ({ page }) =
   await expect(page.getByText(/started for 1 document/)).toBeVisible();
   await page.getByRole('tab', { name: 'Activity' }).click();
   await expect(page.getByText('Workflow “Strom markieren” ran')).toBeVisible({ timeout: 15_000 });
+});
+
+test('starts a workflow from a template and stores a credential', async ({ page }) => {
+  await login(page);
+  await page.goto('/workflows');
+  await page.getByRole('button', { name: 'From a template' }).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('listitem')
+    .filter({ hasText: 'Tag documents from another system' })
+    .getByRole('button', { name: 'Use this template' })
+    .click();
+  await expect(page).toHaveURL(/\/workflows\/new\?template=webhook-tags/);
+  // Trigger, "for each" and the tag step, connected.
+  await expect(page.locator('.react-flow__node')).toHaveCount(3);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(2);
+  // Dragging a node: every node stays drawn while it moves, and the node stays where it was dropped.
+  // (The e2e code has no DOM types: the browser's getComputedStyle is reached through globalThis.)
+  type Styles = { getComputedStyle: (e: unknown) => { visibility: string } };
+  const hiddenNodes = () =>
+    page
+      .locator('.react-flow__node')
+      .evaluateAll((els) => els.filter((e) => (globalThis as unknown as Styles).getComputedStyle(e).visibility === 'hidden').length);
+  const tagNode = page.locator('.react-flow__node').filter({ hasText: 'Add the tag' });
+  const box = (await tagNode.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 20);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) {
+    await page.mouse.move(box.x + box.width / 2 + i * 4, box.y + 20 + i * 10);
+    expect(await hiddenNodes()).toBe(0);
+  }
+  await page.mouse.up();
+  const moved = (await tagNode.boundingBox())!;
+  expect(Math.round(moved.y - box.y)).toBeGreaterThan(80);
+  await page.getByLabel('Name', { exact: true }).fill('Tags von außen');
+  expect(await hiddenNodes()).toBe(0);
+  await page.getByRole('button', { name: 'Save workflow' }).click();
+  await expect(page.getByText('Workflow saved')).toBeVisible();
+  // The address of the incoming webhook is shown on the trigger.
+  await page
+    .locator('.react-flow__node')
+    .filter({ has: page.getByText('Trigger', { exact: true }) })
+    .click();
+  await expect(page.getByRole('complementary', { name: 'Settings of the step' }).getByRole('textbox').first()).toHaveValue(
+    /\/api\/hooks\/workflows\/[\w-]{32,}$/,
+  );
+
+  // A credential: stored without showing its secret again.
+  await page.goto('/settings?tab=notifications');
+  const card = page.locator('section').filter({ hasText: 'Workflows: credentials' });
+  await card.getByRole('button', { name: 'Add' }).click();
+  await page.getByRole('dialog').getByLabel('Name').fill('ERP');
+  await page.getByRole('dialog').getByLabel('Token or key').fill('erp-secret-token');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Credential saved')).toBeVisible();
+  await expect(card.getByText('ERP', { exact: true })).toBeVisible();
+  await expect(page.getByText('erp-secret-token')).toHaveCount(0);
 });
 
 test('the dashboard follows new documents without a reload', async ({ page }) => {
@@ -319,6 +391,51 @@ test('finds duplicate correspondents and merges them under one name', async ({ p
   await expect(page.getByText(/Merged into “ADAC Versicherung”/)).toBeVisible();
   await expect(page.getByText('No duplicates found')).toBeVisible();
   await expect(page.locator('li').filter({ hasText: /^ADAC Versicherung AG/ })).toHaveCount(0);
+});
+
+test('merges selected duplicates in one go and keeps a report (#1143)', async ({ page }) => {
+  await login(page);
+  for (const name of ['Telekom', 'Telekom AG', 'Vodafone', 'Vodafone GmbH', 'Allianz', 'Allianz SE']) {
+    const res = await appRequest(page).post('/api/correspondents', { data: { name } });
+    expect(res.ok(), `${name}: ${await res.text()}`).toBe(true);
+  }
+  await page.goto('/metadata?kind=correspondents');
+  await page.getByRole('button', { name: 'Find duplicates' }).click();
+  await expect(page.getByLabel('Select Telekom, Telekom AG')).toBeVisible();
+  // Select all, then leave one out; one group gets another name.
+  await page.getByLabel(/^Select all \(\d+\)$/).check();
+  await page.getByLabel('Select Allianz, Allianz SE').uncheck();
+  await page.getByLabel('Name for Vodafone, Vodafone GmbH').fill('Vodafone Deutschland');
+  await page.getByRole('button', { name: /^Merge selected \(2\)$/ }).click();
+  // The list of planned merges before anything changes.
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Merge 2 selected group(s)?')).toBeVisible();
+  await expect(dialog.getByText('Telekom, Telekom AG →')).toBeVisible();
+  await expect(dialog.getByText('Vodafone, Vodafone GmbH →')).toContainText('Vodafone Deutschland');
+  await expect(dialog.getByText(/Allianz/)).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+
+  // The report: each group with its target and a link to its documents; it stays after a reload.
+  const report = page.getByRole('region', { name: 'Report of the last merge' });
+  await expect(report.getByText('2 group(s) merged, 0 document(s) changed')).toBeVisible();
+  await expect(report.getByText('Vodafone, Vodafone GmbH →')).toContainText('Vodafone Deutschland');
+  await expect(report.getByRole('link', { name: 'Show its documents' })).toHaveCount(2);
+  await expect(page.getByLabel('Select Allianz, Allianz SE')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Find duplicates' }).click();
+  await expect(page.getByRole('region', { name: 'Report of the last merge' }).getByText(/Telekom, Telekom AG →/)).toBeVisible();
+  const names = ((await (await page.request.get('/api/correspondents')).json()) as { name: string }[]).map((c) => c.name);
+  expect(names).toEqual(expect.arrayContaining(['Telekom', 'Vodafone Deutschland', 'Allianz', 'Allianz SE']));
+  expect(names).not.toContain('Telekom AG');
+  expect(names).not.toContain('Vodafone GmbH');
+
+  // "Not the same" for the selection; the report can be hidden.
+  await page.getByLabel('Select Allianz, Allianz SE').check();
+  await page.getByRole('button', { name: /^Not the same \(1\)$/ }).click();
+  await expect(page.getByText('1 suggestion(s) marked as not the same')).toBeVisible();
+  await expect(page.getByLabel('Select Allianz, Allianz SE')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Hide report' }).click();
+  await expect(page.getByRole('region', { name: 'Report of the last merge' })).toHaveCount(0);
 });
 
 test('searches with tag:, title: … and completes names', async ({ page }) => {
@@ -438,6 +555,17 @@ test('names the libraries in the filter of the document list', async ({ page }) 
   await expect(filter.getByText('Verein', { exact: true })).toBeVisible();
   await expect(filter.getByText('Familie', { exact: true })).toBeVisible();
   await expect(filter.getByText(/^Library \d+$/)).toHaveCount(0);
+
+  // A filter that leaves no document of a library keeps the library in the filter (with 0), so the
+  // filters do not jump: here a tag only documents of "Familie" have.
+  const meta = (await (await page.request.get('/api/metadata')).json()) as { tags: { id: number; name: string }[] };
+  const familyTag = meta.tags.find((tag) => tag.name === 'mmm-sort')!;
+  await page.goto(`/documents?tags=${familyTag.id}`);
+  await expect(page.getByText('2 documents match')).toBeVisible();
+  const verein = filter.getByRole('button', { name: /^Verein/ });
+  await expect(verein).toBeVisible();
+  await expect(verein).toContainText('0');
+  await expect(filter.getByText('Familie', { exact: true })).toBeVisible();
 });
 
 test('puts the filters on top as dropdowns and keeps that and the tile size (#1113, #1114)', async ({ page }) => {
@@ -452,6 +580,22 @@ test('puts the filters on top as dropdowns and keeps that and the tile size (#11
   await expect(tags).toBeHidden();
   await expect(page.getByText('1 document match')).toBeVisible();
   await expect(bar.getByRole('button', { name: /^Tags/ })).toContainText('1');
+
+  // A second click on a tag excludes it (documents without it), a third removes it again.
+  await bar.getByRole('button', { name: /^Tags/ }).click();
+  await tags.getByRole('button', { name: /^zzz-sort/ }).click();
+  await expect(tags.getByRole('button', { name: 'zzz-sort: excluded' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/tagsNone=\d+/);
+  // Also above the list, as a struck-through chip.
+  await expect(page.locator('span[title="Excluded: documents without zzz-sort"]')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sortiertest eins' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sortiertest zwei' })).toHaveCount(0);
+  await tags.getByRole('button', { name: 'zzz-sort: excluded' }).click();
+  await expect(tags.getByRole('button', { name: /^zzz-sort/ })).toHaveAttribute('aria-pressed', 'false');
+  await expect(page).not.toHaveURL(/tagsNone=/);
+  await tags.getByRole('button', { name: /^zzz-sort/ }).click();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('1 document match')).toBeVisible();
 
   await page.getByRole('button', { name: 'Grid', exact: true }).click();
   const tile = page.getByRole('article', { name: 'Sortiertest zwei' });
@@ -602,6 +746,31 @@ test('keeps a folder view of the archive with a template', async ({ page }) => {
   await expect(page.getByText(/[1-9]\d* file\(s\)/)).toBeVisible({ timeout: 15_000 });
 });
 
+test('keeps own chat instructions and offers a chat provider without the queue switch (#1140, #1141)', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings?tab=rag');
+  const text = 'Never give an estimated amount.\nAlways answer in German.';
+  const instructions = page.getByLabel('Chat instructions (optional)');
+  await instructions.fill(text);
+  // The rules the instructions add to.
+  await page.getByText('Built-in rules of the chat').click();
+  await expect(page.getByText(/Cite the excerpts you used with their number/)).toBeVisible();
+
+  // A provider of its own for the chat: "unload when the queue is empty" is for the processing only.
+  const separate = page.getByRole('switch', { name: 'Separate AI provider for the chat' });
+  await separate.click();
+  await page.getByRole('radio', { name: /^Ollama/ }).click();
+  await expect(page.getByLabel('Keep model loaded (optional)')).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Unload the model when the queue is empty' })).toHaveCount(0);
+  // Off again: saving would test a chat provider that does not exist here.
+  await separate.click();
+
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).config.rag.chatInstructions).toBe(text);
+  await page.reload();
+  await expect(page.getByLabel('Chat instructions (optional)')).toHaveValue(text);
+});
+
 test('sets the storage path of the selected documents (#1122)', async ({ page }) => {
   await login(page);
   // The first two documents of the list, as the page shows them.
@@ -662,6 +831,43 @@ test('turns a page of a PDF as a new version', async ({ page }) => {
   await expect(page.getByText('Saved as a new version: 1 page(s) turned')).toBeVisible();
   const versions = await (await page.request.get(`/api/documents/${id}/versions`)).json();
   expect(versions[0]).toMatchObject({ version: 2, comment: '1 page(s) turned' });
+});
+
+test('tiles: page count, actions on hover; large tiles show the search match, more details and turn pages (#1127, #1128)', async ({ page }) => {
+  await login(page);
+  const res = await appRequest(page).post('/api/documents/upload', {
+    multipart: {
+      file: { name: 'blaettern.pdf', mimeType: 'application/pdf', buffer: makePdf([['Blaetterdokument Seite eins'], ['Seite zwei mit Quittengelee'], ['Seite drei']]) },
+      skipAnalysis: 'true',
+    },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+  const id = (await res.json()).results[0].documentId as number;
+  expect((await appRequest(page).post(`/api/documents/${id}/notes`, { data: { text: 'Nachsehen' } })).ok()).toBe(true);
+
+  await page.goto('/documents?view=grid&q=Quittengelee');
+  await page.getByRole('button', { name: 'Large tiles' }).click();
+  const tile = page.getByRole('article', { name: /blaettern/i });
+  const count = tile.getByTitle('3 pages');
+  await expect(count).toHaveText('3');
+  // Where the search matched, and more about the document in one line.
+  await expect(tile.locator('mark', { hasText: 'Quittengelee' })).toBeVisible();
+  await expect(tile.getByTitle(/1 note/)).toBeVisible();
+  // Turning the pages in the tile (built-in archive): the page is really rendered.
+  await tile.hover();
+  await tile.getByRole('button', { name: 'Next page' }).click();
+  await expect(count).toHaveText('2/3');
+  const second = tile.getByRole('img', { name: 'Page 2 of 3' });
+  await expect.poll(() => second.evaluate((i) => (i as unknown as { naturalWidth: number }).naturalWidth)).toBeGreaterThan(0);
+  await tile.getByRole('button', { name: 'Previous page' }).click();
+  await expect(count).toHaveText('3');
+
+  // Medium tiles: no turning; details, preview and download over the thumbnail.
+  await page.getByRole('button', { name: 'Medium tiles' }).click();
+  await expect(tile.getByRole('button', { name: 'Next page' })).toHaveCount(0);
+  await tile.hover();
+  await expect(tile.getByRole('link', { name: 'Download' })).toBeVisible();
+  await expect(tile.getByRole('link', { name: 'Download' })).toHaveAttribute('href', `/api/documents/${id}/file?original=true&inline=false`);
 });
 
 test('adds a note to a document', async ({ page }) => {
@@ -839,15 +1045,22 @@ test('speaks German to a German browser and switches the language in the account
   const page = await context.newPage();
   await page.goto('/login');
   await expect(page.locator('html')).toHaveAttribute('lang', 'de');
-  await page.fill('#username', USER);
-  await page.fill('#password', PASSWORD);
-  await page.getByRole('button', { name: de('Sign in'), exact: true }).click();
-  await expect(
-    page.getByRole('heading', {
-      level: 1,
-      name: greeting(['Good night', 'Good morning', 'Good afternoon', 'Good evening'].map(de)),
-    }),
-  ).toBeVisible();
+  const home = page.getByRole('heading', {
+    level: 1,
+    name: greeting(['Good night', 'Good morning', 'Good afternoon', 'Good evening'].map(de)),
+  });
+  // As login(): the sign-in rate limit can answer "retry in N seconds" after the other tests.
+  for (let attempt = 0; attempt < 3 && page.url().endsWith('/login'); attempt++) {
+    await page.fill('#username', USER);
+    await page.fill('#password', PASSWORD);
+    await page.getByRole('button', { name: de('Sign in'), exact: true }).click();
+    const limited = page.getByRole('alert').filter({ hasText: /Rate limit exceeded/ });
+    await expect(home.or(limited)).toBeVisible();
+    if (await home.isVisible()) break;
+    const seconds = Number(/retry in (\d+)/.exec((await limited.textContent()) ?? '')?.[1] ?? 30);
+    await page.waitForTimeout((seconds + 1) * 1000);
+  }
+  await expect(home).toBeVisible();
   expect(de('Sign in')).not.toBe('Sign in');
   await expect(
     page

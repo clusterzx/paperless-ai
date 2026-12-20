@@ -11,7 +11,8 @@ import type { LocalBackend } from '../../src/server/archive/backend.js';
 import type { AppContext } from '../../src/server/context.js';
 import { MAIN_THREAD_WAIT, OfficeRefused, OfficeService, patchMainThreadWait } from '../../src/server/office/service.js';
 import { createHarness, makeTempDir, type Harness } from '../helpers/appHarness.js';
-import { FakeOfficeEngine, makeDocx } from '../helpers/office.js';
+import { FakeOfficeEngine, makeDocx, makeOdt, makeZip } from '../helpers/office.js';
+import { makePdf } from '../helpers/pdf.js';
 
 let h: Harness;
 let cookie: string;
@@ -136,7 +137,8 @@ describe('Office documents', () => {
     const docx = makeDocx(['Mietvertrag für die Wohnung']);
     const r = await upload('mietvertrag.docx', docx);
     expect(r.status, r.reason).toBe('stored');
-    expect(fake.calls.map((c) => c.ext)).toEqual(['docx']);
+    // The PDF, and the text from LibreOffice itself (#1111).
+    expect(fake.calls.map((c) => `${c.ext} to ${c.format}`)).toEqual(['docx to pdf', 'docx to txt', 'docx to odt']);
     const doc = await detail(r.documentId!);
     expect(doc.mime_type).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     expect(doc.has_archive).toBe(true);
@@ -188,6 +190,70 @@ describe('Office documents', () => {
     expect(v2.statusCode, v2.body).toBe(200);
     expect((await detail(doc.id)).content).toBe('Mietvertrag - Nachtrag 2025');
     expect((await file(doc.id)).headers['content-disposition']).toContain('nachtrag.pdf');
+  });
+
+  it('take the text of Word documents from LibreOffice, not from the PDF (#1111)', async () => {
+    enableOffice();
+    // The PDF holds the Vietnamese marks of a fallback font after the line, as LibreOffice made it.
+    fake.lines = ['Công ty TNHH Ví D - Phòng K toán ụ ế', 'Công ty TNHH công ngh cao Ví D - MST 0999999999 ệ ụ'];
+    fake.text = 'Công ty TNHH công nghệ cao Ví Dụ - MST 0999999999\n    • Điều khoản thanh toán\nHạng mục\tĐơn giá\n';
+    fake.odt = makeOdt({
+      paragraphs: ['Công ty TNHH công nghệ cao Ví Dụ - MST 0999999999', 'Điều khoản thanh toán', 'Hạng mục', 'Đơn giá'],
+      header: 'Công ty TNHH Ví Dụ - Phòng Kế toán',
+      footer: 'Địa chỉ: Số 1 đường Ví Dụ',
+      // An address in a text box and a footnote: not in the text export.
+      bodyXml:
+        '<text:p>Kính gửi: <draw:frame><draw:text-box><text:p>Người nhận: Trần Thị Mẫu</text:p></draw:text-box></draw:frame></text:p>' +
+        '<text:p>Nội dung<text:note><text:note-citation>1</text:note-citation><text:note-body><text:p>Chú thích cuối trang</text:p></text:note-body></text:note></text:p>' +
+        '<text:p>Ghi chú<office:annotation><text:p>Bình luận nội bộ</text:p></office:annotation></text:p>',
+    });
+    const r = await upload('hop-dong.docx', makeDocx(['Công ty TNHH công nghệ cao Ví Dụ - MST 0999999999']));
+    expect(r.status, r.reason).toBe('stored');
+    const doc = await detail(r.documentId!);
+    expect(doc.content).toBe(
+      [
+        'Công ty TNHH Ví Dụ - Phòng Kế toán',
+        'Công ty TNHH công nghệ cao Ví Dụ - MST 0999999999\n    • Điều khoản thanh toán\nHạng mục\tĐơn giá',
+        'Kính gửi:\nNgười nhận: Trần Thị Mẫu\nNội dung1\nChú thích cuối trang\nGhi chú',
+        'Địa chỉ: Số 1 đường Ví Dụ',
+      ].join('\n\n'),
+    );
+    // Searchable with the words as written; the PDF is still the one LibreOffice made.
+    const found = await h.inject({
+      method: 'GET',
+      url: `/api/documents?query=${encodeURIComponent('nghệ')}`,
+      headers: { cookie },
+    });
+    expect((found.json() as { results: { id: number }[] }).results.map((d) => d.id)).toContain(doc.id);
+    expect(doc.has_archive).toBe(true);
+    expect((await file(doc.id)).headers['content-type']).toBe('application/pdf');
+    const status = (await h.inject({ method: 'GET', url: '/api/archive/office', headers: { cookie } })).json() as OfficeStatus;
+    expect(status.conversions).toBe(1); // one per document
+
+    // A spreadsheet has no text export: its text comes from the PDF.
+    fake.calls = [];
+    fake.lines = ['Nebenkosten 2024', 'Summe 212,40 EUR'];
+    const sheet = await upload(
+      'kosten.xlsx',
+      makeZip([
+        { name: '[Content_Types].xml', data: '<Types/>' },
+        { name: 'xl/workbook.xml', data: '<workbook/>' },
+      ]),
+    );
+    expect(sheet.status, sheet.reason).toBe('stored');
+    expect(fake.calls.map((c) => `${c.ext} to ${c.format}`)).toEqual(['xlsx to pdf']);
+    expect((await detail(sheet.documentId!)).content).toContain('Summe 212,40 EUR');
+
+    // When the text export fails, the text of the PDF is stored as before.
+    fake.calls = [];
+    fake.lines = ['Mietvertrag aus dem PDF'];
+    fake.behave = (_call, _ext, format) => {
+      if (format === 'txt') throw new OfficeRefused('no text export');
+      return makePdf([fake.lines]);
+    };
+    const fallback = await upload('vertrag.docx', makeDocx(['Mietvertrag']));
+    expect(fallback.status, fallback.reason).toBe('stored');
+    expect((await detail(fallback.documentId!)).content).toBe('Mietvertrag aus dem PDF');
   });
 
   it('keeps HTML and e-mails as PDF too while the converter is on (the text is still their own)', async () => {

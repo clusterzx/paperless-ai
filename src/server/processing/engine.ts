@@ -810,8 +810,10 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     }
     const reason = describeError(err);
     const attempts = this.ctx.repos.documents.markFailed(documentId, doc?.title ?? null, reason, doc?.modified ?? null);
-    log.error(`Processing document ${documentId} failed (attempt ${attempts}/${this.ctx.cfg.processing.maxAttempts}): ${reason}`);
+    const maxAttempts = this.ctx.cfg.processing.maxAttempts;
+    log.error(`Processing document ${documentId} failed (attempt ${attempts}/${maxAttempts}): ${reason}`);
     this.lastError = `Document ${documentId}: ${reason}`;
+    this.ctx.events.emitSignal({ type: 'analysis.failed', id: documentId, libraryId: doc?.library_id ?? null, reason, attempts, maxAttempts, final: attempts >= maxAttempts });
     return 'failed';
   }
 

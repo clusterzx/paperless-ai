@@ -9,6 +9,7 @@ import type { PromptRatingRow, PromptRow } from '../db/promptsRepo.js';
 import { logger } from '../logger.js';
 import { rulePrompt } from '../processing/promptRules.js';
 import { lockedRuleWorkflows } from '../workflows/promptRules.js';
+import { workflowActions } from '../../shared/workflows.js';
 import { localDay } from '../../shared/dates.js';
 
 const log = logger.child({ module: 'prompts' });
@@ -49,7 +50,7 @@ export const promptRoutes =
       const rules = new Map<number, string[]>();
       // Workflows (and prompt rules) that analyse with a prompt.
       for (const wf of [...lockedRuleWorkflows(ctx), ...ctx.repos.workflows.list()]) {
-        for (const action of wf.actions) {
+        for (const action of workflowActions(wf)) {
           if (action.type !== 'analyze' || action.prompt === null) continue;
           const p = rulePrompt(ctx, { prompt: action.prompt });
           if (p) rules.set(p.id, [...new Set([...(rules.get(p.id) ?? []), wf.name])]);

@@ -46,7 +46,8 @@ async function seed(opts?: HarnessOptions) {
   p.addDocumentType('Rechnung', 30);
   p.storagePaths.set(40, { id: 40, name: 'Finanzen', path: '{{ created_year }}/{{ correspondent }}' });
   const amount = p.addCustomField('Betrag', 'monetary', { default_currency: 'EUR' }, 50);
-  const kind = p.addCustomField('Art', 'select', { select_options: [{ id: 'a1', label: 'Strom' }, { id: 'a2', label: 'Gas' }] }, 51);
+  // A null among the options: Paperless-ngx returns such leftovers as stored (#1144).
+  const kind = p.addCustomField('Art', 'select', { select_options: [{ id: 'a1', label: 'Strom' }, null, { id: 'a2', label: 'Gas' }] }, 51);
   const count = p.addCustomField('Anzahl', 'integer', null, 52);
   // Anna's invoice: Bob may view it. Bob's contract: private. One document without owner.
   p.addDocument({
@@ -135,6 +136,11 @@ describe('migration from Paperless-ngx', () => {
       { name: 'Anzahl', value_text: 'zwölf', value_num: null, value_json: null }, // did not fit: kept as text
       { name: 'Art', value_text: 'a1', value_num: null, value_json: null },
       { name: 'Betrag', value_text: null, value_num: 84.2, value_json: '{"currency":"EUR"}' },
+    ]);
+    const art = db.prepare("SELECT extra FROM lib_custom_fields WHERE library_id = ? AND name = 'Art'").get(annaLib.id) as { extra: string };
+    expect(JSON.parse(art.extra).select_options).toEqual([
+      { id: 'a1', label: 'Strom' },
+      { id: 'a2', label: 'Gas' },
     ]);
     const files = db.prepare('SELECT kind, blob_sha256 FROM lib_document_files WHERE document_id = 101 ORDER BY kind').all() as { kind: string; blob_sha256: string }[];
     expect(files.map((f) => f.kind)).toEqual(['archive', 'original']);

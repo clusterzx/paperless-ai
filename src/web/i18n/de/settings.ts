@@ -297,6 +297,15 @@ const de: Record<string, string> = {
   'Smart search terms': 'Intelligente Suchbegriffe',
   'One short additional AI request per question extracts keywords, synonyms and translations (e.g. “rental agreement” → “Mietvertrag”). Noticeably better results; turn off for very slow local models.':
     'Eine kurze zusätzliche KI-Anfrage pro Frage ermittelt Stichwörter, Synonyme und Übersetzungen (z. B. „Mietvertrag“ → „rental agreement“). Spürbar bessere Ergebnisse; bei sehr langsamen lokalen Modellen abschalten.',
+  'Chat instructions (optional)': 'Anweisungen für den Chat (optional)',
+  'Added to the built-in rules of the chat and of the chat about one document: language, tone, format or what the AI may answer. The citations [n] and the date of today stay.':
+    'Werden an die eingebauten Regeln des Chats und des Chats zu einem Dokument angehängt: Sprache, Ton, Format oder was die KI antworten darf. Die Quellenangaben [n] und das heutige Datum bleiben erhalten.',
+  'e.g. Never give an estimated amount: say that you cannot find it. For a balance, look for the line that states it instead of adding up transactions.':
+    'z. B. Nenne nie einen geschätzten Betrag, sondern sag, dass du ihn nicht findest. Suche für einen Kontostand die Zeile, in der er steht, statt Buchungen zu addieren.',
+  'Built-in rules of the chat': 'Eingebaute Regeln des Chats',
+  'Separate AI provider for the chat': 'Eigener KI-Anbieter für den Chat',
+  'Document processing keeps the AI provider and model from the AI settings. When enabled, the chat and its smart search terms use only the settings below. Nothing is inherited from the main AI settings.':
+    'Die Dokumentverarbeitung nutzt weiter den KI-Anbieter und das Modell aus den KI-Einstellungen. Wenn aktiviert, nutzen der Chat und die intelligenten Suchbegriffe ausschließlich die folgenden Einstellungen. Nichts wird aus den Haupt-KI-Einstellungen übernommen.',
   'Automatic – no text or poor text': 'Automatisch – kein oder schlechter Text',
   'Recommended. Before the AI analysis, documents without text or with garbled text are read with OCR.':
     'Empfohlen. Vor der KI-Analyse werden Dokumente ohne Text oder mit verstümmeltem Text per OCR gelesen.',

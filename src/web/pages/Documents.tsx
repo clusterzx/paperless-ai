@@ -4,11 +4,12 @@ import {
   Bookmark,
   CheckSquare,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Combine,
   CalendarDays,
   Download,
   Eye,
-  Files,
   FileText,
   FileUp,
   Filter,
@@ -22,6 +23,7 @@ import {
   Play,
   Sparkles,
   Square,
+  SquareMinus,
   Trash2,
   X,
 } from 'lucide-react';
@@ -64,6 +66,7 @@ import {
   apiParams,
   DocumentThumb,
   idSet,
+  INVERT_THUMB,
   searchFromState,
   SORT_OPTIONS,
   stateFromSearch,
@@ -77,7 +80,8 @@ import {
 import { errorMessage, get, post, qs } from '../lib/api';
 import { useAsync, useDebounced, useLocalStorage } from '../lib/hooks';
 import { cn, formatDate, formatNumber } from '../lib/format';
-import { useMetadata, type MetadataLookup } from '../lib/metadata';
+import { useMetadata, type CustomFieldMeta, type MetadataLookup } from '../lib/metadata';
+import { fieldDraftValue, formatMonetary } from '../components/customFieldInput';
 import { useLiveEvents } from '../lib/live';
 import { useSession } from '../lib/session';
 import { t } from '../lib/i18n';
@@ -91,6 +95,147 @@ const TILE_GRID: Record<TileSize, string> = {
   l: 'grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-5',
 };
 type TileSize = 's' | 'm' | 'l';
+
+/**
+ * Each size with its role (#1127): S to scan many documents, M for every day, L to check one
+ * without opening it. The text grows with the tile; S and M end after two and three lines.
+ */
+const TILE_TEXT: Record<TileSize, string> = {
+  s: 'line-clamp-2 text-[12px] leading-snug',
+  m: 'line-clamp-3 text-[13px] leading-snug',
+  l: 'line-clamp-4 text-[14px] leading-snug',
+};
+
+/** The status is shown only when it needs a look: not analysed yet, or the analysis failed (#1127). */
+const needsAttention = (status: DocumentRow['status']) => status === null || status === 'failed';
+
+/** A custom field value for reading on a tile (#1128). */
+function fieldText(def: CustomFieldMeta | undefined, value: unknown): string {
+  if (value === null || value === undefined || value === '') return '';
+  if (def?.data_type === 'boolean') return value ? t('yes') : t('no');
+  if (def?.data_type === 'date' && typeof value === 'string') return formatDate(value);
+  if (def?.data_type === 'documentlink') return (Array.isArray(value) ? value : [value]).map((v) => `#${String(v)}`).join(', ');
+  const text = fieldDraftValue(def, value);
+  return def?.data_type === 'monetary' && text ? formatMonetary(text, def.extra_data?.default_currency) : text;
+}
+
+/** Details, preview and download of a tile: a row (L), or over the thumbnail (S, M). */
+function TileActions({ id, overlay }: { id: number; overlay?: boolean }) {
+  const round = 'flex size-8 items-center justify-center rounded-full bg-surface/95 text-fg shadow-sm hover:bg-surface';
+  const links = (
+    <>
+      <Link href={`/documents/${id}`} title={t('Details')} aria-label={t('Details')} className={overlay ? round : undefined}>
+        <FileText className="size-4" />
+      </Link>
+      <a href={`/api/documents/${id}/file`} target="_blank" rel="noopener" title={t('Preview')} aria-label={t('Preview')} className={overlay ? round : undefined}>
+        <Eye className="size-4" />
+      </a>
+      <a href={`/api/documents/${id}/file?original=true&inline=false`} download title={t('Download')} aria-label={t('Download')} className={overlay ? round : undefined}>
+        <Download className="size-4" />
+      </a>
+    </>
+  );
+  return overlay ? (
+    <div
+      className={cn(
+        'absolute inset-x-0 bottom-0 z-10 flex justify-center gap-1.5 bg-gradient-to-t from-black/45 to-transparent px-2 pt-6 pb-2 transition',
+        // Shown when the tile is pointed at or has the focus; always on touch screens (no hover there).
+        'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100',
+      )}
+    >
+      {links}
+    </div>
+  ) : (
+    <div className="relative z-10 grid grid-cols-3 divide-x divide-border border-t border-border text-muted [&>*]:flex [&>*]:h-9 [&>*]:items-center [&>*]:justify-center [&>*]:transition [&>*:hover]:bg-surface-2 [&>*:hover]:text-fg contrast:text-accent-text">
+      {links}
+    </div>
+  );
+}
+
+/**
+ * The thumbnail of a tile (#1127, #1128): shorter in S and M (most of the first page: letterhead,
+ * sender, subject), the whole page in L. The number of pages as a badge; in L of the built-in
+ * archive, arrows turn the pages.
+ */
+function TileThumb({ doc, size, canTurn }: { doc: DocumentRow; size: TileSize; canTurn: boolean }) {
+  const [page, setPage] = useState(1);
+  const [failed, setFailed] = useState(false);
+  const pages = doc.page_count ?? 0;
+  const turn = canTurn && size === 'l' && pages > 1;
+  const go = (to: number) => {
+    setFailed(false);
+    setPage(Math.min(pages, Math.max(1, to)));
+  };
+  const arrow = 'absolute top-1/2 z-10 flex size-8 -translate-y-1/2 items-center justify-center rounded-full bg-surface/95 text-fg shadow-sm transition hover:bg-surface disabled:hidden';
+  const showOnHover = 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100';
+  return (
+    <div className={cn('relative border-b border-border', size === 'l' ? 'aspect-[3/4]' : 'aspect-square')}>
+      {page === 1 ? (
+        <DocumentThumb id={doc.id} className="h-full w-full" />
+      ) : failed ? (
+        <div className="flex h-full w-full items-center justify-center bg-surface-2">
+          <FileText className="size-6 text-faint" />
+        </div>
+      ) : (
+        <img
+          src={`/api/documents/${doc.id}/pages/${page}/image?width=480`}
+          alt={t('Page {page} of {pages}', { page, pages })}
+          className={cn('h-full w-full bg-surface-2 object-cover object-top', INVERT_THUMB)}
+          onError={() => setFailed(true)}
+        />
+      )}
+      {pages > 0 && (
+        <span
+          className="absolute top-2 right-2 z-10 rounded-full bg-black/60 px-1.5 py-px text-[10.5px] font-medium text-white tabular-nums"
+          title={pages === 1 ? t('{n} page', { n: pages }) : t('{n} pages', { n: pages })}
+        >
+          {turn && page > 1 ? `${page}/${pages}` : pages}
+        </span>
+      )}
+      {turn && (
+        <>
+          <button type="button" className={cn(arrow, showOnHover, 'left-2')} disabled={page <= 1} onClick={() => go(page - 1)} aria-label={t('Previous page')}>
+            <ChevronLeft className="size-4" />
+          </button>
+          <button type="button" className={cn(arrow, showOnHover, 'right-2')} disabled={page >= pages} onClick={() => go(page + 1)} aria-label={t('Next page')}>
+            <ChevronRight className="size-4" />
+          </button>
+        </>
+      )}
+      {size !== 'l' && <TileActions id={doc.id} overlay />}
+    </div>
+  );
+}
+
+/**
+ * More about a document in L, in one line of chips (#1128): its custom fields, storage path, the
+ * day it was added and its notes. Only what is filled; what does not fit is in the tooltip.
+ */
+function TileFacts({ doc, meta }: { doc: DocumentRow; meta: MetadataLookup }) {
+  const facts: string[] = [];
+  for (const f of doc.custom_fields) {
+    const def = meta.customFields.find((c) => c.id === f.field);
+    const text = fieldText(def, f.value);
+    if (def && text) facts.push(`${def.name}: ${text}`);
+  }
+  const path = meta.storagePathName(doc.storage_path);
+  if (path) facts.push(`${t('Storage path')}: ${path}`);
+  if (doc.added) facts.push(`${t('Added')}: ${formatDate(doc.added)}`);
+  if (doc.note_count) facts.push(doc.note_count === 1 ? t('1 note') : t('{n} notes', { n: doc.note_count }));
+  if (!facts.length) return null;
+  return (
+    <div
+      className="relative z-10 flex gap-1 overflow-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,black_85%,transparent)]"
+      title={facts.join('\n')}
+    >
+      {facts.map((f) => (
+        <span key={f} className="shrink-0 rounded-md bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted">
+          {f}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 /** "Correspondent: Title", the correspondent in bold and the accent colour, as in Paperless-ngx (#1116). */
 function TitleWithCorrespondent({
@@ -117,10 +262,18 @@ function TitleWithCorrespondent({
 
 // ---------------------------------------------------------------- filters
 
+/** A tag in the filter: the first click includes it, the second excludes it, the third removes it. */
+function nextTagFilter(state: ListState, id: number): Partial<ListState> {
+  if (idSet(state.tags).includes(id)) return { tags: toggleId(state.tags, id), tagsNone: toggleId(state.tagsNone, id) };
+  if (idSet(state.tagsNone).includes(id)) return { tagsNone: toggleId(state.tagsNone, id) };
+  return { tags: toggleId(state.tags, id) };
+}
+
 function FacetList({
   title,
   items,
   selected,
+  excluded,
   onToggle,
   extra,
   bare = false,
@@ -129,6 +282,8 @@ function FacetList({
   title: string;
   items: { id: number; name: string; count: number }[];
   selected: number[];
+  /** Tags: excluded with a second click (documents without them). */
+  excluded?: number[];
   onToggle: (id: number) => void;
   extra?: ReactNode;
   /** In a dropdown of the filter bar: no heading, the search earlier, every entry (the dropdown scrolls). */
@@ -138,13 +293,18 @@ function FacetList({
 }) {
   const [all, setAll] = useState(false);
   const [find, setFind] = useState('');
-  const sorted = [...items].sort(
-    (a, b) =>
-      Number(selected.includes(b.id)) - Number(selected.includes(a.id)) || b.count - a.count || a.name.localeCompare(b.name),
-  );
+  const chosen = (id: number) => selected.includes(id) || Boolean(excluded?.includes(id));
+  const sorted = [...items].sort((a, b) => Number(chosen(b.id)) - Number(chosen(a.id)) || b.count - a.count || a.name.localeCompare(b.name));
   const filtered = find ? sorted.filter((i) => i.name.toLowerCase().includes(find.toLowerCase())) : sorted;
   const shown = all || find || bare ? filtered : filtered.slice(0, 8);
-  if (!items.length && !extra) return null;
+  // A section stays when the filter leaves nothing to choose in it, so the filters do not jump.
+  if (!items.length && !extra)
+    return (
+      <section>
+        {!bare && <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>}
+        <p className="px-2 py-1 text-xs text-faint">{t('None in these documents')}</p>
+      </section>
+    );
   return (
     <section>
       {!bare && <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>}
@@ -160,20 +320,30 @@ function FacetList({
       <ul className="space-y-0.5">
         {shown.map((i) => {
           const on = selected.includes(i.id);
+          const off = Boolean(excluded?.includes(i.id));
           return (
             <li key={i.id}>
               <button
                 type="button"
                 onClick={() => onToggle(i.id)}
-                aria-pressed={on}
+                aria-pressed={on || off}
+                aria-label={off ? t('{name}: excluded', { name: i.name }) : undefined}
+                title={excluded ? (on ? t('Click again to exclude {name}', { name: i.name }) : off ? t('Excluded: documents without {name}', { name: i.name }) : undefined) : undefined}
                 className={cn(
                   'flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-sm transition hover:bg-surface-2',
                   on && 'bg-accent-soft text-accent-text',
+                  off && 'bg-danger/10 text-danger hover:bg-danger/15',
                 )}
               >
-                {on ? <CheckSquare className="size-3.5 shrink-0" /> : <Square className="size-3.5 shrink-0 text-muted" />}
+                {off ? (
+                  <SquareMinus className="size-3.5 shrink-0" />
+                ) : on ? (
+                  <CheckSquare className="size-3.5 shrink-0" />
+                ) : (
+                  <Square className="size-3.5 shrink-0 text-muted" />
+                )}
                 {tagColor && <TagDot name={i.name} color={tagColor(i.id)} />}
-                <span className="min-w-0 flex-1 truncate">{i.name}</span>
+                <span className={cn('min-w-0 flex-1 truncate', off && 'line-through')}>{i.name}</span>
                 <span className="text-xs text-muted tabular-nums">{formatNumber(i.count)}</span>
               </button>
             </li>
@@ -226,12 +396,15 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
     (signal) => (withLibraries ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
     [withLibraries],
   );
+  // Every library the user can read, also those without a match in the current filter (count 0):
+  // the section does not vanish when a filter leaves only one library with documents.
   const libraries = useMemo(() => {
     const names = new Map((libraryList.data ?? []).map((l) => [l.id, l.name]));
-    return (facets?.libraries ?? []).map((l) => ({
-      id: l.id,
-      name: names.get(l.id) ?? t('Library {id}', { id: l.id }),
-      count: l.count,
+    const ids = [...new Set([...(libraryList.data ?? []).map((l) => l.id), ...(facets?.libraries ?? []).map((l) => l.id)])];
+    return ids.map((id) => ({
+      id,
+      name: names.get(id) ?? t('Library {id}', { id }),
+      count: count(facets?.libraries, id),
     }));
   }, [facets, libraryList.data]);
   const sections: FilterSection[] = [];
@@ -251,19 +424,24 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
       ),
     });
   }
-  const tags = withCounts(meta.tags, facets?.tags, idSet(state.tags));
-  if (tags.length) {
+  // Tags have three states: a click includes a tag, a second click excludes it, a third one removes it.
+  const includedTags = idSet(state.tags);
+  const excludedTags = idSet(state.tagsNone);
+  const tags = withCounts(meta.tags, facets?.tags, [...includedTags, ...excludedTags]);
+  // Shown as long as there are tags at all, also when none is in the documents of the filter.
+  if (meta.tags.length) {
     sections.push({
       key: 'tags',
       title: t('Tags'),
-      active: idSet(state.tags).length,
+      active: includedTags.length + excludedTags.length,
       content: (
         <FacetList
           bare={bare}
           title={t('Tags')}
           items={tags}
-          selected={idSet(state.tags)}
-          onToggle={(id) => set({ tags: toggleId(state.tags, id) })}
+          selected={includedTags}
+          excluded={excludedTags}
+          onToggle={(id) => set(nextTagFilter(state, id))}
           tagColor={meta.tagColor}
         />
       ),
@@ -296,7 +474,7 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
   });
   const documentTypes = state.documentType === 'none' ? [] : idSet(state.documentType);
   const typeItems = withCounts(meta.documentTypes, facets?.documentTypes, documentTypes);
-  if (typeItems.length) {
+  if (meta.documentTypes.length) {
     sections.push({
       key: 'documentType',
       title: t('Document type'),
@@ -991,6 +1169,17 @@ export default function DocumentsPage() {
                   </button>
                 </Badge>
               ))}
+              {/* Excluded tags: documents without them. */}
+              {idSet(state.tagsNone).map((tag) => (
+                <Badge key={`n${tag}`} tone="danger">
+                  <span title={t('Excluded: documents without {name}', { name: meta.tagName(tag) })} className="inline-flex items-center gap-1">
+                    <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> <span className="line-through">{meta.tagName(tag)}</span>
+                  </span>
+                  <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tagsNone: toggleId(state.tagsNone, tag) })}>
+                    <X className="size-3" />
+                  </button>
+                </Badge>
+              ))}
               {state.correspondent && (
                 <Badge tone="accent">
                   {state.correspondent === 'none'
@@ -1085,14 +1274,14 @@ export default function DocumentsPage() {
                         <Square className="size-4 text-muted" />
                       )}
                     </button>
-                    <DocumentThumb id={d.id} className="aspect-[3/4] border-b border-border" />
+                    <TileThumb doc={d} size={tileSize} canTurn={Boolean(archive?.capabilities.libraries)} />
                     {/*
-                     * As the cards of Paperless-ngx (#1120): "Correspondent: Title" in full, the tags
-                     * under it, then type, date and pages, and the actions. The title is the link to the
-                     * document and covers the whole card; correspondent, tags, type and actions lie above it.
+                     * As the cards of Paperless-ngx (#1120): "Correspondent: Title", the tags under it,
+                     * then type and date. The title is the link to the document and covers the whole
+                     * card; correspondent, tags, type and actions lie above it.
                      */}
                     <div className={cn('space-y-2', tileSize === 's' ? 'p-2' : 'px-3 pt-2.5 pb-3')}>
-                      <p className="line-clamp-6 text-[13px] leading-snug text-fg hyphens-auto [overflow-wrap:anywhere]">
+                      <p className={cn('text-fg hyphens-auto [overflow-wrap:anywhere]', TILE_TEXT[tileSize])}>
                         {correspondent && (
                           <>
                             {/* Inline, so that "Correspondent: Title" flows like text (a <button> wraps as a box). */}
@@ -1117,7 +1306,7 @@ export default function DocumentsPage() {
                         <Link
                           id={`tile-${d.id}`}
                           href={`/documents/${d.id}`}
-                          title={d.title}
+                          title={correspondent ? `${correspondent}: ${d.title}` : d.title}
                           className="after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-accent"
                         >
                           {d.title}
@@ -1126,11 +1315,23 @@ export default function DocumentsPage() {
                       {tileSize !== 's' && (
                         <TagChips ids={d.tags} name={meta.tagName} color={meta.tagColor} onPick={filterBy.tag} max={tileSize === 'l' ? 8 : 4} />
                       )}
+                      {/* L: where a search matched, and more about the document (#1128). */}
+                      {tileSize === 'l' && d.snippet && (
+                        <p
+                          className="line-clamp-3 text-xs text-muted [&_mark]:rounded [&_mark]:bg-warn/25 [&_mark]:px-0.5 [&_mark]:text-fg"
+                          dangerouslySetInnerHTML={{ __html: sanitizeSnippet(d.snippet) }}
+                        />
+                      )}
+                      {tileSize === 'l' && <TileFacts doc={d} meta={meta} />}
                     </div>
                     {tileSize === 's' ? (
                       <div className="mt-auto flex items-center justify-between px-2 pb-2 text-[11px] text-muted">
                         <span>{formatDate(d.created)}</span>
-                        <StatusIcon status={d.status} />
+                        {needsAttention(d.status) && (
+                          <span className="relative z-10">
+                            <StatusIcon status={d.status} />
+                          </span>
+                        )}
                       </div>
                     ) : (
                       <>
@@ -1151,28 +1352,15 @@ export default function DocumentsPage() {
                           <div className="flex items-center gap-2">
                             <CalendarDays />
                             <span className="flex-1">{formatDate(d.created)}</span>
-                            <span className="relative z-10">
-                              <StatusIcon status={d.status} />
-                            </span>
+                            {needsAttention(d.status) && (
+                              <span className="relative z-10">
+                                <StatusIcon status={d.status} />
+                              </span>
+                            )}
                           </div>
-                          {d.page_count ? (
-                            <div className="flex items-center gap-2">
-                              <Files />
-                              <span>{d.page_count === 1 ? t('{n} page', { n: d.page_count }) : t('{n} pages', { n: d.page_count })}</span>
-                            </div>
-                          ) : null}
                         </div>
-                        <div className="relative z-10 grid grid-cols-3 divide-x divide-border border-t border-border text-muted [&>*]:flex [&>*]:h-9 [&>*]:items-center [&>*]:justify-center [&>*]:transition [&>*:hover]:bg-surface-2 [&>*:hover]:text-fg contrast:text-accent-text">
-                          <Link href={`/documents/${d.id}`} title={t('Details')} aria-label={t('Details')}>
-                            <FileText className="size-4" />
-                          </Link>
-                          <a href={`/api/documents/${d.id}/file`} target="_blank" rel="noopener" title={t('Preview')} aria-label={t('Preview')}>
-                            <Eye className="size-4" />
-                          </a>
-                          <a href={`/api/documents/${d.id}/file?original=true&inline=false`} download title={t('Download')} aria-label={t('Download')}>
-                            <Download className="size-4" />
-                          </a>
-                        </div>
+                        {/* The actions stay in L, the size to work with documents; S and M show them over the thumbnail. */}
+                        {tileSize === 'l' && <TileActions id={d.id} />}
                       </>
                     )}
                   </article>

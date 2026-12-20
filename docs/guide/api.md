@@ -27,6 +27,8 @@ The REST API is documented at `/api-docs` (OpenAPI) of your instance.
 
 **Several documents at once:** `POST /api/documents/bulk` with `ids` (or `filter`, the filters of the list) and `action`: `edit`, `delete`, `analyze`, `ocr` or `restore`. `edit` takes `addTags`, `removeTags`, `correspondent`, `documentType`, `customField`, `libraryId` and, in the built-in archive, `storagePath`: the id of a storage path of the documents' library (`GET /api/storage-paths`), `null` for none. In companion mode `storagePath` is refused, because storage paths are set in Paperless-ngx. The answer is `{ "ok": 2, "failed": [{ "id": 7, "error": "…" }], "ref": "bulk:…" }`: a document that cannot be changed (for example with a storage path of another library) is listed in `failed`, the others are changed. In the built-in archive every change is in the change log of its document with that `ref` and can be undone there (`GET /api/documents/:id/activity`, `POST /api/documents/:id/events/:eventId/undo`).
 
+**Starting a workflow from outside:** a workflow with the trigger *An incoming webhook* has its own address, `POST` (or `GET`) `/api/hooks/workflows/<token>` - no API key, the token in the address is the secret. Name documents with `documentId` or `documentIds` in a JSON body or the query; the body is available to the workflow as `{{trigger.body…}}`. The answer is `202 { "queued": 1, "runs": [17], "skipped": [] }`. Details: [docs/standalone/workflows.md](../standalone/workflows.md) §7.7.
+
 ## Sync clients
 
 For clients that mirror the archive (one-way sync, backups) or check before an upload whether a file is already there:

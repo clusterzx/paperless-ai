@@ -105,6 +105,8 @@ export const pdfEditRoutes =
         schema: {
           hide: true,
           params: z.object({ id: z.coerce.number().int().positive(), page: z.coerce.number().int().min(1).max(5000) }),
+          // The editor's small pages, or the size of a thumbnail for the large tiles (#1128): never more.
+          querystring: z.object({ width: z.coerce.number().int().min(120).max(480).default(240) }),
         },
       },
       async (req, reply) => {
@@ -113,18 +115,18 @@ export const pdfEditRoutes =
         const original = b.fileRow(row.id, row.current_version, 'original');
         const file = original?.mime_type === 'application/pdf' ? original : b.fileRow(row.id, row.current_version, 'archive');
         if (!file) throw badRequest('Not a PDF');
-        const key = `${file.blob_sha256}:${req.params.page}`;
+        const key = `${file.blob_sha256}:${req.params.page}:${req.query.width}`;
         let image = pageImages.get(key);
         if (!image) {
           image =
-            (await renderPdfPage(new Uint8Array(await b.blobs.read(file.blob_sha256)), req.params.page - 1, 240)) ?? undefined;
+            (await renderPdfPage(new Uint8Array(await b.blobs.read(file.blob_sha256)), req.params.page - 1, req.query.width)) ?? undefined;
           if (!image) throw new HttpProblem(404, 'No such page');
           pageImages.set(key, image);
           if (pageImages.size > 300) pageImages.delete(pageImages.keys().next().value!);
         }
         return reply
           .header('Cache-Control', 'private, max-age=3600')
-          .header('ETag', `"${key.slice(0, 16)}-${req.params.page}"`)
+          .header('ETag', `"${key.slice(0, 16)}-${req.params.page}-${req.query.width}"`)
           .header('Content-Security-Policy', "default-src 'none'; sandbox")
           .type('image/webp')
           .send(image);

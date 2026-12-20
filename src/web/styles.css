@@ -499,3 +499,60 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Workflow canvas (React Flow, workflowCanvas.tsx): handles, controls and mini map in the app's colours. */
+.wf-canvas .react-flow__handle {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  border: 2px solid var(--surface);
+  background: var(--border-strong);
+}
+.wf-canvas .react-flow__handle.wf-error {
+  background: var(--danger);
+}
+.wf-canvas .react-flow__handle.connectionindicator:hover,
+.wf-canvas .react-flow__handle.connectingfrom {
+  background: var(--accent);
+}
+.wf-canvas .react-flow__connection-path {
+  stroke: var(--accent);
+  stroke-width: 2;
+  fill: none;
+}
+.wf-canvas .react-flow__controls {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.wf-canvas .react-flow__controls-button {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+.wf-canvas .react-flow__controls-button:last-child {
+  border-bottom: 0;
+}
+.wf-canvas .react-flow__controls-button:hover {
+  background: var(--surface-2);
+}
+.wf-canvas .react-flow__controls-button svg {
+  max-width: 12px;
+  max-height: 12px;
+  fill: currentColor;
+}
+.wf-canvas .react-flow__minimap {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}

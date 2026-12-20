@@ -559,6 +559,36 @@ describe('custom field queries', () => {
   const query = (q: unknown, extra = '') =>
     get(`/ngx/api/documents/?ordering=id${extra}&custom_field_query=${encodeURIComponent(typeof q === 'string' ? q : JSON.stringify(q))}`);
 
+  it('copes with broken options that an older import stored (#1144)', async () => {
+    const status = await addCustomField('Status', 'select', { select_options: [{ id: null, label: 'Offen' }, { id: null, label: 'Erledigt' }] });
+    const paid = await addCustomField('Bezahlt', 'boolean');
+    const [open, done] = status.extra_data.select_options;
+    // What an import from Paperless-ngx kept before the options were cleaned up.
+    const store = (id: number, extra: unknown) => h.ctx.db.prepare('UPDATE lib_custom_fields SET extra = ? WHERE id = ?').run(JSON.stringify(extra), id);
+    store(status.id, { select_options: [null, open, 7, done], default_currency: null });
+    store(paid.id, { select_options: [null], default_currency: null });
+    h.ctx.metadata(h.ctx.repos.libraries.list()[0].id).invalidate();
+
+    const fields = (await get('/ngx/api/custom_fields/')).json().results as { name: string; extra_data: { select_options: unknown[] } }[];
+    expect(fields.find((f) => f.name === 'Status')?.extra_data.select_options).toEqual([open, done]);
+    expect(fields.find((f) => f.name === 'Bezahlt')?.extra_data.select_options).toEqual([]);
+    const strom = await addDocument('Strom', 'Stadtwerke Strom');
+    await setFields(strom, [
+      { field: status.id, value: done.id },
+      { field: paid.id, value: true },
+    ]);
+    expect((await query(['Status', 'exact', 'Erledigt'])).json().results.map((d: { id: number }) => d.id)).toEqual([strom]);
+    // New options keep the ids of the old ones.
+    const changed = await h.inject({ method: 'PATCH', url: `/ngx/api/custom_fields/${status.id}/`, headers: auth(), payload: { extra_data: { select_options: [open, done, { id: null, label: 'Storniert' }] } } });
+    expect(changed.statusCode, changed.body).toBe(200);
+    expect(changed.json().extra_data.select_options.slice(0, 2)).toEqual([open, done]);
+    const cookie = await h.login();
+    const meta = (await h.inject({ method: 'GET', url: '/api/metadata', headers: { cookie } })).json() as { customFields: { name: string; extra_data: { select_options: unknown[] } }[] };
+    expect(meta.customFields.find((f) => f.name === 'Bezahlt')?.extra_data.select_options).toEqual([]);
+    const doc = (await h.inject({ method: 'GET', url: `/api/documents/${strom}`, headers: { cookie } })).json() as { custom_fields: { field: number; value: unknown }[] };
+    expect(doc.custom_fields).toEqual(expect.arrayContaining([expect.objectContaining({ field: status.id, value: done.id })]));
+  });
+
   it('filters by custom field values as Paperless-ngx does', async () => {
     const amount = await addCustomField('Betrag', 'monetary', { default_currency: 'EUR' });
     const invoice = await addCustomField('Rechnungsnummer', 'string');

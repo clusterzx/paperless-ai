@@ -3,6 +3,7 @@
  * (value_text / value_num / value_date / value_json), so that range filters and sorting use indexes.
  */
 import { ArchiveError, type CustomFieldType } from '../backend/types.js';
+import { selectOptionObjects } from '../paperless/selectOptions.js';
 
 export interface FieldColumns {
   value_text: string | null;
@@ -110,8 +111,8 @@ export function displayValue(dataType: string, value: unknown, options: SelectOp
 
 export function parseOptions(extra: string | null | undefined): SelectOption[] {
   try {
-    const e = JSON.parse(extra || '{}') as { select_options?: SelectOption[] };
-    return Array.isArray(e.select_options) ? e.select_options : [];
+    const e = JSON.parse(extra || '{}') as { select_options?: unknown } | null;
+    return selectOptionObjects(e?.select_options);
   } catch {
     return [];
   }

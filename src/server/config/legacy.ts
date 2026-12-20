@@ -11,6 +11,7 @@ import { isAppRedirectUri } from '../util/appRedirectUri.js';
 import type { AppConfig, CustomFieldConfig, DeepPartial } from './schema.js';
 import { CUSTOM_FIELD_TYPES } from './schema.js';
 import { normalizePaperlessUrl } from './url.js';
+import { CHAT_INSTRUCTIONS_MAX } from '../../shared/chatPrompt.js';
 
 type Env = Record<string, string | undefined>;
 
@@ -124,6 +125,8 @@ export const ENV_MAPPINGS: Mapping[] = [
     parse: (v) => (/^(builtin|built-in|standalone)$/i.test(v.trim()) ? 'builtin' : v.trim().toLowerCase()),
   },
   { env: 'PAPERLESS_AI_STORAGE_DIR', path: 'archive.builtin.storageDir', parse: s },
+  { env: 'PAPERLESS_AI_WORKFLOW_HTTP_ACCESS', path: 'workflows.httpAccess', parse: (v) => v.trim().toLowerCase() },
+  { env: 'PAPERLESS_AI_WORKFLOW_HTTP_ALLOWED_HOSTS', path: 'workflows.httpAllowedHosts', parse: (v) => parseList(v) },
   { env: 'PAPERLESS_AI_SMTP_HOST', path: 'notifications.smtp.host', parse: s },
   { env: 'PAPERLESS_AI_SMTP_PORT', path: 'notifications.smtp.port', parse: s },
   { env: 'PAPERLESS_AI_SMTP_SECURITY', path: 'notifications.smtp.security', parse: s },
@@ -250,6 +253,19 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'RAG_QUERY_PROMPT', path: 'rag.queryPrompt', parse: (v) => v },
   { env: 'RAG_DOCUMENT_PROMPT', path: 'rag.documentPrompt', parse: (v) => v },
   { env: 'RAG_QUERY_EXPANSION', path: 'rag.queryExpansion', parse: b },
+  // Separate AI provider/model for the chat and its query analysis (#1141).
+  { env: 'RAG_CHAT_LLM_ENABLED', path: 'rag.chatLlmEnabled', parse: b },
+  { env: 'RAG_CHAT_INSTRUCTIONS', path: 'rag.chatInstructions', parse: (v) => decodeLegacyPrompt(v).slice(0, CHAT_INSTRUCTIONS_MAX) || undefined },
+  { env: 'RAG_CHAT_AI_PROVIDER', path: 'rag.chat.provider', parse: (v) => v.trim().toLowerCase() },
+  { env: 'RAG_CHAT_TOKEN_LIMIT', path: 'rag.chat.tokenLimit', parse: i },
+  { env: 'RAG_CHAT_RESPONSE_TOKENS', path: 'rag.chat.responseTokens', parse: i },
+  { env: 'RAG_CHAT_TEMPERATURE', path: 'rag.chat.temperature', parse: (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined) },
+  { env: 'RAG_CHAT_TIMEOUT_SECONDS', path: 'rag.chat.timeoutSeconds', parse: i },
+  { env: 'RAG_CHAT_OLLAMA_CONTEXT_SIZE', path: 'rag.chat.ollama.contextSize', parse: i },
+  { env: 'RAG_CHAT_OLLAMA_THINK', path: 'rag.chat.ollama.think', parse: parseThink },
+  { env: 'RAG_CHAT_OLLAMA_KEEP_ALIVE', path: 'rag.chat.ollama.keepAlive', parse: s },
+  { env: 'RAG_CHAT_CUSTOM_EXTRA_BODY', path: 'rag.chat.custom.extraBody', parse: s },
+  { env: 'RAG_CHAT_AZURE_API_VERSION', path: 'rag.chat.azure.apiVersion', parse: s },
 
   { env: 'OCR_ENABLED', path: 'ocr.enabled', parse: b },
   { env: 'OCR_MODE', path: 'ocr.mode', parse: (v) => v.trim().toLowerCase() },
@@ -331,6 +347,35 @@ export function configFromEnv(env: Env): EnvMappingResult {
     if (parsed === undefined) continue;
     set(values, m.path, parsed);
     paths.set(m.path, m.env);
+  }
+  // Map the shorthand RAG_CHAT_MODEL / RAG_CHAT_BASE_URL / RAG_CHAT_API_KEY onto the selected chat provider.
+  const chatProviderRaw = env.RAG_CHAT_AI_PROVIDER?.trim().toLowerCase() || 'openai';
+  const chatMap: Record<string, { model?: string; url?: string; key?: string }> = {
+    openai: { model: 'rag.chat.openai.model', key: 'rag.chat.openai.apiKey' },
+    anthropic: { model: 'rag.chat.anthropic.model', url: 'rag.chat.anthropic.baseUrl', key: 'rag.chat.anthropic.apiKey' },
+    ollama: { model: 'rag.chat.ollama.model', url: 'rag.chat.ollama.url' },
+    custom: { model: 'rag.chat.custom.model', url: 'rag.chat.custom.baseUrl', key: 'rag.chat.custom.apiKey' },
+    azure: { model: 'rag.chat.azure.deployment', url: 'rag.chat.azure.endpoint', key: 'rag.chat.azure.apiKey' },
+  };
+  const target = chatMap[chatProviderRaw];
+  if (target) {
+    const shorthand: [string, string | undefined][] = [
+      ['RAG_CHAT_MODEL', target.model],
+      ['RAG_CHAT_BASE_URL', target.url],
+      ['RAG_CHAT_API_KEY', target.key],
+    ];
+    for (const [envName, cfgPath] of shorthand) {
+      if (!cfgPath) continue;
+      const raw = env[envName];
+      if (raw === undefined) continue;
+      const val = raw.trim();
+      if (!val) {
+        empty.push(envName);
+        continue;
+      }
+      set(values, cfgPath, val);
+      paths.set(cfgPath, envName);
+    }
   }
   return { values: values as DeepPartial<AppConfig>, paths, empty };
 }

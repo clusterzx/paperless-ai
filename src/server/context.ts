@@ -19,7 +19,7 @@ import type { DocumentBackend } from './backend/types.js';
 import { BackendView } from './backend/view.js';
 import { SYSTEM_SCOPE, type AccessScope } from './access/scope.js';
 import { DocumentEvents } from './events.js';
-import { activeModel, aiConfigProblem, createLlmClient, withModel } from './ai/factory.js';
+import { activeModel, aiConfigProblem, chatAi, createLlmClient, withModel } from './ai/factory.js';
 import type { CompletionResult, LlmClient, Usage } from './ai/types.js';
 import { logger } from './logger.js';
 import { retirementOf } from '../shared/aiModels.js';
@@ -58,6 +58,8 @@ export class AppContext {
   private backendCache: { key: string; backend: DocumentBackend; metadata: Map<string, MetadataCache> } | null = null;
   private paperlessClientCache: { key: string; client: PaperlessClient } | null = null;
   private llmCache: { key: string; client: LlmClient } | null = null;
+  /** AI client of the "Ask your archive" chat: with its own provider/model, if configured (#1141). */
+  private chatLlmCache: { key: string; client: LlmClient } | null = null;
   /** Clients for other models of the provider (prompt rules), by model. */
   private readonly modelClients = new Map<string, { key: string; client: LlmClient }>();
 
@@ -220,6 +222,18 @@ export class AppContext {
     return this.llmCache.client;
   }
 
+  /** The AI client for "Ask your archive" chat and query analysis (separate provider/model, #1141). */
+  chatLlm(): LlmClient {
+    const ai = chatAi(this.cfg);
+    const key = JSON.stringify(ai);
+    if (this.chatLlmCache?.key !== key) {
+      const problem = aiConfigProblem(ai);
+      if (problem) throw new NotConfiguredError(problem);
+      this.chatLlmCache = { key, client: createLlmClient(ai) };
+    }
+    return this.chatLlmCache.client;
+  }
+
   aiInfo(): { provider: string; model: string } {
     return { provider: this.cfg.ai.provider, model: activeModel(this.cfg.ai) };
   }
@@ -231,10 +245,12 @@ export class AppContext {
 
   recordUsage(feature: NewUsage['feature'], result: Pick<CompletionResult, 'usage' | 'model' | 'durationMs'> | { usage: Usage; model: string; durationMs?: number }, documentId?: number | null): void {
     try {
+      // Question and chat requests may use the separate chat provider (#1141).
+      const provider = feature === 'rag' || feature === 'chat' ? chatAi(this.cfg).provider : this.cfg.ai.provider;
       this.repos.usage.add({
         feature,
         documentId,
-        provider: this.cfg.ai.provider,
+        provider,
         model: result.model,
         promptTokens: result.usage.promptTokens,
         completionTokens: result.usage.completionTokens,

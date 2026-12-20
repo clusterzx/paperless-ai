@@ -35,6 +35,8 @@ Environment variables **override** stored settings (the UI shows them as locked)
 | `PROMPT_RULES` | [prompt rules](prompt-rules.md) as JSON (locks them in the web interface) |
 | `EXTERNAL_API_ENABLED`, `EXTERNAL_API_URL`, `EXTERNAL_API_METHOD`, `EXTERNAL_API_HEADERS`, `EXTERNAL_API_BODY`, `EXTERNAL_API_TIMEOUT`, `EXTERNAL_API_TRANSFORM` | external data; the transform is JavaScript that runs in a sandbox (QuickJS in WebAssembly): it sees only the response, not files, network or the server – 2 s, 64 MB |
 | `RAG_ENABLED` (or `RAG_SERVICE_ENABLED`), `RAG_EMBEDDING_PROVIDER`, `RAG_EMBEDDING_MODEL`, `RAG_EMBEDDING_BASE_URL`, `RAG_EMBEDDING_API_KEY`, `RAG_QUERY_EXPANSION` | ask your archive (the embedding server: empty = the one of the AI provider) |
+| `RAG_CHAT_LLM_ENABLED`, `RAG_CHAT_AI_PROVIDER`, `RAG_CHAT_MODEL`, `RAG_CHAT_BASE_URL`, `RAG_CHAT_API_KEY`, `RAG_CHAT_TOKEN_LIMIT`, `RAG_CHAT_RESPONSE_TOKENS`, `RAG_CHAT_TEMPERATURE`, `RAG_CHAT_TIMEOUT_SECONDS`, `RAG_CHAT_OLLAMA_*`, `RAG_CHAT_CUSTOM_EXTRA_BODY`, `RAG_CHAT_AZURE_API_VERSION` | separate AI provider/model with the full AI settings for the chat and its smart search terms; when enabled, nothing is inherited from the AI settings ([Ask your archive](ask-your-archive.md)) |
+| `RAG_CHAT_INSTRUCTIONS` | your own [chat instructions](ask-your-archive.md), added after the built-in rules of the chat; `\n` starts a new line |
 | `RAG_QUERY_PROMPT`, `RAG_DOCUMENT_PROMPT` | [embedding prompts](ask-your-archive.md#embedding-prompts) for questions (`{query}`) and passages (`{text}`, `{title}`); empty = automatic |
 | `ACTIVATE_CALENDAR` | find appointments, due dates and deadlines for the calendar (default off) |
 | `OCR_ENABLED`, `OCR_MODE` (`manual`, `missing`, `poor`, `always`), `OCR_WRITE_BACK` | OCR on/off, when it runs automatically, replace the text in Paperless (default on) |
@@ -56,6 +58,8 @@ Environment variables **override** stored settings (the UI shows them as locked)
 | `OIDC_APP_REDIRECT_URIS` | addresses of [apps that may sign in with single sign-on](single-sign-on.md#apps), comma-separated, e.g. `paperlessai://auth` (default none) |
 | `PASSWORD_LOGIN` | `false` = sign in with single sign-on only (takes effect only while single sign-on is set up) |
 | `PAPERLESS_AI_SMTP_HOST`, `_PORT`, `_SECURITY`, `_USER`, `_PASSWORD`, `_FROM` | e-mail server for notifications of workflows (both archives) |
+| `PAPERLESS_AI_WORKFLOW_HTTP_ACCESS` | where the step "Send an HTTP request" of workflows may connect: `public` (default, the internet only), `private` (the local network and this server only), `all`, or `off`; link-local and reserved addresses such as cloud metadata services are never reachable |
+| `PAPERLESS_AI_WORKFLOW_HTTP_ALLOWED_HOSTS` | only these hosts, comma-separated (e.g. `api.example.com,*.example.org,192.168.1.20`); empty = every host of the allowed addresses |
 | `PAPERLESS_AI_READERS`, `PAPERLESS_AI_VECTOR_WORKER` | worker threads for database reads (default `min(4, CPUs)`, `0` = none); `0` runs the vector search of *Ask your archive* in the main thread (default: a worker) |
 
 Empty variables (e.g. `OPENAI_API_KEY=` left in a compose file) are ignored, so they never replace what you configured in the web interface.

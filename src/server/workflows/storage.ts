@@ -93,6 +93,7 @@ interface WorkflowRow {
   stop_after_match: number;
   revision: number;
   allowed_libraries: string;
+  graph: string | null;
   created_by: number | null;
   created_by_name?: string | null;
   suspended_reason: string | null;
@@ -115,6 +116,8 @@ interface RunRow {
   queued_at: number;
   started_at: number | null;
   finished_at: number | null;
+  resume_at: number | null;
+  state: string | null;
   workflow_name?: string;
 }
 
@@ -126,6 +129,8 @@ export interface QueuedRun {
   trigger: TriggerType;
   parentRunId: number | null;
   payload: Record<string, unknown>;
+  /** Where a run that waited goes on (null: from the start). */
+  state: Record<string, unknown> | null;
 }
 
 function parseJson<T>(s: string, fallback: T): T {
@@ -147,10 +152,11 @@ export function toWorkflow(r: WorkflowRow): Workflow {
     actions: parseJson(r.actions, []),
     stopAfterMatch: Boolean(r.stop_after_match),
     allowedLibraries: parseJson(r.allowed_libraries, []),
+    graph: r.graph ? parseJson(r.graph, null) : null,
   });
   const base: WorkflowDefinition = def.success
     ? def.data
-    : { name: r.name, enabled: false, libraryId: r.library_id, trigger: { type: 'manual' }, conditions: { op: 'all', items: [] }, actions: [], stopAfterMatch: false, allowedLibraries: [] };
+    : { name: r.name, enabled: false, libraryId: r.library_id, trigger: { type: 'manual' }, conditions: { op: 'all', items: [] }, actions: [], stopAfterMatch: false, allowedLibraries: [], graph: null };
   return {
     ...base,
     id: r.id,
@@ -203,10 +209,10 @@ export class WorkflowRepo {
       const id = Number(
         this.db
           .prepare(
-            `INSERT INTO workflows (library_id, name, enabled, position, trigger_type, trigger, conditions, actions, stop_after_match, allowed_libraries, created_by, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO workflows (library_id, name, enabled, position, trigger_type, trigger, conditions, actions, stop_after_match, allowed_libraries, graph, created_by, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(def.libraryId, def.name, def.enabled ? 1 : 0, pos, def.trigger.type, JSON.stringify(def.trigger), JSON.stringify(def.conditions), JSON.stringify(def.actions), def.stopAfterMatch ? 1 : 0, JSON.stringify(def.allowedLibraries), userId, now, now)
+          .run(def.libraryId, def.name, def.enabled ? 1 : 0, pos, def.trigger.type, JSON.stringify(def.trigger), JSON.stringify(def.conditions), JSON.stringify(def.actions), def.stopAfterMatch ? 1 : 0, JSON.stringify(def.allowedLibraries), graphJson(def), userId, now, now)
           .lastInsertRowid,
       );
       this.db.prepare('INSERT INTO workflow_revisions (workflow_id, revision, definition, saved_by, saved_at) VALUES (?, 1, ?, ?, ?)').run(id, JSON.stringify(def), userId, now);
@@ -224,9 +230,9 @@ export class WorkflowRepo {
       this.db
         .prepare(
           `UPDATE workflows SET library_id = ?, name = ?, enabled = ?, trigger_type = ?, trigger = ?, conditions = ?, actions = ?, stop_after_match = ?, allowed_libraries = ?,
-             revision = ?, suspended_reason = NULL, updated_at = ? WHERE id = ?`,
+             graph = ?, revision = ?, suspended_reason = NULL, updated_at = ? WHERE id = ?`,
         )
-        .run(def.libraryId, def.name, def.enabled ? 1 : 0, def.trigger.type, JSON.stringify(def.trigger), JSON.stringify(def.conditions), JSON.stringify(def.actions), def.stopAfterMatch ? 1 : 0, JSON.stringify(def.allowedLibraries), revision, now, id);
+        .run(def.libraryId, def.name, def.enabled ? 1 : 0, def.trigger.type, JSON.stringify(def.trigger), JSON.stringify(def.conditions), JSON.stringify(def.actions), def.stopAfterMatch ? 1 : 0, JSON.stringify(def.allowedLibraries), graphJson(def), revision, now, id);
       this.db.prepare('INSERT INTO workflow_revisions (workflow_id, revision, definition, saved_by, saved_at) VALUES (?, ?, ?, ?, ?)').run(id, revision, JSON.stringify(def), userId, now);
       return revision;
     })();
@@ -280,20 +286,46 @@ export class WorkflowRepo {
     return res.changes ? Number(res.lastInsertRowid) : null;
   }
 
-  /** Take the next queued run (marks it running) – of a document without a run in progress, so the runs of a document go in order. */
-  claim(): QueuedRun | null {
+  /**
+   * Take the next queued run (marks it running) of a document without a run in progress, so the
+   * runs of a document go in order. Runs that wait are taken once their time has come.
+   */
+  claim(now = Date.now()): QueuedRun | null {
     return this.db.transaction(() => {
       const r = this.db
         .prepare(
-          `SELECT * FROM workflow_runs q WHERE q.status = 'queued' AND q.dry_run = 0
+          `SELECT * FROM workflow_runs q WHERE q.status = 'queued' AND q.dry_run = 0 AND (q.resume_at IS NULL OR q.resume_at <= ?)
              AND (q.document_id IS NULL OR NOT EXISTS (SELECT 1 FROM workflow_runs x WHERE x.status = 'running' AND x.document_id = q.document_id))
            ORDER BY q.queued_at, q.id LIMIT 1`,
         )
-        .get() as RunRow | undefined;
+        .get(now) as RunRow | undefined;
       if (!r) return null;
-      this.db.prepare("UPDATE workflow_runs SET status = 'running', started_at = ? WHERE id = ?").run(Date.now(), r.id);
-      return { id: r.id, workflowId: r.workflow_id, revision: r.revision, documentId: r.document_id, trigger: r.trigger, parentRunId: r.parent_run_id, payload: parseJson(r.payload, {}) };
+      this.db.prepare("UPDATE workflow_runs SET status = 'running', started_at = ?, resume_at = NULL WHERE id = ?").run(Date.now(), r.id);
+      return {
+        id: r.id,
+        workflowId: r.workflow_id,
+        revision: r.revision,
+        documentId: r.document_id,
+        trigger: r.trigger,
+        parentRunId: r.parent_run_id,
+        payload: parseJson(r.payload, {}),
+        state: r.state ? parseJson<Record<string, unknown> | null>(r.state, null) : null,
+      };
     })();
+  }
+
+  /** A run waits (a wait step): queued again until `resumeAt`, with where it goes on. */
+  waitUntil(runId: number, resumeAt: number, state: Record<string, unknown>): void {
+    this.db.prepare("UPDATE workflow_runs SET status = 'queued', started_at = NULL, resume_at = ?, state = ? WHERE id = ?").run(resumeAt, JSON.stringify(state), runId);
+  }
+
+  /** Runs to work on now (queued and due, or running); the rest waits. */
+  busy(now = Date.now()): number {
+    return (
+      this.db
+        .prepare("SELECT COUNT(*) AS c FROM workflow_runs WHERE dry_run = 0 AND (status = 'running' OR (status = 'queued' AND (resume_at IS NULL OR resume_at <= ?)))")
+        .get(now) as { c: number }
+    ).c;
   }
 
   /** Runs left `running` by a crash go back to the queue. */
@@ -301,14 +333,28 @@ export class WorkflowRepo {
     return this.db.prepare("UPDATE workflow_runs SET status = 'queued', started_at = NULL WHERE status = 'running' AND dry_run = 0").run().changes;
   }
 
+  /** Cancel a run that has not started or waits; false when it runs or ran already. */
+  cancel(id: number, reason: string): boolean {
+    return (
+      this.db
+        .prepare("UPDATE workflow_runs SET status = 'skipped', error = ?, finished_at = ?, resume_at = NULL, state = NULL WHERE id = ? AND status = 'queued'")
+        .run(reason, Date.now(), id).changes > 0
+    );
+  }
+
   finish(id: number, status: RunStatus, error: string | null = null): void {
-    this.db.prepare('UPDATE workflow_runs SET status = ?, error = ?, finished_at = ? WHERE id = ?').run(status, error, Date.now(), id);
+    this.db.prepare('UPDATE workflow_runs SET status = ?, error = ?, finished_at = ?, resume_at = NULL, state = NULL WHERE id = ?').run(status, error, Date.now(), id);
   }
 
   addStep(runId: number, step: RunStep): void {
     this.db
-      .prepare('INSERT OR REPLACE INTO workflow_run_steps (run_id, idx, kind, name, status, details, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(runId, step.idx, step.kind, step.name, step.status, JSON.stringify(step.details), step.durationMs);
+      .prepare('INSERT OR REPLACE INTO workflow_run_steps (run_id, idx, kind, name, status, details, duration_ms, node) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(runId, step.idx, step.kind, step.name, step.status, JSON.stringify(step.details), step.durationMs, step.node ?? null);
+  }
+
+  /** Webhook workflows (enabled); the token is compared by the caller. */
+  webhooks(): Workflow[] {
+    return this.list({ trigger: 'webhook.incoming', enabledOnly: true });
   }
 
   steps(runId: number): RunStep[] {
@@ -319,7 +365,8 @@ export class WorkflowRepo {
       status: RunStep['status'];
       details: string;
       duration_ms: number | null;
-    }[]).map((s) => ({ idx: s.idx, kind: s.kind, name: s.name, status: s.status, details: parseJson(s.details, {}), durationMs: s.duration_ms }));
+      node: string | null;
+    }[]).map((s) => ({ idx: s.idx, ...(s.node ? { node: s.node } : {}), kind: s.kind, name: s.name, status: s.status, details: parseJson(s.details, {}), durationMs: s.duration_ms }));
   }
 
   run(id: number): (WorkflowRun & { parentRunId: number | null; payload: Record<string, unknown> }) | undefined {
@@ -409,6 +456,10 @@ export class WorkflowRepo {
   }
 }
 
+function graphJson(def: WorkflowDefinition): string | null {
+  return def.graph ? JSON.stringify(def.graph) : null;
+}
+
 function hashOf(s: string): string {
   return createHash('sha256').update(s).digest('hex').slice(0, 32);
 }
@@ -426,5 +477,6 @@ function toRun(r: RunRow): WorkflowRun {
     error: r.error,
     queuedAt: r.queued_at,
     finishedAt: r.finished_at,
+    resumeAt: r.resume_at ?? null,
   };
 }
