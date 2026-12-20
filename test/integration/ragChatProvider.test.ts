@@ -7,6 +7,7 @@ import type { ChatStreamEvent } from '../../src/shared/api.js';
 import { SECRET_MASK } from '../../src/server/config/schema.js';
 import { createHarness, parseSsePayload } from '../helpers/appHarness.js';
 import { MockLlm } from '../helpers/mockLlm.js';
+import { hashPassword, issueSession, SESSION_COOKIE } from '../../src/server/auth.js';
 
 describe('separate chat AI provider', () => {
   it('sends chat, query analysis and document chat to the chat provider and records usage', async () => {
@@ -137,6 +138,16 @@ describe('separate chat AI provider', () => {
       });
       expect(badSave.statusCode).toBe(400);
       expect(badSave.json()).toMatchObject({ step: 'rag-chat', canForce: true });
+
+      // Both endpoints send the stored chat key to the URL in the request: admins only.
+      const uid = h.ctx.repos.users.create('mia', await hashPassword('mia password 1'), 'member');
+      const member = `${SESSION_COOKIE}=${await issueSession(h.ctx, h.ctx.repos.users.byId(uid)!)}`;
+      const before = chatLlm.requests.length;
+      for (const url of ['/api/settings/test-rag-chat', '/api/settings/rag-chat-models']) {
+        const res = await h.inject({ method: 'POST', url, headers: { cookie: member }, payload: { ai: { provider: 'custom', custom: { baseUrl: chatLlm.openaiUrl, apiKey: SECRET_MASK } } } });
+        expect(res.statusCode, url).toBe(403);
+      }
+      expect(chatLlm.requests).toHaveLength(before);
     } finally {
       await chatLlm.close();
       await h.close();

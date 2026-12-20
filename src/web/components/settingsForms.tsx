@@ -499,14 +499,17 @@ export function AiSection({
             >
               <Input placeholder={t('Ollama default')} {...bind(draft, set, locked, p('ollama.keepAlive'))} />
             </Field>
-            <div className="sm:col-span-2">
-              <Switch
-                label={t('Unload the model when the queue is empty')}
-                checked={ai.ollama.unloadWhenIdle}
-                locked={locked[p('ollama.unloadWhenIdle')]}
-                onChange={(v) => set(p('ollama.unloadWhenIdle'), v)}
-              />
-            </div>
+            {prefix === 'ai' && (
+              // The chat has no queue: "Keep model loaded" decides when its model is unloaded.
+              <div className="sm:col-span-2">
+                <Switch
+                  label={t('Unload the model when the queue is empty')}
+                  checked={ai.ollama.unloadWhenIdle}
+                  locked={locked[p('ollama.unloadWhenIdle')]}
+                  onChange={(v) => set(p('ollama.unloadWhenIdle'), v)}
+                />
+              </div>
+            )}
           </>
         )}
         {provider === 'custom' && (
@@ -1373,7 +1376,7 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
         <Switch
           label={t('Separate AI provider for the chat')}
           description={t(
-            'Document processing keeps the AI provider and model from the AI settings. When enabled, the chat and its smart search terms use only the settings below – nothing is inherited from the main AI settings.',
+            'Document processing keeps the AI provider and model from the AI settings. When enabled, the chat and its smart search terms use only the settings below. Nothing is inherited from the main AI settings.',
           )}
           checked={r.chatLlmEnabled}
           locked={locked['rag.chatLlmEnabled']}

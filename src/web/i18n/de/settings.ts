@@ -298,8 +298,8 @@ const de: Record<string, string> = {
   'One short additional AI request per question extracts keywords, synonyms and translations (e.g. “rental agreement” → “Mietvertrag”). Noticeably better results; turn off for very slow local models.':
     'Eine kurze zusätzliche KI-Anfrage pro Frage ermittelt Stichwörter, Synonyme und Übersetzungen (z. B. „Mietvertrag“ → „rental agreement“). Spürbar bessere Ergebnisse; bei sehr langsamen lokalen Modellen abschalten.',
   'Separate AI provider for the chat': 'Eigener KI-Anbieter für den Chat',
-  'Document processing keeps the AI provider and model from the AI settings. When enabled, the chat and its smart search terms use only the settings below – nothing is inherited from the main AI settings.':
-    'Die Dokumentverarbeitung nutzt weiter den KI-Anbieter und das Modell aus den KI-Einstellungen. Wenn aktiviert, nutzen der Chat und die intelligenten Suchbegriffe ausschließlich die folgenden Einstellungen – nichts wird aus den Haupt-KI-Einstellungen übernommen.',
+  'Document processing keeps the AI provider and model from the AI settings. When enabled, the chat and its smart search terms use only the settings below. Nothing is inherited from the main AI settings.':
+    'Die Dokumentverarbeitung nutzt weiter den KI-Anbieter und das Modell aus den KI-Einstellungen. Wenn aktiviert, nutzen der Chat und die intelligenten Suchbegriffe ausschließlich die folgenden Einstellungen. Nichts wird aus den Haupt-KI-Einstellungen übernommen.',
   'Automatic – no text or poor text': 'Automatisch – kein oder schlechter Text',
   'Recommended. Before the AI analysis, documents without text or with garbled text are read with OCR.':
     'Empfohlen. Vor der KI-Analyse werden Dokumente ohne Text oder mit verstümmeltem Text per OCR gelesen.',

@@ -58,7 +58,7 @@ export class AppContext {
   private backendCache: { key: string; backend: DocumentBackend; metadata: Map<string, MetadataCache> } | null = null;
   private paperlessClientCache: { key: string; client: PaperlessClient } | null = null;
   private llmCache: { key: string; client: LlmClient } | null = null;
-  /** AI client of "Ask your archive" chat – with its own provider/model, if configured (#1141). */
+  /** AI client of the "Ask your archive" chat: with its own provider/model, if configured (#1141). */
   private chatLlmCache: { key: string; client: LlmClient } | null = null;
   /** Clients for other models of the provider (prompt rules), by model. */
   private readonly modelClients = new Map<string, { key: string; client: LlmClient }>();

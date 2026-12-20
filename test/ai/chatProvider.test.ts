@@ -107,7 +107,6 @@ describe('separate chat AI provider', () => {
       RAG_CHAT_OLLAMA_CONTEXT_SIZE: '0',
       RAG_CHAT_OLLAMA_THINK: 'off',
       RAG_CHAT_OLLAMA_KEEP_ALIVE: '5m',
-      RAG_CHAT_OLLAMA_UNLOAD_WHEN_IDLE: 'yes',
     });
     expect(res.values.rag).toMatchObject({
       chatLlmEnabled: true,
@@ -119,7 +118,6 @@ describe('separate chat AI provider', () => {
           contextSize: 0,
           think: 'off',
           keepAlive: '5m',
-          unloadWhenIdle: true,
         },
         tokenLimit: 64_000,
         responseTokens: 4000,
@@ -127,6 +125,8 @@ describe('separate chat AI provider', () => {
         timeoutSeconds: 600,
       },
     });
+    // The chat has no queue, so there is no "unload when the queue is empty" for it.
+    expect(configFromEnv({ RAG_CHAT_OLLAMA_UNLOAD_WHEN_IDLE: 'yes' }).values.rag).toBeUndefined();
     // Empty variables are ignored (the stored/UI value stays).
     expect(configFromEnv({ RAG_CHAT_MODEL: '' }).values.rag).toBeUndefined();
 

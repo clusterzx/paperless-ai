@@ -262,7 +262,6 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'RAG_CHAT_OLLAMA_CONTEXT_SIZE', path: 'rag.chat.ollama.contextSize', parse: i },
   { env: 'RAG_CHAT_OLLAMA_THINK', path: 'rag.chat.ollama.think', parse: parseThink },
   { env: 'RAG_CHAT_OLLAMA_KEEP_ALIVE', path: 'rag.chat.ollama.keepAlive', parse: s },
-  { env: 'RAG_CHAT_OLLAMA_UNLOAD_WHEN_IDLE', path: 'rag.chat.ollama.unloadWhenIdle', parse: b },
   { env: 'RAG_CHAT_CUSTOM_EXTRA_BODY', path: 'rag.chat.custom.extraBody', parse: s },
   { env: 'RAG_CHAT_AZURE_API_VERSION', path: 'rag.chat.azure.apiVersion', parse: s },
 
