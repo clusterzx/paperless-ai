@@ -26,6 +26,7 @@ import { ArchiveError } from '../backend/types.js';
 import { describeError } from '../util/http.js';
 import { extractTarGz } from '../util/tar.js';
 import { logger } from '../logger.js';
+import { writerText } from './writerText.js';
 
 const log = logger.child({ module: 'office' });
 
@@ -54,9 +55,18 @@ export interface OfficeEngine {
   /** The process LibreOffice runs in (its memory is read from /proc). */
   readonly pid?: number | null;
   start(timeoutMs: number): Promise<void>;
-  convert(data: Uint8Array, ext: string, timeoutMs: number): Promise<Uint8Array>;
+  /** A PDF of the file; for a Writer document also its text (UTF-8) or an OpenDocument file. */
+  convert(data: Uint8Array, ext: string, timeoutMs: number, format?: OfficeFormat): Promise<Uint8Array>;
   stop(): void;
 }
+
+export type OfficeFormat = 'pdf' | 'txt' | 'odt';
+
+/**
+ * Formats LibreOffice opens in Writer: only these have a text export. Their text comes from the
+ * document itself, not from the PDF made of it (#1111).
+ */
+export const WRITER_EXTENSIONS = new Set(['docx', 'doc', 'odt', 'rtf']);
 
 export class OfficeTimeout extends Error {}
 class Stopped extends Error {}
@@ -178,7 +188,7 @@ class ProcessEngine implements OfficeEngine {
     });
   }
 
-  convert(data: Uint8Array, ext: string, timeoutMs: number): Promise<Uint8Array> {
+  convert(data: Uint8Array, ext: string, timeoutMs: number, format: OfficeFormat = 'pdf'): Promise<Uint8Array> {
     const child = this.child;
     if (!child) return Promise.reject(new Stopped('LibreOffice is not running'));
     const id = ++this.seq;
@@ -188,7 +198,7 @@ class ProcessEngine implements OfficeEngine {
         reject(new OfficeTimeout(`the conversion took longer than ${Math.round(timeoutMs / 1000)} s`));
       }, timeoutMs);
       this.waiting.set(id, { resolve, reject, timer });
-      child.send({ type: 'convert', id, data, ext, pdfa: true });
+      child.send({ type: 'convert', id, data, ext, pdfa: true, format });
     });
   }
 
@@ -427,6 +437,23 @@ export class OfficeService {
    * (try again later), 422 when LibreOffice cannot read the file.
    */
   toPdf(data: Uint8Array, ext: string): Promise<Uint8Array> {
+    return this.queue(data, ext, 'pdf');
+  }
+
+  /**
+   * The text of a Writer document (docx, doc, odt, rtf) from LibreOffice itself: in reading order and
+   * with its letters as written, also where the PDF made of it holds them in another order
+   * (Vietnamese marks in a fallback font, #1111). Headers, footers, text boxes and footnotes
+   * included (writerText.ts). Errors as `toPdf`.
+   */
+  async writerText(data: Uint8Array, ext: string): Promise<string> {
+    if (!WRITER_EXTENSIONS.has(ext)) throw new ArchiveError(`No text export for .${ext} files`, 415, 'office_no_text');
+    const exported = Buffer.from(await this.queue(data, ext, 'txt')).toString('utf8');
+    const odt = await this.queue(data, ext, 'odt');
+    return writerText(exported, odt);
+  }
+
+  private queue(data: Uint8Array, ext: string, format: OfficeFormat): Promise<Uint8Array> {
     if (!this.enabled)
       return Promise.reject(
         new ArchiveError('Office documents need the Office converter: switch it on in Settings → Archive & connection', 415, 'office_off'),
@@ -438,12 +465,12 @@ export class OfficeService {
         new ArchiveError(`The Office converter ${why} – the file can be tried again later`, 503, 'office_not_ready'),
       );
     }
-    const run = this.chain.then(() => this.convert(data, ext));
+    const run = this.chain.then(() => this.convert(data, ext, format));
     this.chain = run.catch(() => undefined);
     return run;
   }
 
-  private async convert(data: Uint8Array, ext: string): Promise<Uint8Array> {
+  private async convert(data: Uint8Array, ext: string, format: OfficeFormat): Promise<Uint8Array> {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     const timeoutMs = this.ctx.cfg.archive.builtin.office.timeoutSeconds * 1000;
     let last: unknown = null;
@@ -453,13 +480,16 @@ export class OfficeService {
         try {
           const engine = await this.load();
           const started = Date.now();
-          const pdf = await engine.convert(data, ext, timeoutMs);
-          this.stats.conversions++;
-          this.stats.lastMs = Date.now() - started;
-          return pdf;
+          const out = await engine.convert(data, ext, timeoutMs, format);
+          // One per document: the text exports of a Writer document are not counted.
+          if (format === 'pdf') {
+            this.stats.conversions++;
+            this.stats.lastMs = Date.now() - started;
+          }
+          return out;
         } catch (err) {
           last = err;
-          log.warn(`Office conversion (${ext}, attempt ${attempt} of 2) failed: ${describeError(err)}`);
+          log.warn(`Office conversion (${ext} to ${format}, attempt ${attempt} of 2) failed: ${describeError(err)}`);
           this.unload('after a failed conversion');
         }
       }
