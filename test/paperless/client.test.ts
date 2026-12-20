@@ -131,6 +131,22 @@ describe('PaperlessClient lists', () => {
     await v9.client.searchDocuments({ query: 'electricity' });
     expect(v9.mock.calls('GET', '/api/documents/')[0].query).toMatchObject({ title_content: 'electricity' });
   });
+
+  it('drops broken select options of custom fields (#1144)', async () => {
+    const { mock, client } = await setup(PAPERLESS_3);
+    // Paperless-ngx only checks the options of select fields and returns the rest as stored.
+    mock.addCustomField('Erledigt', 'boolean', { select_options: [null], default_currency: null }, 1);
+    mock.addCustomField('Art', 'select', { select_options: [{ id: 'a1', label: 'Strom' }, null, 'Gas', { id: 'x' }] }, 2);
+    mock.addCustomField('Betrag', 'monetary', { default_currency: 'EUR' }, 3);
+    mock.addCustomField('Notiz', 'string', null, 4);
+    const fields = await client.customFields();
+    expect(fields.map((f) => [f.name, f.extra_data])).toEqual([
+      ['Erledigt', { select_options: [], default_currency: null }],
+      ['Art', { select_options: [{ id: 'a1', label: 'Strom' }, 'Gas'] }],
+      ['Betrag', { default_currency: 'EUR' }],
+      ['Notiz', null],
+    ]);
+  });
 });
 
 describe('PaperlessClient documents', () => {

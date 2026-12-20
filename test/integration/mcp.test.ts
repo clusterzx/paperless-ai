@@ -236,6 +236,59 @@ describe('MCP server with Paperless-ngx as the archive', () => {
       await ngx.close();
     }
   });
+
+  it('copes with broken select options of custom fields (#1144)', async () => {
+    const ngx = await createHarness();
+    try {
+      // Paperless-ngx only checks the options of select fields: a boolean field can carry [null].
+      const done = ngx.paperless.addCustomField('Erledigt', 'boolean', { select_options: [null], default_currency: null });
+      const kind = ngx.paperless.addCustomField('Art', 'select', { select_options: [null, { id: 'a1', label: 'Strom' }, { id: 'a2', label: 'Gas' }] });
+      const tag = ngx.paperless.addTag('Rechnung');
+      const doc = ngx.paperless.addDocument({
+        title: 'Stromrechnung',
+        content: 'Stadtwerke Strom Abrechnung März',
+        tags: [tag.id],
+        custom_fields: [
+          { field: done.id, value: true },
+          { field: kind.id, value: 'a1' },
+        ],
+      });
+      const login = await ngx.login();
+      const key = (await ngx.inject({ method: 'POST', url: '/api/me/api-keys', headers: { cookie: login }, payload: { name: 'Agent', scopes: ['mcp', 'read', 'write'] } })).json().key as string;
+      await ngx.app.listen({ port: 0, host: '127.0.0.1' });
+      const c = await connect(`http://127.0.0.1:${(ngx.app.server.address() as AddressInfo).port}`, key);
+
+      const tags = await call(c, 'list_labels', { kind: 'tags' });
+      expect(tags.isError, tags.content[0].text).toBeFalsy();
+      expect(tags.structuredContent!.items).toEqual([expect.objectContaining({ name: 'Rechnung' })]);
+      const fields = (await call(c, 'list_labels', { kind: 'custom_fields' })).structuredContent!;
+      expect(fields.items).toEqual(
+        expect.arrayContaining([{ id: done.id, name: 'Erledigt', documents: 1, type: 'boolean' }, expect.objectContaining({ name: 'Art', options: ['Strom', 'Gas'] })]),
+      );
+      const found = await call(c, 'search_documents', { tags: ['Rechnung'] });
+      expect(found.isError, found.content[0].text).toBeFalsy();
+      expect(found.structuredContent!.documents).toEqual([expect.objectContaining({ id: doc.id })]);
+      const read = await call(c, 'get_document', { id: doc.id });
+      expect(read.isError, read.content[0].text).toBeFalsy();
+      expect(read.structuredContent!.custom_fields).toEqual([
+        { name: 'Erledigt', type: 'boolean', value: true },
+        { name: 'Art', type: 'select', value: 'Strom' },
+      ]);
+      // Setting a select field by its label still finds the option.
+      const changed = await call(c, 'update_document', { id: doc.id, custom_fields: { Art: 'Gas' } });
+      expect(changed.isError, changed.content[0].text).toBeFalsy();
+      expect(ngx.paperless.docs.get(doc.id)?.custom_fields).toEqual([
+        { field: done.id, value: true },
+        { field: kind.id, value: 'a2' },
+      ]);
+      // The web UI gets clean options as well.
+      const meta = (await ngx.inject({ method: 'GET', url: '/api/metadata', headers: { cookie: login } })).json() as { customFields: { name: string; extra_data: unknown }[] };
+      expect(meta.customFields.find((f) => f.name === 'Erledigt')?.extra_data).toEqual({ select_options: [], default_currency: null });
+      await c.close();
+    } finally {
+      await ngx.close();
+    }
+  });
 });
 
 describe('stdio bridge', () => {

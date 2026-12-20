@@ -42,6 +42,7 @@ import { buildFtsQuery, queryTerms, stem } from '../rag/text.js';
 import { BlobStore } from './blobs.js';
 import { displayValue, fromColumns, parseOptions, toColumns, type FieldColumns } from './fields.js';
 import { customFieldSql } from './customFieldSql.js';
+import { selectOptionObjects } from '../paperless/selectOptions.js';
 import { LibraryMetadataSource, METADATA_TABLE } from './metadataSource.js';
 import { PLACEHOLDER_THUMB, renderThumbnail, textThumbnail } from './files.js';
 import { FolderView } from './folderView.js';
@@ -1693,7 +1694,7 @@ export class LocalBackend implements DocumentBackend {
       }
       if (kind === 'customField' && update.selectOptions) {
         const extra = JSON.parse(r.extra || '{}') as { select_options?: { id: string; label: string }[] };
-        const old = extra.select_options ?? [];
+        const old = selectOptionObjects(extra.select_options);
         extra.select_options = update.selectOptions.map(
           (label) => old.find((o) => o.label === label) ?? { id: Math.random().toString(36).slice(2, 10), label },
         );

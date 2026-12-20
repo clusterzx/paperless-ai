@@ -23,6 +23,7 @@ import { datePart } from '../processing/dates.js';
 import { IMPORTED_REASON } from '../processing/engine.js';
 import type { PaperlessClient } from '../paperless/client.js';
 import type { PaperlessDocument } from '../paperless/types.js';
+import { selectOptionObjects } from '../paperless/selectOptions.js';
 import type { LibraryRole } from '../access/scope.js';
 import type { MigrationOptions, MigrationPlan, MigrationReport, MigrationStatus, MigrationStrategy, MigrationState } from '../../shared/migration.js';
 import { describeError } from '../util/http.js';
@@ -588,7 +589,7 @@ export class MigrationService {
     const row = db.prepare('SELECT id FROM lib_custom_fields WHERE library_id = ? AND name_norm = ?').get(lib, norm) as { id: number } | undefined;
     if (row) return row.id;
     return Number(
-      db.prepare('INSERT INTO lib_custom_fields (library_id, name, name_norm, data_type, extra, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(lib, def.name, norm, def.data_type, JSON.stringify(def.extra_data ?? {}), Date.now()).lastInsertRowid,
+      db.prepare('INSERT INTO lib_custom_fields (library_id, name, name_norm, data_type, extra, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(lib, def.name, norm, def.data_type, JSON.stringify(storedExtra(def)), Date.now()).lastInsertRowid,
     );
   }
 
@@ -876,7 +877,12 @@ export class MigrationService {
 
 /** Select options of Paperless-ngx (objects with id since 2.x, plain strings before). */
 function selectOptions(def: NgxCustomField): { id: string; label: string }[] {
-  const raw = (def.extra_data?.select_options ?? []) as (string | { id: string; label: string })[];
-  return raw.map((o, i) => (typeof o === 'string' ? { id: String(i), label: o } : { id: String(o.id), label: o.label }));
+  return selectOptionObjects(def.extra_data?.select_options);
+}
+
+/** extra_data of a field as the archive stores it: options cleaned up and with ids (#1144). */
+function storedExtra(def: NgxCustomField): Record<string, unknown> {
+  const extra = def.extra_data ?? {};
+  return 'select_options' in extra ? { ...extra, select_options: selectOptions(def) } : extra;
 }
 
