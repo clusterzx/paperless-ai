@@ -12,7 +12,7 @@ import { convertCustomFieldValue, snapshotOf, truncateTitle } from '../processin
 import { rulePrompt } from '../processing/promptRules.js';
 import { normalizeName } from '../backend/metadata.js';
 import { datePart } from '../processing/dates.js';
-import { functionExpression, runSandboxed } from '../processing/externalApi.js';
+import { codeCandidates, runSandboxed } from '../processing/externalApi.js';
 import { extractWithAi, forgetFacts, type EvalEnv } from './evaluate.js';
 import { notifyInApp, notifyWebhook, sendMail, userAddresses, type NotifySubject } from './notify.js';
 import { absoluteLink, asText, documentView, renderNames, renderTemplate, renderValue, type RunContext } from './templates.js';
@@ -607,7 +607,7 @@ type CodeAction = Extract<Action, { type: 'run_code' }>;
 async function codeStep(action: CodeAction, step: RunStep, env: ActionEnv): Promise<void> {
   const input = { document: await documentView(env, true), trigger: env.run.trigger, nodes: env.run.nodes, vars: env.run.vars };
   const src = action.code.trim();
-  const fn = functionExpression(src) ?? `(async function (input) { const { document, trigger, nodes, vars } = input;\n${src}\n})`;
+  const fn = codeCandidates(src, `(async function (input) { const { document, trigger, nodes, vars } = input;\n${src}\n})`);
   const result = await runSandboxed(fn, input, action.timeoutSeconds * 1000, 'Code');
   const size = (JSON.stringify(result) ?? '').length;
   if (size > MAX_CODE_OUTPUT) throw new Error(`The code returned more than ${MAX_CODE_OUTPUT / 1024 / 1024} MB`);

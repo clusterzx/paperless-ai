@@ -2,7 +2,6 @@
  * Optional external API whose response is added to the analysis prompt as
  * additional context (e.g. a list of customers or projects).
  */
-import vm from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import type { AppConfig } from '../config/schema.js';
 import { describeError, request } from '../util/http.js';
@@ -33,38 +32,39 @@ function parseJsonObject(text: string, what: string): Record<string, unknown> {
 export function runTransform(code: string, data: unknown, timeoutMs = TRANSFORM_TIMEOUT_MS): Promise<unknown> {
   const src = code.trim();
   if (!src) return Promise.resolve(data);
-  const fn = functionExpression(src) ?? `(async function (data) { ${src}\n})`;
-  return runSandboxed(fn, data, timeoutMs, 'Transform');
+  return runSandboxed(codeCandidates(src, `(async function (data) { ${src}\n})`), data, timeoutMs, 'Transform');
+}
+
+/** Without semicolons and spaces at the end (a loop: linear on any input). */
+function withoutTrailingSemicolons(src: string): string {
+  let end = src.length;
+  while (end > 0 && (src[end - 1] === ';' || src[end - 1].trim() === '')) end--;
+  return src.slice(0, end);
 }
 
 /**
- * User code that is one function (`data => …`, `function (data) {…}`) as an expression to call;
- * null when it is the body of one. Code that starts with a function declaration and goes on with statements is a body. Only
- * compiled here, never run (it runs in the sandbox).
+ * User code as the sandbox tries it: first as one function (`data => …`, `function (data) {…}`),
+ * then as `body`, the code wrapped as the body of a function. The sandbox takes the first that is a
+ * function (transformWorker.ts): code that starts with a helper function and goes on with
+ * statements is a body.
  */
-export function functionExpression(src: string): string | null {
-  if (!/^(async\s+)?function\b|^(async\s*)?\(?[\w\s,]*\)?\s*=>/.test(src)) return null;
-  // A semicolon after the function is no part of the expression.
-  const expr = src.replace(/[;\s]+$/, '');
-  try {
-    new vm.Script(`(${expr}\n)`);
-    return `(${expr}\n)`;
-  } catch {
-    return null;
-  }
+export function codeCandidates(src: string, body: string): string[] {
+  return [`(${withoutTrailingSemicolons(src)}\n)`, body];
 }
 
 /**
- * Call a function expression (`fn`, JavaScript text) with the JSON data in the QuickJS sandbox and
- * return its result (JSON). `label` names it in errors ("Transform failed: …").
+ * Call a function expression (`fn`, JavaScript text; several: the first that is a function) with the
+ * JSON data in the QuickJS sandbox and return its result (JSON). `label` names it in errors
+ * ("Transform failed: …").
  */
-export function runSandboxed(fn: string, data: unknown, timeoutMs: number, label: string): Promise<unknown> {
+export function runSandboxed(fn: string | string[], data: unknown, timeoutMs: number, label: string): Promise<unknown> {
+  const fns = Array.isArray(fn) ? fn : [fn];
   const json = JSON.stringify(data === undefined ? null : data);
   const ext = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(`./transformWorker.${ext}`, import.meta.url), {
       env: {},
-      workerData: { fn, json, timeoutMs, label },
+      workerData: { fns, json, timeoutMs, label },
       resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 32 },
       stdout: true,
       stderr: true,
