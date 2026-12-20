@@ -241,6 +241,17 @@ function asJson(v: unknown, quoted: boolean): string {
   return JSON.stringify(v === undefined ? null : v) ?? 'null';
 }
 
+/** Whether a JSON text ends inside a string, given whether it started in one. */
+function endsInString(text: string, inString: boolean): boolean {
+  let inside = inString;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inside && c === '\\') i++;
+    else if (c === '"') inside = !inside;
+  }
+  return inside;
+}
+
 /**
  * Fill in a template. One pass: inserted values are never read as placeholders again (a title
  * containing `{asn}` stays as it is).
@@ -252,16 +263,20 @@ export async function renderTemplate(template: string, env: TemplateEnv, opts: R
   const { doc, meta } = env.subject;
   let out = '';
   let last = 0;
+  // JSON: whether the text written so far is inside a string (only the template's own text counts).
+  let inString = false;
   for (const m of matches) {
     const start = m.index;
     const end = start + m[0].length;
+    if (opts.escape === 'json') inString = endsInString(template.slice(last, start), inString);
     out += template.slice(last, start);
     last = end;
     let replacement: string;
     if (m[1] !== undefined) {
       const segments = parsePath(m[1]);
       const value = segments ? await resolvePath(segments, env) : undefined;
-      if (opts.escape === 'json') replacement = asJson(value, template[start - 1] === '"' && template[end] === '"');
+      // Inside a string ("Title: {{document.title}}") escaped text, outside it a JSON value.
+      if (opts.escape === 'json') replacement = asJson(value, inString);
       else replacement = asText(value);
     } else if (opts.pathsOnly) {
       replacement = m[0];

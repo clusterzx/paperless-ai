@@ -264,7 +264,7 @@ describe('workflows in the built-in archive', () => {
     expect(h.ctx.repos.workflows.get(wf.id)?.suspendedReason).toMatch(/no longer an owner/);
   });
 
-  it('shows webhook credentials only to those who can change the workflow; others test the saved version', async () => {
+  it('shows webhook credentials only to those who can change the workflow; those who may run it test the saved version', async () => {
     h = await createHarness({ archive: 'builtin' });
     const admin = await h.login();
     const lib = local().ensureDefaultLibrary();
@@ -286,9 +286,17 @@ describe('workflows in the built-in archive', () => {
     const id = await ingest(['Hook test'], { libraryId: lib });
     const unsaved = await h.inject({ method: 'POST', url: '/api/workflows/dry-run', headers: { cookie: vera }, payload: { documentId: id, workflow: def({ trigger: { type: 'manual' }, actions: [] }) } });
     expect(unsaved.statusCode).toBe(403);
-    const saved = await h.inject({ method: 'POST', url: '/api/workflows/dry-run', headers: { cookie: vera }, payload: { documentId: id, workflowId: wf.id } });
+    // A test runs code and sends requests with the workflow's credentials: not for viewers.
+    const viewing = await h.inject({ method: 'POST', url: '/api/workflows/dry-run', headers: { cookie: vera }, payload: { documentId: id, workflowId: wf.id } });
+    expect(viewing.statusCode).toBe(403);
+    // An editor of the library tests (and runs) the workflows of the library.
+    h.ctx.repos.libraries.setMember(lib, 'user', userId, 'editor');
+    const ofLibrary = await create(admin, def({ name: 'Hook of the library', libraryId: lib, trigger: { type: 'manual' }, actions: [{ type: 'add_tags', names: ['geprüft'] }] }));
+    const saved = await h.inject({ method: 'POST', url: '/api/workflows/dry-run', headers: { cookie: vera }, payload: { documentId: id, workflowId: ofLibrary.id } });
     expect(saved.statusCode, saved.body).toBe(200);
     expect((saved.json() as DryRunResult).matched).toBe(true);
+    // A global workflow is tested by administrators.
+    expect((await h.inject({ method: 'POST', url: '/api/workflows/dry-run', headers: { cookie: vera }, payload: { documentId: id, workflowId: wf.id } })).statusCode).toBe(403);
   });
 });
 

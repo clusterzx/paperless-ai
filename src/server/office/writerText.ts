@@ -25,20 +25,45 @@ function decode(s: string): string {
 /** Whitespace as one space, letters composed: for comparing lines. */
 const norm = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim();
 
-/** The paragraphs of an OpenDocument XML part, one line each (paragraphs in text boxes too). */
+/** Elements whose content is not on the page: comments, deleted text, descriptions of pictures, pictures. */
+const HIDDEN = new Set(['office:annotation', 'text:tracked-changes', 'svg:title', 'svg:desc', 'office:binary-data']);
+
+/**
+ * The paragraphs of an OpenDocument XML part, one line each (paragraphs in text boxes too). A
+ * scanner over the tags, not a pattern that removes them: the text between tags is kept, the tags
+ * themselves never are.
+ */
 export function odfLines(xml: string): string[] {
-  const text = xml
-    // Not shown on the page: comments, deleted text of tracked changes, descriptions of pictures, pictures.
-    .replace(/<office:annotation\b[\s\S]*?<\/office:annotation>/g, '')
-    .replace(/<text:tracked-changes\b[\s\S]*?<\/text:tracked-changes>/g, '')
-    .replace(/<svg:(title|desc)\b[\s\S]*?<\/svg:\1>/g, '')
-    .replace(/<office:binary-data\b[\s\S]*?<\/office:binary-data>/g, '')
-    .replace(/<text:s(?:\s+text:c="(\d+)")?\s*\/>/g, (_m, n?: string) => ' '.repeat(Math.min(Number(n ?? 1), 50)))
-    .replace(/<text:tab\b[^>]*\/>/g, '\t')
-    .replace(/<text:line-break\b[^>]*\/>/g, '\n')
+  let text = '';
+  let hidden = 0;
+  let pos = 0;
+  while (pos < xml.length) {
+    const lt = xml.indexOf('<', pos);
+    if (lt < 0) {
+      if (!hidden) text += xml.slice(pos);
+      break;
+    }
+    if (!hidden) text += xml.slice(pos, lt);
+    const gt = xml.indexOf('>', lt);
+    if (gt < 0) break;
+    const tag = xml.slice(lt + 1, gt);
+    pos = gt + 1;
+    if (tag.startsWith('?') || tag.startsWith('!')) continue;
+    const closing = tag.startsWith('/');
+    const selfClosing = tag.endsWith('/');
+    const name = (closing ? tag.slice(1) : tag).split(/[\s/]/, 1)[0];
+    if (HIDDEN.has(name)) {
+      if (closing) hidden = Math.max(0, hidden - 1);
+      else if (!selfClosing) hidden++;
+      continue;
+    }
+    if (hidden) continue;
+    if (name === 'text:s' && !closing) text += ' '.repeat(Math.min(Number(/text:c="(\d+)"/.exec(tag)?.[1] ?? 1), 50));
+    else if (name === 'text:tab' && !closing) text += '\t';
+    else if (name === 'text:line-break' && !closing) text += '\n';
     // Every paragraph on a line of its own, also one inside another (a text box anchored in it).
-    .replace(/<\/?text:(?:p|h)\b[^>]*>/g, '\n')
-    .replace(/<[^>]*>/g, '');
+    else if (name === 'text:p' || name === 'text:h') text += '\n';
+  }
   return decode(text)
     .split('\n')
     .map((l) =>

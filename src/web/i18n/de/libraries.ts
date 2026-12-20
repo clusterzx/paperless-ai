@@ -595,6 +595,8 @@ const de: Record<string, string> = {
   'for some time': 'eine Zeit lang',
   'until a date': 'bis zu einem Datum',
   'waits until {time}': 'wartet bis {time}',
+  'Stop waiting': 'Warten beenden',
+  'Run cancelled': 'Lauf abgebrochen',
   '{n} day(s)': '{n} Tag(e)',
   '{n} h': '{n} Std.',
   '{n} min': '{n} Min.',

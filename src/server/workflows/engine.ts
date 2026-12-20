@@ -40,6 +40,8 @@ const log = logger.child({ module: 'workflows' });
 export const MAX_CHAIN_DEPTH = 3;
 /** Runs of one workflow for one document per hour. */
 export const MAX_RUNS_PER_HOUR = 10;
+/** How long the run that queued OCR or an analysis is remembered for the signal that follows. */
+const REQUEST_MEMORY_MS = 6 * 3_600_000;
 /** How often runs that wait are checked. */
 const WAIT_CHECK_MS = 30_000;
 /** A new document waits at most this long for its `document.added` workflows before the analysis. */
@@ -81,6 +83,11 @@ export class WorkflowEngine {
   private readonly waiters = new Map<number, (() => void)[]>();
   /** skip_analysis of document.added workflows, per document. */
   private readonly skips = new Map<number, string>();
+  /**
+   * The run that queued OCR or an analysis of a document: the "OCR finished" / "analysis failed" that
+   * follows belongs to its chain (depth limit, and that workflow is not started by it again).
+   */
+  private readonly requestedBy = new Map<number, { workflowId: number; runId: number; at: number }>();
   private idleWaiters: (() => void)[] = [];
 
   constructor(
@@ -120,6 +127,7 @@ export class WorkflowEngine {
   }
 
   prune(): number {
+    for (const [id, r] of this.requestedBy) if (Date.now() - r.at >= REQUEST_MEMORY_MS) this.requestedBy.delete(id);
     const c = this.ctx.cfg.workflows;
     return this.ctx.repos.workflows.prune(c.retentionDays, c.failedRetentionDays);
   }
@@ -163,8 +171,14 @@ export class WorkflowEngine {
   private onSignal(e: WorkflowSignal): void {
     if (this.stopped) return;
     try {
-      if (e.type === 'ocr.finished') this.enqueueFor({ type: 'ocr.finished' }, e.id, e.libraryId, { outcome: e.outcome, ...e.details });
-      else this.enqueueFor({ type: 'analysis.failed' }, e.id, e.libraryId, { reason: e.reason, attempts: e.attempts, maxAttempts: e.maxAttempts, final: e.final });
+      // OCR or an analysis a workflow asked for: the workflows it starts belong to that run's chain.
+      const by = this.requestedBy.get(e.id);
+      this.requestedBy.delete(e.id);
+      const cause = by && Date.now() - by.at < REQUEST_MEMORY_MS ? by : null;
+      const parent = cause?.runId ?? null;
+      const causedBy = cause?.workflowId ?? null;
+      if (e.type === 'ocr.finished') this.enqueueFor({ type: 'ocr.finished' }, e.id, e.libraryId, { outcome: e.outcome, ...e.details }, parent, causedBy);
+      else this.enqueueFor({ type: 'analysis.failed' }, e.id, e.libraryId, { reason: e.reason, attempts: e.attempts, maxAttempts: e.maxAttempts, final: e.final }, parent, causedBy);
     } catch (err) {
       log.error(`Workflows for ${e.type} of document ${e.id} could not be queued: ${describeError(err)}`);
     }
@@ -297,9 +311,14 @@ export class WorkflowEngine {
     }
   }
 
-  private hooks(caller: Workflow): ActionHooks {
+  private hooks(caller: Workflow, runId: number): ActionHooks {
     return {
-      enqueue: this.processing ? (id, opts) => void this.processing!.enqueue(id, { source: 'workflow', force: true, ...opts }) : undefined,
+      enqueue: this.processing
+        ? (id, opts) => {
+            this.requestedBy.set(id, { workflowId: caller.id, runId, at: Date.now() });
+            void this.processing!.enqueue(id, { source: 'workflow', force: true, ...opts });
+          }
+        : undefined,
       skipAnalysis: (id, reason) => this.skips.set(id, reason),
       runWorkflow: (workflowId, documentId, input, parentRunId) => this.callWorkflow(caller, workflowId, documentId, input, parentRunId),
     };
@@ -346,6 +365,8 @@ export class WorkflowEngine {
     try {
       const suspended = this.checkOwner(wf);
       if (suspended) return repo.finish(run.id, 'skipped', suspended);
+      // A run that waited does not go on once its workflow is switched off (a reminder stays unsent).
+      if (resume && !wf.enabled) return repo.finish(run.id, 'skipped', 'The workflow was switched off while the run waited');
       if (run.documentId === null) return repo.finish(run.id, 'skipped', 'No document');
       // The batch of an event stops at the first match of a "stop after match" workflow.
       const batch = run.payload.batch as string | undefined;
@@ -379,7 +400,7 @@ export class WorkflowEngine {
         workflow: wf,
         runId: run.id,
         dryRun: false,
-        hooks: this.hooks(wf),
+        hooks: this.hooks(wf, run.id),
         changes: [],
         run: newRunContext({ type: run.trigger, ...trigger }),
         counters: { http: 0 },
@@ -392,7 +413,7 @@ export class WorkflowEngine {
           onMatch: () => {
             if (!def.stopAfterMatch || !batch) return;
             this.ctx.db
-              .prepare("UPDATE workflow_runs SET status = 'skipped', error = ?, finished_at = ? WHERE status = 'queued' AND document_id = ? AND json_extract(payload, '$.batch') = ?")
+              .prepare("UPDATE workflow_runs SET status = 'skipped', error = ?, finished_at = ? WHERE status = 'queued' AND resume_at IS NULL AND state IS NULL AND document_id = ? AND json_extract(payload, '$.batch') = ?")
               .run(`“${wf.name}” matched before and stops later workflows`, Date.now(), run.documentId, batch);
           },
         });

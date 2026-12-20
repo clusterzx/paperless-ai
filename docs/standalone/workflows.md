@@ -266,6 +266,9 @@ document.added ─▶ workflows (trigger document.added)            e.g. move to
 * `document.updated` caused by a run does **not** trigger the same workflow again.
 * Chains (workflow A's change triggers B) are limited to depth 3 via `parent_run_id`. Deeper runs
   are `skipped` with the reason.
+* "OCR finished" and "analysis failed" of an OCR run or analysis a workflow queued belong to that
+  run: they count for the chain depth and do not start the same workflow again (a workflow that
+  runs OCR when OCR kept the text does not loop).
 * At most 10 runs per (workflow, document) per hour, more are `skipped` and shown as a warning on
   the workflow.
 
@@ -296,7 +299,9 @@ trigger → conditions (when there are any) → actions (`linearToGraph`), so bo
   means midnight, local time; a time in the past does not wait). Field changes are written first;
   the run stays `queued` with `resume_at` and `state` (the steps still to run, the outputs and
   variables) and goes on when its time has come, also after a restart (checked every 30 s). A
-  test does not wait. Waiting inside "for each" is refused when saving.
+  test does not wait. Waiting inside "for each" is refused when saving. A waiting run can be
+  cancelled in the run log (*Stop waiting*, `POST /api/workflows/runs/:id/cancel`); it does not go
+  on once its workflow is switched off, and "stop after match" of a later workflow leaves it alone.
 * Limits: 1,000 steps and 5 minutes per run (a waiting run gets 5 minutes again when it goes on),
   100 HTTP requests per run; graphs have no cycles (checked when saved, together with ids, ports
   and the one trigger) - repeating is what "for each" does.

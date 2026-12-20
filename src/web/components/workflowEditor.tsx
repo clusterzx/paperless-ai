@@ -759,6 +759,16 @@ export function RunLog({ workflowId, documentId }: { workflowId?: number; docume
                   >
                     {t('Run again')}
                   </Button>
+                  {r.status === 'queued' && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon={<X className="size-3.5" />}
+                      onClick={() => void act(`/api/workflows/runs/${r.id}/cancel`, t('Run cancelled'))}
+                    >
+                      {r.resumeAt ? t('Stop waiting') : t('Cancel')}
+                    </Button>
+                  )}
                   {r.status === 'succeeded' && (
                     <Button
                       size="sm"

@@ -849,3 +849,234 @@ describe('loops, waiting, starting workflows and credentials', () => {
     expect(() => store.resolve(cred.id)).toThrow(/cannot be read \(the instance secret changed\)/);
   });
 });
+
+describe('fixes from the review of 4.12.0', () => {
+  const T = { id: 'trigger', kind: 'trigger' as const, name: 'Trigger', position: at(0) };
+  const httpAction = (o: Partial<Extract<Action, { type: 'http_request' }>>): Action => ({
+    type: 'http_request',
+    method: 'GET',
+    url: '',
+    query: [],
+    headers: [],
+    bodyType: 'none',
+    body: '',
+    timeoutSeconds: 5,
+    failOnError: true,
+    responseFormat: 'auto',
+    sensitive: false,
+    ...o,
+  });
+
+  it('fills placeholders inside JSON strings and runs code that starts with a helper function', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: false }, workflows: { httpAccess: 'all' } } });
+    const cookie = await h.login();
+    const { base, calls } = await api();
+    const graph: WorkflowGraph = {
+      nodes: [
+        T,
+        {
+          id: 'title',
+          kind: 'action',
+          name: 'Title',
+          action: { type: 'set_title', template: 'Rechnung "Strom"' },
+          position: at(1),
+        },
+        {
+          id: 'post',
+          kind: 'action',
+          name: 'Post',
+          action: httpAction({
+            method: 'POST',
+            url: `${base}/hook`,
+            bodyType: 'json',
+            body: '{"text": "Neu: {{document.title}} (#{{document.id}})", "id": {{document.id}}, "title": "{{document.title}}"}',
+          }),
+          position: at(2),
+        },
+        {
+          id: 'code',
+          kind: 'action',
+          name: 'Code',
+          action: {
+            type: 'run_code',
+            code: 'function net(v) { return Math.round(v / 1.19) }\nreturn { net: net(119) }',
+            timeoutSeconds: 5,
+          },
+          position: at(3),
+        },
+        {
+          id: 'arrow',
+          kind: 'action',
+          name: 'Arrow',
+          action: { type: 'run_code', code: 'input => ({ id: input.document.id });', timeoutSeconds: 5 },
+          position: at(4),
+        },
+        {
+          id: 'tag',
+          kind: 'action',
+          name: 'Tag',
+          action: { type: 'add_tags', names: ['netto-{{nodes.code.net}}', 'id-{{nodes.arrow.id}}'] },
+          position: at(5),
+        },
+      ],
+      edges: [
+        { from: 'trigger', port: 'next', to: 'title' },
+        { from: 'title', port: 'next', to: 'post' },
+        { from: 'post', port: 'next', to: 'code' },
+        { from: 'code', port: 'next', to: 'arrow' },
+        { from: 'arrow', port: 'next', to: 'tag' },
+      ],
+    };
+    const wf = await create(cookie, def(graph));
+    const id = await ingest(['JSON']);
+    const run = await runOn(cookie, wf, id);
+    expect(run.status, run.error ?? '').toBe('succeeded');
+    expect(JSON.parse(calls[0].body)).toEqual({ text: `Neu: Rechnung "Strom" (#${id})`, id, title: 'Rechnung "Strom"' });
+    expect(await tagsOf(id, cookie)).toEqual([`id-${id}`, 'netto-100']);
+  });
+
+  it('does not go on with a waiting run once the workflow is off or the run is cancelled', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: false } } });
+    const cookie = await h.login();
+    const graph: WorkflowGraph = {
+      nodes: [
+        T,
+        { id: 'pause', kind: 'wait', name: 'Pause', mode: 'duration', minutes: 60, until: '', position: at(1) },
+        { id: 'remind', kind: 'action', name: 'Remind', action: { type: 'add_tags', names: ['erinnert'] }, position: at(2) },
+      ],
+      edges: [
+        { from: 'trigger', port: 'next', to: 'pause' },
+        { from: 'pause', port: 'next', to: 'remind' },
+      ],
+    };
+    const wf = await create(cookie, def(graph));
+    const off = await ingest(['Aus']);
+    const cancelled = await ingest(['Abgebrochen']);
+    const first = await runOn(cookie, wf, off);
+    expect(first.status).toBe('queued');
+    const second = await runOn(cookie, wf, cancelled);
+    expect(second.status).toBe('queued');
+
+    // Cancelled by hand: gone from the queue; once more is refused.
+    const cancel = await h.inject({ method: 'POST', url: `/api/workflows/runs/${second.id}/cancel`, headers: { cookie } });
+    expect(cancel.statusCode, cancel.body).toBe(200);
+    expect(h.ctx.repos.workflows.run(second.id)).toMatchObject({ status: 'skipped', error: 'Cancelled' });
+    expect(
+      (await h.inject({ method: 'POST', url: `/api/workflows/runs/${second.id}/cancel`, headers: { cookie } })).statusCode,
+    ).toBe(409);
+
+    // Switched off while it waits: it does not go on when its time has come.
+    expect(
+      (await h.inject({ method: 'PATCH', url: `/api/workflows/${wf.id}`, headers: { cookie }, payload: { enabled: false } }))
+        .statusCode,
+    ).toBe(200);
+    h.ctx.db.prepare('UPDATE workflow_runs SET resume_at = ? WHERE id IN (?, ?)').run(Date.now() - 1000, first.id, second.id);
+    await h.workflows.drain();
+    expect(h.ctx.repos.workflows.run(first.id)).toMatchObject({
+      status: 'skipped',
+      error: expect.stringMatching(/switched off/),
+    });
+    expect(h.ctx.repos.workflows.run(second.id)!.status).toBe('skipped');
+    expect(await tagsOf(off, cookie)).toEqual([]);
+    expect(await tagsOf(cancelled, cookie)).toEqual([]);
+  });
+
+  it('"stop after match" leaves runs alone that wait already', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: false } } });
+    const cookie = await h.login();
+    const waiting = await create(
+      cookie,
+      def(
+        {
+          nodes: [
+            T,
+            { id: 'pause', kind: 'wait', name: 'Pause', mode: 'duration', minutes: 60, until: '', position: at(1) },
+            { id: 'later', kind: 'action', name: 'Later', action: { type: 'add_tags', names: ['später'] }, position: at(2) },
+          ],
+          edges: [
+            { from: 'trigger', port: 'next', to: 'pause' },
+            { from: 'pause', port: 'next', to: 'later' },
+          ],
+        },
+        { name: 'Waits', trigger: { type: 'ocr.finished' } },
+      ),
+    );
+    await create(cookie, {
+      ...def({ nodes: [T], edges: [] }, { name: 'Stops', trigger: { type: 'ocr.finished' }, stopAfterMatch: true }),
+      graph: null,
+      actions: [{ type: 'add_tags', names: ['sofort'] }],
+    });
+    const id = await ingest(['Stopp']);
+    h.ctx.events.emitSignal({
+      type: 'ocr.finished',
+      id,
+      libraryId: local().ensureDefaultLibrary(),
+      outcome: 'kept',
+      details: {},
+    });
+    await h.workflows.drain();
+    const run = h.ctx.repos.workflows.runs({ workflowId: waiting.id })[0];
+    expect(run.status, run.error ?? '').toBe('queued');
+    expect(run.resumeAt).toBeGreaterThan(Date.now());
+    expect(await tagsOf(id, cookie)).toEqual(['sofort']);
+  });
+
+  it('does not start itself again through the OCR it asked for', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: false } } });
+    const cookie = await h.login();
+    const wf = await create(cookie, {
+      ...def({ nodes: [T], edges: [] }, { name: 'Again', trigger: { type: 'ocr.finished', outcomes: ['kept'] } }),
+      graph: null,
+      actions: [{ type: 'run_ocr' }],
+    });
+    const id = await ingest(['Schleife']);
+    const lib = local().ensureDefaultLibrary();
+    h.ctx.events.emitSignal({ type: 'ocr.finished', id, libraryId: lib, outcome: 'kept', details: {} });
+    await h.workflows.drain();
+    expect(h.ctx.repos.workflows.runs({ workflowId: wf.id }).map((r) => r.status)).toEqual(['succeeded']);
+    // The OCR it queued ends: that signal belongs to its run and does not start it again.
+    h.ctx.events.emitSignal({ type: 'ocr.finished', id, libraryId: lib, outcome: 'kept', details: {} });
+    await h.workflows.drain();
+    expect(h.ctx.repos.workflows.runs({ workflowId: wf.id })).toHaveLength(1);
+    // A later OCR run that no workflow asked for starts it as before.
+    h.ctx.events.emitSignal({ type: 'ocr.finished', id, libraryId: lib, outcome: 'kept', details: {} });
+    await h.workflows.drain();
+    expect(h.ctx.repos.workflows.runs({ workflowId: wf.id })).toHaveLength(2);
+  });
+
+  it('keeps the response of a failed sensitive request out of the outputs', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: false }, workflows: { httpAccess: 'all' } } });
+    const cookie = await h.login();
+    const { base } = await api();
+    const graph: WorkflowGraph = {
+      nodes: [
+        T,
+        {
+          id: 'login',
+          kind: 'action',
+          name: 'Login',
+          action: httpAction({ url: `${base}/fail`, sensitive: true }),
+          position: at(1),
+        },
+        {
+          id: 'note',
+          kind: 'action',
+          name: 'Note',
+          action: { type: 'set_title', template: 'Fehler {{nodes.login.response.status}} [{{nodes.login.response.body}}]' },
+          position: at(2),
+        },
+      ],
+      edges: [
+        { from: 'trigger', port: 'next', to: 'login' },
+        { from: 'login', port: 'error', to: 'note' },
+      ],
+    };
+    const wf = await create(cookie, def(graph));
+    const id = await ingest(['Sensibel']);
+    const run = await runOn(cookie, wf, id);
+    expect(run.status, run.error ?? '').toBe('succeeded');
+    const d = (await h.inject({ method: 'GET', url: `/api/documents/${id}`, headers: { cookie } })).json() as DocumentDetail;
+    expect(d.title).toBe('Fehler 500 []');
+    expect(JSON.stringify(run.steps)).not.toMatch(/broken/);
+  });
+});

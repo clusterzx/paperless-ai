@@ -333,6 +333,15 @@ export class WorkflowRepo {
     return this.db.prepare("UPDATE workflow_runs SET status = 'queued', started_at = NULL WHERE status = 'running' AND dry_run = 0").run().changes;
   }
 
+  /** Cancel a run that has not started or waits; false when it runs or ran already. */
+  cancel(id: number, reason: string): boolean {
+    return (
+      this.db
+        .prepare("UPDATE workflow_runs SET status = 'skipped', error = ?, finished_at = ?, resume_at = NULL, state = NULL WHERE id = ? AND status = 'queued'")
+        .run(reason, Date.now(), id).changes > 0
+    );
+  }
+
   finish(id: number, status: RunStatus, error: string | null = null): void {
     this.db.prepare('UPDATE workflow_runs SET status = ?, error = ?, finished_at = ?, resume_at = NULL, state = NULL WHERE id = ?').run(status, error, Date.now(), id);
   }

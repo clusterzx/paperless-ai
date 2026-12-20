@@ -181,10 +181,12 @@ export async function runGraph(
             if (onError.length && isFieldAction(node.action.type)) await runner.flush();
             port = 'next';
           } catch (err) {
-            const response = (err as { response?: unknown }).response;
+            const response = (err as { response?: { status?: number } }).response;
+            // A sensitive response stays out of the outputs here as well: only its status.
+            const sensitive = node.action.type === 'http_request' && node.action.sensitive;
             env.run.nodes[node.id] = {
               error: err instanceof Error ? err.message : String(err),
-              ...(response ? { response } : {}),
+              ...(response ? { response: sensitive ? { status: response.status } : response } : {}),
             };
             if (!onError.length) throw err;
             port = 'error';

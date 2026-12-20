@@ -2,6 +2,7 @@
  * Optional external API whose response is added to the analysis prompt as
  * additional context (e.g. a list of customers or projects).
  */
+import vm from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import type { AppConfig } from '../config/schema.js';
 import { describeError, request } from '../util/http.js';
@@ -32,9 +33,25 @@ function parseJsonObject(text: string, what: string): Record<string, unknown> {
 export function runTransform(code: string, data: unknown, timeoutMs = TRANSFORM_TIMEOUT_MS): Promise<unknown> {
   const src = code.trim();
   if (!src) return Promise.resolve(data);
-  const isFunction = /^(async\s+)?function\b|^(async\s*)?\(?[\w\s,]*\)?\s*=>/.test(src);
-  const fn = isFunction ? `(${src})` : `(async function (data) { ${src}\n})`;
+  const fn = functionExpression(src) ?? `(async function (data) { ${src}\n})`;
   return runSandboxed(fn, data, timeoutMs, 'Transform');
+}
+
+/**
+ * User code that is one function (`data => …`, `function (data) {…}`) as an expression to call;
+ * null when it is the body of one. Code that starts with a function declaration and goes on with statements is a body. Only
+ * compiled here, never run (it runs in the sandbox).
+ */
+export function functionExpression(src: string): string | null {
+  if (!/^(async\s+)?function\b|^(async\s*)?\(?[\w\s,]*\)?\s*=>/.test(src)) return null;
+  // A semicolon after the function is no part of the expression.
+  const expr = src.replace(/[;\s]+$/, '');
+  try {
+    new vm.Script(`(${expr}\n)`);
+    return `(${expr}\n)`;
+  } catch {
+    return null;
+  }
 }
 
 /**

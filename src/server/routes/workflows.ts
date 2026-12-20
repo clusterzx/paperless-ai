@@ -111,6 +111,10 @@ export const workflowRoutes =
       return wf;
     };
 
+    /** May the caller run it by hand (and test it)? Administrators, for a library workflow also its owners and editors. */
+    const runnable = (scope: AccessScope, wf: Workflow) =>
+      isAdmin(scope) || (wf.libraryId !== null && ['owner', 'editor'].includes(roleIn(scope, wf.libraryId) ?? ''));
+
     /** Checks of a definition beyond the schema: rights, mode, targets. */
     const check = (scope: AccessScope, def: WorkflowDefinition) => {
       if (!editable(scope, def.libraryId)) throw new HttpProblem(403, 'Only administrators can create and change workflows');
@@ -223,7 +227,9 @@ export const workflowRoutes =
       async (req) => {
         const def = req.body.workflow ?? (req.body.workflowId !== undefined ? ([...lockedRuleWorkflows(ctx), ...repo.list()].find((w) => w.id === req.body.workflowId) ?? null) : null);
         if (!def) throw new HttpProblem(400, 'Send a workflow or the id of one');
-        if (req.body.workflowId !== undefined && req.body.workflowId > 0) get(req.access!, req.body.workflowId);
+        // A test runs code and sends GET requests with the workflow's credentials: who may run it by hand.
+        if (req.body.workflowId !== undefined && req.body.workflowId > 0 && !runnable(req.access!, get(req.access!, req.body.workflowId)))
+          throw new HttpProblem(403, 'Only who may run this workflow can test it');
         // A workflow that is not saved (yet) is tested by the one who may save it.
         if (req.body.workflow && !editable(req.access!, req.body.workflow.libraryId)) throw new HttpProblem(403, 'Only administrators can test changed workflows');
         // Requests that change something elsewhere are sent only on the request of who may build the workflow.
@@ -286,6 +292,20 @@ export const workflowRoutes =
       const newId = engine().rerun(run.id);
       return { runId: newId };
     });
+
+    app.post(
+      '/api/workflows/runs/:id/cancel',
+      { schema: { params: id, description: 'Cancel a run that waits (a wait step) or is still queued.' } },
+      async (req) => {
+        const run = repo.run(req.params.id);
+        if (!run || !visibleRun(req.access!, run)) throw notFound('Run not found');
+        const wf = repo.get(run.workflowId);
+        if (!wf || !editable(req.access!, wf.libraryId)) throw new HttpProblem(403, 'You cannot change this workflow');
+        if (!repo.cancel(run.id, 'Cancelled')) throw new HttpProblem(409, 'Only a run that waits or is queued can be cancelled');
+        audit(ctx, req.access, 'workflow.run.cancelled', `workflow:${wf.id}`, { run: run.id }, wf.libraryId);
+        return { ok: true };
+      },
+    );
 
     app.post(
       '/api/workflows/runs/:id/undo',

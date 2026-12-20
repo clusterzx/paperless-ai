@@ -59,8 +59,9 @@ private library stays private unless the admin visibly takes access.
 A user's effective role in a library is the highest of their direct membership and their groups'
 memberships.
 
-Workflows of a library: its members see them (without secrets), editors and owners run them by hand,
-only administrators build and change them (§6).
+Workflows of a library: its members see them (without secrets), editors and owners run and test them
+by hand, only administrators build and change them (§6). A test runs code and sends GET requests with
+the workflow's credentials, so viewers cannot start one.
 
 ## 3. `AccessContext`
 
