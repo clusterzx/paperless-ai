@@ -11,6 +11,7 @@ import {
   DEFAULT_SCAN_INTERVAL,
 } from './defaults.js';
 import { buildWizardPrompt } from '../../shared/promptWizard.js';
+import { CHAT_INSTRUCTIONS_MAX } from '../../shared/chatPrompt.js';
 import { normalizePaperlessUrl } from './url.js';
 import {
   OCR_DEVICES,
@@ -487,6 +488,11 @@ export const configSchema = z.object({
        */
       chatLlmEnabled: bool(false),
       chat: aiSchema,
+      /**
+       * The administrator's own instructions for the chat and the document chat, added after the
+       * built-in rules (#1140). Not trimmed here: line breaks belong to the text.
+       */
+      chatInstructions: z.string().max(CHAT_INSTRUCTIONS_MAX).default(''),
       /** Keep the index in sync automatically. */
       autoSync: bool(true),
       /** Let the AI extract search keywords/synonyms/translations from each question. */

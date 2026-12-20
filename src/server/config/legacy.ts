@@ -11,6 +11,7 @@ import { isAppRedirectUri } from '../util/appRedirectUri.js';
 import type { AppConfig, CustomFieldConfig, DeepPartial } from './schema.js';
 import { CUSTOM_FIELD_TYPES } from './schema.js';
 import { normalizePaperlessUrl } from './url.js';
+import { CHAT_INSTRUCTIONS_MAX } from '../../shared/chatPrompt.js';
 
 type Env = Record<string, string | undefined>;
 
@@ -254,6 +255,7 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'RAG_QUERY_EXPANSION', path: 'rag.queryExpansion', parse: b },
   // Separate AI provider/model for the chat and its query analysis (#1141).
   { env: 'RAG_CHAT_LLM_ENABLED', path: 'rag.chatLlmEnabled', parse: b },
+  { env: 'RAG_CHAT_INSTRUCTIONS', path: 'rag.chatInstructions', parse: (v) => decodeLegacyPrompt(v).slice(0, CHAT_INSTRUCTIONS_MAX) || undefined },
   { env: 'RAG_CHAT_AI_PROVIDER', path: 'rag.chat.provider', parse: (v) => v.trim().toLowerCase() },
   { env: 'RAG_CHAT_TOKEN_LIMIT', path: 'rag.chat.tokenLimit', parse: i },
   { env: 'RAG_CHAT_RESPONSE_TOKENS', path: 'rag.chat.responseTokens', parse: i },

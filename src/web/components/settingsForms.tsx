@@ -17,6 +17,7 @@ import {
 import { buildWizardPrompt } from '@shared/promptWizard';
 import { retirementOf } from '@shared/aiModels';
 import { autoEmbeddingPrompts, DEFAULT_EMBEDDING_MODELS, promptTemplate } from '@shared/embeddingPrompts';
+import { ARCHIVE_CHAT_RULES, CHAT_INSTRUCTIONS_MAX } from '@shared/chatPrompt';
 import type { RagStatus } from '@shared/api';
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
@@ -1370,6 +1371,28 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
             locked={locked['rag.queryExpansion']}
             onChange={(v) => set('rag.queryExpansion', v)}
           />
+          <Field
+            label={t('Chat instructions (optional)')}
+            locked={locked['rag.chatInstructions']}
+            hint={t(
+              'Added to the built-in rules of the chat and of the chat about one document: language, tone, format or what the AI may answer. The citations [n] and the date of today stay.',
+            )}
+          >
+            <Textarea
+              rows={5}
+              maxLength={CHAT_INSTRUCTIONS_MAX}
+              placeholder={t(
+                'e.g. Never give an estimated amount: say that you cannot find it. For a balance, look for the line that states it instead of adding up transactions.',
+              )}
+              value={r.chatInstructions}
+              disabled={Boolean(locked['rag.chatInstructions'])}
+              onChange={(e) => set('rag.chatInstructions', e.target.value)}
+            />
+          </Field>
+          <details className="rounded-lg border border-border p-3">
+            <summary className="cursor-pointer text-sm text-muted">{t('Built-in rules of the chat')}</summary>
+            <pre className="mt-3 whitespace-pre-wrap font-sans text-xs text-muted">{ARCHIVE_CHAT_RULES}</pre>
+          </details>
         </>
       )}
       <div className="space-y-4 rounded-xl border border-border bg-surface-2/50 px-4 py-4">

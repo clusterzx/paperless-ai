@@ -11,6 +11,7 @@ import { estimateTokens, normalizeContent, truncateToTokens } from '../ai/tokens
 import type { ChatMessage, Usage } from '../ai/types.js';
 import { datePart } from '../processing/dates.js';
 import { chunkText } from './chunker.js';
+import { chatInstructionsBlock } from '../../shared/chatPrompt.js';
 import { overlapScore, queryTerms } from './text.js';
 
 export function selectRelevantContent(content: string, question: string, budgetTokens: number): { text: string; partial: boolean } {
@@ -73,7 +74,7 @@ export async function* documentChat(
     .join('\n');
   const systemBase = `You are a helpful assistant for questions about one document from the user's document archive.
 Answer based on the document content below. If something is not in the document, say so honestly.
-Answer in the language of the user's question and use Markdown where helpful.
+Answer in the language of the user's question and use Markdown where helpful.${chatInstructionsBlock(cfg.rag.chatInstructions, false)}
 
 ${facts}`;
   const budget =

@@ -701,6 +701,31 @@ test('keeps a folder view of the archive with a template', async ({ page }) => {
   await expect(page.getByText(/[1-9]\d* file\(s\)/)).toBeVisible({ timeout: 15_000 });
 });
 
+test('keeps own chat instructions and offers a chat provider without the queue switch (#1140, #1141)', async ({ page }) => {
+  await login(page);
+  await page.goto('/settings?tab=rag');
+  const text = 'Never give an estimated amount.\nAlways answer in German.';
+  const instructions = page.getByLabel('Chat instructions (optional)');
+  await instructions.fill(text);
+  // The rules the instructions add to.
+  await page.getByText('Built-in rules of the chat').click();
+  await expect(page.getByText(/Cite the excerpts you used with their number/)).toBeVisible();
+
+  // A provider of its own for the chat: "unload when the queue is empty" is for the processing only.
+  const separate = page.getByRole('switch', { name: 'Separate AI provider for the chat' });
+  await separate.click();
+  await page.getByRole('radio', { name: /^Ollama/ }).click();
+  await expect(page.getByLabel('Keep model loaded (optional)')).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Unload the model when the queue is empty' })).toHaveCount(0);
+  // Off again: saving would test a chat provider that does not exist here.
+  await separate.click();
+
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).config.rag.chatInstructions).toBe(text);
+  await page.reload();
+  await expect(page.getByLabel('Chat instructions (optional)')).toHaveValue(text);
+});
+
 test('sets the storage path of the selected documents (#1122)', async ({ page }) => {
   await login(page);
   // The first two documents of the list, as the page shows them.
