@@ -51,6 +51,8 @@ The storage path (built-in archive) decides where the files go in the [folder vi
 
 - **Merge** joins a group under one name (it can be changed before merging); **Not the same** is remembered.
 - **Merge obvious** merges all certain groups at once; suggestions where one name only continues another (“ADAC” → “ADAC Versicherung”) are listed separately to check.
+- **Several at once** (#1143): tick the suggestions (or *Select all* and untick the few you disagree with), then **Merge selected**. A dialog lists every planned merge (“A, B, C → A”, with the names you edited) before anything changes. A group that fails does not stop the others. **Not the same** works for the selection as well.
+- **Report:** after merging several groups (also with *Merge obvious*) the card shows per group the merged names, the target, the number of documents changed, or why it was not merged, with a link to the documents of each target. It stays in this browser for a week (*Hide report* removes it).
 - **Ask the AI for more** sends only the names (no documents) and finds variants such as “1&1” / “1und1”.
 - New AI suggestions use an existing correspondent instead of creating a variant of its name.
 

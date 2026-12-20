@@ -393,6 +393,51 @@ test('finds duplicate correspondents and merges them under one name', async ({ p
   await expect(page.locator('li').filter({ hasText: /^ADAC Versicherung AG/ })).toHaveCount(0);
 });
 
+test('merges selected duplicates in one go and keeps a report (#1143)', async ({ page }) => {
+  await login(page);
+  for (const name of ['Telekom', 'Telekom AG', 'Vodafone', 'Vodafone GmbH', 'Allianz', 'Allianz SE']) {
+    const res = await appRequest(page).post('/api/correspondents', { data: { name } });
+    expect(res.ok(), `${name}: ${await res.text()}`).toBe(true);
+  }
+  await page.goto('/metadata?kind=correspondents');
+  await page.getByRole('button', { name: 'Find duplicates' }).click();
+  await expect(page.getByLabel('Select Telekom, Telekom AG')).toBeVisible();
+  // Select all, then leave one out; one group gets another name.
+  await page.getByLabel(/^Select all \(\d+\)$/).check();
+  await page.getByLabel('Select Allianz, Allianz SE').uncheck();
+  await page.getByLabel('Name for Vodafone, Vodafone GmbH').fill('Vodafone Deutschland');
+  await page.getByRole('button', { name: /^Merge selected \(2\)$/ }).click();
+  // The list of planned merges before anything changes.
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Merge 2 selected group(s)?')).toBeVisible();
+  await expect(dialog.getByText('Telekom, Telekom AG →')).toBeVisible();
+  await expect(dialog.getByText('Vodafone, Vodafone GmbH →')).toContainText('Vodafone Deutschland');
+  await expect(dialog.getByText(/Allianz/)).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
+
+  // The report: each group with its target and a link to its documents; it stays after a reload.
+  const report = page.getByRole('region', { name: 'Report of the last merge' });
+  await expect(report.getByText('2 group(s) merged, 0 document(s) changed')).toBeVisible();
+  await expect(report.getByText('Vodafone, Vodafone GmbH →')).toContainText('Vodafone Deutschland');
+  await expect(report.getByRole('link', { name: 'Show its documents' })).toHaveCount(2);
+  await expect(page.getByLabel('Select Allianz, Allianz SE')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Find duplicates' }).click();
+  await expect(page.getByRole('region', { name: 'Report of the last merge' }).getByText(/Telekom, Telekom AG →/)).toBeVisible();
+  const names = ((await (await page.request.get('/api/correspondents')).json()) as { name: string }[]).map((c) => c.name);
+  expect(names).toEqual(expect.arrayContaining(['Telekom', 'Vodafone Deutschland', 'Allianz', 'Allianz SE']));
+  expect(names).not.toContain('Telekom AG');
+  expect(names).not.toContain('Vodafone GmbH');
+
+  // "Not the same" for the selection; the report can be hidden.
+  await page.getByLabel('Select Allianz, Allianz SE').check();
+  await page.getByRole('button', { name: /^Not the same \(1\)$/ }).click();
+  await expect(page.getByText('1 suggestion(s) marked as not the same')).toBeVisible();
+  await expect(page.getByLabel('Select Allianz, Allianz SE')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Hide report' }).click();
+  await expect(page.getByRole('region', { name: 'Report of the last merge' })).toHaveCount(0);
+});
+
 test('searches with tag:, title: … and completes names', async ({ page }) => {
   await login(page);
   const res = await appRequest(page).post('/api/documents/upload', {

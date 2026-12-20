@@ -274,6 +274,87 @@ const REASON_LABEL: Record<SimilarMetadataGroup['reason'], string> = {
   ai: t('Suggested by the AI'),
 };
 
+/** One group of a batch merge (#1143): what was merged into what, and how it went. */
+interface MergeReportEntry {
+  names: string[];
+  target: string;
+  targetId: number;
+  documents: number;
+  status: 'merged' | 'failed' | 'skipped';
+  error?: string;
+}
+
+interface MergeReport {
+  at: number;
+  entries: MergeReportEntry[];
+}
+
+/** The last report of a kind stays in this browser for a week, to check the result later. */
+const REPORT_DAYS = 7;
+const reportKey = (kind: string) => `pai-duplicates-report-${kind}`;
+
+function storedReport(kind: string): MergeReport | null {
+  try {
+    const r = JSON.parse(localStorage.getItem(reportKey(kind)) ?? 'null') as MergeReport | null;
+    return r && Array.isArray(r.entries) && Date.now() - r.at < REPORT_DAYS * 86_400_000 ? r : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeReport(kind: string, report: MergeReport | null): void {
+  try {
+    if (report) localStorage.setItem(reportKey(kind), JSON.stringify(report));
+    else localStorage.removeItem(reportKey(kind));
+  } catch {
+    /* private window: the report is shown until the page is left */
+  }
+}
+
+/** The report of the last batch merge: per group the names, the target and its documents, or the error. */
+function MergeReportView({ kind, report, onHide }: { kind: (typeof KINDS)[number]; report: MergeReport; onHide: () => void }) {
+  const merged = report.entries.filter((e) => e.status === 'merged');
+  const documents = merged.reduce((sum, e) => sum + e.documents, 0);
+  const failed = report.entries.filter((e) => e.status !== 'merged').length;
+  return (
+    <section className="border-b border-border bg-surface-2/40 px-5 py-3" aria-label={t('Report of the last merge')}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold text-fg">
+          {t('Last merge, {date}', { date: new Date(report.at).toLocaleString(locale) })}
+        </h3>
+        <span className="text-xs text-muted">
+          {t('{groups} group(s) merged, {n} document(s) changed', { groups: merged.length, n: formatNumber(documents) })}
+          {failed > 0 && ` · ${t('{n} not merged', { n: failed })}`}
+        </span>
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={onHide}>
+          {t('Hide report')}
+        </Button>
+      </div>
+      <ul className="mt-2 space-y-1 text-sm">
+        {report.entries.map((e, i) => (
+          <li key={i} className="flex flex-wrap items-baseline gap-x-2">
+            <span className={cn(e.status === 'merged' ? 'text-fg' : 'text-muted')}>
+              {e.names.join(', ')} → <strong>{e.target}</strong>
+            </span>
+            {e.status === 'merged' ? (
+              <>
+                <span className="text-xs text-muted">{t('{n} document(s) changed', { n: formatNumber(e.documents) })}</span>
+                {kind.filter && (
+                  <Link className="text-xs text-accent-text hover:underline" href={`/documents?${kind.filter}=${e.targetId}`}>
+                    {t('Show its documents')}
+                  </Link>
+                )}
+              </>
+            ) : (
+              <span className="text-xs text-danger">{e.status === 'skipped' ? t('Skipped: {reason}', { reason: e.error ?? '' }) : t('Failed: {error}', { error: e.error ?? '' })}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** Suggestions for objects that mean the same: merge them under one name, or mark them as different. */
 function DuplicatesPanel({
   kind,
@@ -292,6 +373,9 @@ function DuplicatesPanel({
   const [names, setNames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Suggestions ticked for a batch (#1143), by their key. */
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [report, setReport] = useState<MergeReport | null>(() => storedReport(kind.id));
   const keyOf = (g: SimilarMetadataGroup) => g.ids.join(',');
   const count = (id: number) => items.find((i) => i.id === id)?.document_count ?? 0;
   const load = async () => {
@@ -349,32 +433,94 @@ function DuplicatesPanel({
       setBusy(null);
     }
   };
-  /** Only the obvious ones (same name, spelling) – continuations and the AI's are checked one by one. */
-  const mergeAll = async () => {
-    const list = obvious;
+  const nameOf = (g: SimilarMetadataGroup) => (names[keyOf(g)] ?? g.suggested).trim();
+  /**
+   * Merge several groups one after the other (#1143). A group that fails does not stop the others;
+   * a group whose names went into an earlier one of the batch is skipped. The report stays.
+   */
+  const mergeGroups = async (list: SimilarMetadataGroup[], title: string, message?: ReactNode) => {
+    const shown = list.slice(0, 30);
     if (
       !(await confirm({
-        title: t('Merge {n} obvious group(s)?', { n: list.length }),
-        message: t(
-          'Same names apart from case, punctuation or legal form, typos and plurals – each under the name shown. Suggestions to check stay.',
+        title,
+        message: (
+          <div className="space-y-2">
+            {message && <p>{message}</p>}
+            <ul className="max-h-64 space-y-0.5 overflow-auto text-sm">
+              {shown.map((g) => (
+                <li key={keyOf(g)}>
+                  {g.names.join(', ')} → <strong>{nameOf(g)}</strong>
+                </li>
+              ))}
+            </ul>
+            {list.length > shown.length && <p className="text-xs text-muted">{t('and {n} more', { n: list.length - shown.length })}</p>}
+          </div>
         ),
         confirmLabel: t('Merge'),
       }))
     )
       return;
     setBusy('all');
-    let docs = 0;
+    const entries: MergeReportEntry[] = [];
+    const gone = new Set<number>();
+    const done: SimilarMetadataGroup[] = [];
+    for (const g of list) {
+      const entry = { names: g.names, target: nameOf(g), targetId: g.keepId, documents: 0 };
+      if (g.ids.some((id) => gone.has(id))) {
+        entries.push({ ...entry, status: 'skipped', error: t('its names were merged in another group of this batch') });
+        continue;
+      }
+      try {
+        entries.push({ ...entry, status: 'merged', documents: await mergeOne(g) });
+        g.ids.slice(1).forEach((id) => gone.add(id));
+        done.push(g);
+      } catch (err) {
+        entries.push({ ...entry, status: 'failed', error: errorMessage(err) });
+      }
+    }
+    const next = { at: Date.now(), entries };
+    setReport(next);
+    storeReport(kind.id, next);
+    const merged = entries.filter((e) => e.status === 'merged');
+    const docs = merged.reduce((sum, e) => sum + e.documents, 0);
+    if (merged.length === entries.length) toast.success(t('{groups} group(s) merged, {n} document(s) changed', { groups: merged.length, n: formatNumber(docs) }));
+    else toast.error(t('{ok} of {all} group(s) merged, see the report', { ok: merged.length, all: entries.length }));
+    setChecked(new Set());
+    setBusy(null);
+    onChanged();
+    await refresh(done);
+  };
+  /** Only the obvious ones (same name, spelling): continuations and the AI's are checked by a person. */
+  const mergeAll = () =>
+    mergeGroups(
+      obvious,
+      t('Merge {n} obvious group(s)?', { n: obvious.length }),
+      t('Same names apart from case, punctuation or legal form, typos and plurals, each under the name shown. Suggestions to check stay.'),
+    );
+  const selection = (groups ?? []).filter((g) => checked.has(keyOf(g)));
+  const mergeSelected = () => mergeGroups(selection, t('Merge {n} selected group(s)?', { n: selection.length }));
+  const dismissSelected = async () => {
+    setBusy('dismiss');
     try {
-      for (const g of list) docs += await mergeOne(g);
-      toast.success(t('{groups} group(s) merged – {n} document(s) changed', { groups: list.length, n: formatNumber(docs) }));
+      for (const g of selection) await post(`/api/${kind.id}/similar/dismiss`, { ids: g.ids });
+      const keys = new Set(selection.map(keyOf));
+      setGroups((list) => (list ?? []).filter((x) => !keys.has(keyOf(x))));
+      toast.success(t('{n} suggestion(s) marked as not the same', { n: selection.length }));
+      setChecked(new Set());
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
       setBusy(null);
-      onChanged();
-      await refresh(list);
     }
   };
+  const toggle = (g: SimilarMetadataGroup) =>
+    setChecked((c) => {
+      const next = new Set(c);
+      if (next.has(keyOf(g))) next.delete(keyOf(g));
+      else next.add(keyOf(g));
+      return next;
+    });
+  const allChecked = Boolean(groups?.length) && (groups ?? []).every((g) => checked.has(keyOf(g)));
   const dismiss = async (g: SimilarMetadataGroup) => {
     try {
       await post(`/api/${kind.id}/similar/dismiss`, { ids: g.ids });
@@ -446,6 +592,48 @@ function DuplicatesPanel({
       bodyClassName="p-0"
     >
       {error && <Alert tone="danger">{error}</Alert>}
+      {report && (
+        <MergeReportView
+          kind={kind}
+          report={report}
+          onHide={() => {
+            setReport(null);
+            storeReport(kind.id, null);
+          }}
+        />
+      )}
+      {groups && groups.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-5 py-2.5">
+          <label className="flex items-center gap-2 text-sm text-muted">
+            <input
+              type="checkbox"
+              checked={allChecked}
+              onChange={() => setChecked(allChecked ? new Set() : new Set(groups.map(keyOf)))}
+            />
+            {t('Select all ({n})', { n: groups.length })}
+          </label>
+          <Button
+            size="sm"
+            variant="primary"
+            className="ml-auto"
+            icon={<Combine className="size-4" />}
+            loading={busy === 'all' && selection.length > 0}
+            disabled={!selection.length || Boolean(busy) || selection.some((g) => !nameOf(g))}
+            onClick={() => void mergeSelected()}
+          >
+            {t('Merge selected ({n})', { n: selection.length })}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={busy === 'dismiss'}
+            disabled={!selection.length || Boolean(busy)}
+            onClick={() => void dismissSelected()}
+          >
+            {t('Not the same ({n})', { n: selection.length })}
+          </Button>
+        </div>
+      )}
       {!groups ? (
         <Skeleton className="m-5 h-24" />
       ) : groups.length === 0 ? (
@@ -455,8 +643,15 @@ function DuplicatesPanel({
       ) : (
         <ul className="divide-y divide-border">
           {groups.map((g) => (
-            <li key={keyOf(g)} className="space-y-2 px-5 py-3">
+            <li key={keyOf(g)} className={cn('space-y-2 px-5 py-3', checked.has(keyOf(g)) && 'bg-accent/5')}>
               <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  className="mr-1"
+                  checked={checked.has(keyOf(g))}
+                  onChange={() => toggle(g)}
+                  aria-label={t('Select {names}', { names: g.names.join(', ') })}
+                />
                 {g.ids.map((id, i) => (
                   <Badge key={id}>
                     {g.names[i]} · {formatNumber(count(id))}
