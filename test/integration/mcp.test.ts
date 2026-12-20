@@ -214,6 +214,54 @@ describe('MCP server', () => {
 });
 
 describe('MCP server with Paperless-ngx as the archive', () => {
+  it('skips malformed select options without changing legacy indexes or option IDs', async () => {
+    const ngx = await createHarness();
+    try {
+      ngx.paperless.addCustomField('Paid', 'boolean', { select_options: [null] });
+      ngx.paperless.addCustomField('Empty', 'select', { select_options: [] });
+      ngx.paperless.addCustomField('Notes', 'string');
+      const status = ngx.paperless.addCustomField('Status', 'select', {
+        select_options: [null, 'Plain', { id: 'k1', label: 'Choice' }, { id: '4', label: 'Priority' }, 'Legacy', { label: 'Missing ID' }],
+      });
+      const { id } = ngx.paperless.addDocument({ custom_fields: [{ field: status.id, value: '4' }] });
+      const login = await ngx.login();
+      const key = (await ngx.inject({ method: 'POST', url: '/api/me/api-keys', headers: { cookie: login }, payload: { name: 'Agent', scopes: ['mcp', 'read', 'write'] } })).json().key as string;
+      await ngx.app.listen({ port: 0, host: '127.0.0.1' });
+      const c = await connect(`http://127.0.0.1:${(ngx.app.server.address() as AddressInfo).port}`, key);
+
+      const tags = await call(c, 'list_labels', { kind: 'tags' });
+      expect(tags.isError, tags.content[0].text).toBeFalsy();
+      expect((await call(c, 'search_documents')).structuredContent).toMatchObject({ documents: [{ id }] });
+      const fields = (await call(c, 'list_labels', { kind: 'custom_fields' })).structuredContent!.items as { name: string }[];
+      for (const name of ['Paid', 'Empty', 'Notes']) expect(fields.find((f) => f.name === name)).not.toHaveProperty('options');
+      expect(fields.find((f) => f.name === 'Status')).toMatchObject({ options: ['Plain', 'Choice', 'Priority', 'Legacy'] });
+
+      const read = async () => (await call(c, 'get_document', { id })).structuredContent!.custom_fields;
+      const write = (value: string) => call(c, 'update_document', { id, custom_fields: { Status: value } });
+      // String ID '4' and legacy index 4 identify different options.
+      expect(await read()).toMatchObject([{ name: 'Status', value: 'Priority' }]);
+      for (const [input, stored, label] of [
+        ['Plain', 1, 'Plain'],
+        ['choice', 'k1', 'Choice'],
+        ['Legacy', 4, 'Legacy'],
+        ['4', '4', 'Priority'],
+        ['k1', 'k1', 'Choice'],
+      ] as const) {
+        const result = await write(input);
+        expect(result.isError, result.content[0].text).toBeFalsy();
+        expect(ngx.paperless.docs.get(id)?.custom_fields).toEqual([{ field: status.id, value: stored }]);
+        expect(await read()).toMatchObject([{ name: 'Status', value: label }]);
+      }
+      const invalid = await write('Unknown');
+      expect(invalid.isError).toBe(true);
+      expect(invalid.content[0].text).toContain('is not an option of Status');
+      expect(ngx.paperless.docs.get(id)?.custom_fields).toEqual([{ field: status.id, value: 'k1' }]);
+      await c.close();
+    } finally {
+      await ngx.close();
+    }
+  });
+
   it('searches, reads and changes documents there', async () => {
     const ngx = await createHarness();
     try {

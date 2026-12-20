@@ -54,8 +54,20 @@ interface Names {
   tags: Map<number, string>;
   correspondents: Map<number, string>;
   documentTypes: Map<number, string>;
-  customFields: Map<number, { name: string; data_type: string; options: Map<string, string> }>;
+  customFields: Map<number, { name: string; data_type: string; options: Map<string | number, string> }>;
   libraries: Map<number, string>;
+}
+
+// Paperless can return null entries even on non-select fields. Older versions store
+// the original array index for a string option, newer versions store the option ID.
+function selectOptions(raw: unknown) {
+  const options: { label: string; value: string | number }[] = [];
+  if (!Array.isArray(raw)) return options;
+  for (const [index, option] of raw.entries()) {
+    if (typeof option === 'string') options.push({ label: option, value: index });
+    else if (option && typeof option.id === 'string' && typeof option.label === 'string') options.push({ label: option.label, value: option.id });
+  }
+  return options;
 }
 
 async function namesFor(t: Pick<ToolContext, 'ctx' | 'scope'>): Promise<Names> {
@@ -66,7 +78,7 @@ async function namesFor(t: Pick<ToolContext, 'ctx' | 'scope'>): Promise<Names> {
     for (const x of meta.correspondents) out.correspondents.set(x.id, x.name);
     for (const x of meta.documentTypes) out.documentTypes.set(x.id, x.name);
     for (const f of meta.customFields) {
-      const options = new Map((f.extra_data?.select_options ?? []).map((o) => (typeof o === 'string' ? [o, o] : [String(o.id), o.label]) as [string, string]));
+      const options = new Map(selectOptions(f.extra_data?.select_options).map((o) => [o.value, o.label] as const));
       out.customFields.set(f.id, { name: f.name, data_type: f.data_type, options });
     }
   }
@@ -105,7 +117,10 @@ function customFieldValues(d: ArchiveDocument, n: Names) {
   return (d.custom_fields ?? []).flatMap((f) => {
     const def = n.customFields.get(f.field);
     if (!def) return [];
-    const value = def.data_type === 'select' && f.value != null ? (def.options.get(String(f.value)) ?? f.value) : f.value;
+    let value = f.value;
+    if (def.data_type === 'select' && (typeof value === 'string' || typeof value === 'number')) {
+      value = def.options.get(value) ?? def.options.get(String(value)) ?? value;
+    }
     return [{ name: def.name, type: def.data_type, value }];
   });
 }
@@ -226,6 +241,7 @@ export const TOOLS: ToolDef[] = [
         const meta = await t.ctx.metadata(lib).snapshot();
         for (const x of meta[kinds[a.kind]] as { id: number; name: string; document_count?: number; data_type?: string; extra_data?: { select_options?: (string | { id: string; label: string })[]; default_currency?: string | null } | null }[]) {
           if (want && !x.name.toLowerCase().includes(want)) continue;
+          const options = selectOptions(x.extra_data?.select_options);
           items.push({
             id: x.id,
             name: x.name,
@@ -233,7 +249,7 @@ export const TOOLS: ToolDef[] = [
             ...(a.kind === 'custom_fields'
               ? {
                   type: x.data_type,
-                  ...(x.extra_data?.select_options?.length ? { options: x.extra_data.select_options.map((o) => (typeof o === 'string' ? o : o.label)) } : {}),
+                  ...(options.length ? { options: options.map((o) => o.label) } : {}),
                   ...(x.extra_data?.default_currency ? { currency: x.extra_data.default_currency } : {}),
                 }
               : {}),
@@ -385,12 +401,13 @@ export const TOOLS: ToolDef[] = [
             fields.delete(field.id);
             continue;
           }
-          let text = String(raw);
+          const text = String(raw);
           // Select fields: the label of an option (or its id).
           if (field.data_type === 'select') {
-            const option = (field.extra_data?.select_options ?? []).find((o) => (typeof o === 'string' ? o : o.label).toLowerCase() === text.toLowerCase() || (typeof o !== 'string' && o.id === text));
+            const option = selectOptions(field.extra_data?.select_options).find((o) => o.label.toLowerCase() === text.toLowerCase() || o.value === text);
             if (!option) throw new ToolError(`“${text}” is not an option of ${field.name}`);
-            text = typeof option === 'string' ? option : option.label;
+            fields.set(field.id, option.value);
+            continue;
           }
           const value = convertCustomFieldValue(field, text);
           if (value === undefined) throw new ToolError(`“${raw}” is not a valid value for ${field.name} (${field.data_type})`);
