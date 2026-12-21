@@ -620,6 +620,43 @@ test('puts the filters on top as dropdowns and keeps that and the tile size (#11
   await expect(page.locator('aside').getByRole('heading', { name: 'Tags' })).toBeVisible();
 });
 
+test('keeps the filters on top while scrolling, unless unpinned (#1151)', async ({ page }) => {
+  await login(page);
+  // Small enough that the list scrolls.
+  await page.setViewportSize({ width: 1280, height: 520 });
+  await page.goto('/documents?view=table');
+  await page.getByRole('button', { name: 'Filters on top' }).click();
+  const pin = page.getByRole('button', { name: 'Let the filters scroll with the list' });
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  const bar = page.getByRole('toolbar', { name: 'Filters' });
+  const main = page.locator('main');
+  const scrollDown = async () => {
+    await main.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+  };
+  /** Whether the filter row is within the visible part of the page. */
+  const barInView = async () => {
+    const [b, m] = await Promise.all([bar.boundingBox(), main.boundingBox()]);
+    return Boolean(b && m && b.y >= m.y - 1 && b.y + b.height <= m.y + m.height);
+  };
+  await scrollDown();
+  await expect.poll(barInView).toBe(true);
+  await expect(page.getByRole('combobox', { name: /Search/ }).first()).toBeInViewport();
+
+  // Unpinned: it scrolls away with the list; kept after a reload.
+  await main.evaluate((el) => el.scrollTo(0, 0));
+  await pin.click();
+  await expect(page.getByRole('button', { name: 'Keep the filters on top while scrolling' })).toHaveAttribute('aria-pressed', 'false');
+  await scrollDown();
+  await expect.poll(barInView).toBe(false);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Keep the filters on top while scrolling' })).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Keep the filters on top while scrolling' }).click();
+  // With the filters on the left there is nothing to pin.
+  await page.getByRole('button', { name: 'Filters on the left' }).click();
+  await expect(page.getByRole('button', { name: /Keep the filters on top|Let the filters scroll/ })).toHaveCount(0);
+});
+
 test('folds the sidebar to its icons and keeps that', async ({ page }) => {
   await login(page);
   await page.goto('/documents');
@@ -776,6 +813,18 @@ test('keeps own chat and search instructions and offers a chat provider without 
   await page.reload();
   await expect(page.getByLabel('Chat instructions (optional)')).toHaveValue(text);
   await expect(page.getByLabel('Search instructions (optional)')).toHaveValue(search);
+
+  // What each AI setting is used for, what it receives and where it goes (#1150). Here everything
+  // runs on the local mock server; the embeddings use the address of the AI provider.
+  const embeddings = page.getByRole('note').filter({ hasText: 'The search index of' });
+  await expect(embeddings).toContainText('The text of all documents, in passages, and each question.');
+  await expect(embeddings).toContainText('in your network, not to the internet');
+  await expect(embeddings).toContainText('The embedding server is empty');
+  await expect(page.getByRole('note').filter({ hasText: 'The answers of “Ask your archive”' })).toContainText('(The AI provider of the AI settings.)');
+  await page.goto('/settings?tab=ai');
+  const analysis = page.getByRole('note').filter({ hasText: 'The analysis of documents' });
+  await expect(analysis).toContainText('The text of each analysed document');
+  await expect(analysis).toContainText('in your network, not to the internet');
 });
 
 test('sets the storage path of the selected documents (#1122)', async ({ page }) => {
@@ -857,6 +906,13 @@ test('tiles: page count, actions on hover; large tiles show the search match, mo
   const tile = page.getByRole('article', { name: /blaettern/i });
   const count = tile.getByTitle('3 pages');
   await expect(count).toHaveText('3');
+  // The page count sits at the bottom right of the preview, away from the logo of a letterhead (#1152).
+  const preview = tile.locator('img').first();
+  const inCorner = async () => {
+    const [b, p] = await Promise.all([count.boundingBox(), preview.boundingBox()]);
+    return Boolean(b && p && b.y > p.y + p.height / 2 && b.x > p.x + p.width / 2 && b.y + b.height <= p.y + p.height);
+  };
+  expect(await inCorner()).toBe(true);
   // Where the search matched, and more about the document in one line.
   await expect(tile.locator('mark', { hasText: 'Quittengelee' })).toBeVisible();
   await expect(tile.getByTitle(/1 note/)).toBeVisible();
@@ -873,8 +929,17 @@ test('tiles: page count, actions on hover; large tiles show the search match, mo
   await page.getByRole('button', { name: 'Medium tiles' }).click();
   await expect(tile.getByRole('button', { name: 'Next page' })).toHaveCount(0);
   await tile.hover();
-  await expect(tile.getByRole('link', { name: 'Download' })).toBeVisible();
-  await expect(tile.getByRole('link', { name: 'Download' })).toHaveAttribute('href', `/api/documents/${id}/file?original=true&inline=false`);
+  const download = tile.getByRole('link', { name: 'Download' });
+  await expect(download).toBeVisible();
+  await expect(download).toHaveAttribute('href', `/api/documents/${id}/file?original=true&inline=false`);
+  // Still at the bottom right, but above the buttons, not on the download button.
+  await expect.poll(inCorner).toBe(true);
+  await expect
+    .poll(async () => {
+      const [b, d] = await Promise.all([count.boundingBox(), download.boundingBox()]);
+      return Boolean(b && d && b.y + b.height <= d.y);
+    })
+    .toBe(true);
 });
 
 test('adds a note to a document', async ({ page }) => {

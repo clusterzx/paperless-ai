@@ -310,6 +310,27 @@ const de: Record<string, string> = {
   'e.g. For a balance on a day that is not the end of a month, also search for the last day of that month (statements close at month end) and for “closing balance”.':
     'z. B. Suche bei einem Kontostand an einem Tag, der nicht das Monatsende ist, auch nach dem letzten Tag dieses Monats (Auszüge schließen zum Monatsende) und nach „Endsaldo“.',
   'Built-in rules of the search terms': 'Eingebaute Regeln der Suchbegriffe',
+  'Used for:': 'Genutzt für:',
+  'Receives:': 'Bekommt:',
+  'Stays on this server.': 'Bleibt auf diesem Server.',
+  'Goes to {host} in your network, not to the internet.': 'Geht an {host} in deinem Netzwerk, nicht ins Internet.',
+  'Leaves your network: goes to {host}.': 'Verlässt dein Netzwerk: geht an {host}.',
+  'Goes to the address below once it is filled in.': 'Geht an die Adresse unten, sobald sie eingetragen ist.',
+  'The analysis of documents (title, tags, correspondent, document type, dates, custom fields), AI questions and AI fields of workflows, and the chat unless it has a provider of its own.':
+    'Die Analyse der Dokumente (Titel, Tags, Korrespondent, Dokumenttyp, Daten, benutzerdefinierte Felder), KI-Fragen und KI-Felder von Workflows und den Chat, wenn er keinen eigenen Anbieter hat.',
+  'The text of each analysed document and the names of your tags, correspondents and document types.':
+    'Den Text jedes analysierten Dokuments und die Namen deiner Tags, Korrespondenten und Dokumenttypen.',
+  'The answers of “Ask your archive”, the chat about one document and the smart search terms.':
+    'Die Antworten von „Frag dein Archiv“, den Chat zu einem Dokument und die intelligenten Suchbegriffe.',
+  'Each question, the conversation so far and the passages found in your documents.':
+    'Jede Frage, den bisherigen Gesprächsverlauf und die in deinen Dokumenten gefundenen Passagen.',
+  '(The AI provider of the AI settings.)': '(Der KI-Anbieter aus den KI-Einstellungen.)',
+  'The search index of “Ask your archive” and the search for each question.': 'Den Suchindex von „Frag dein Archiv“ und die Suche zu jeder Frage.',
+  'The text of all documents, in passages, and each question.': 'Den Text aller Dokumente, in Passagen, und jede Frage.',
+  '(The embedding server is empty: the address and key of the AI provider are used.)':
+    '(Der Embedding-Server ist leer: Adresse und Schlüssel des KI-Anbieters werden genutzt.)',
+  'Reading the pages of documents without a good text layer (OCR).': 'Das Lesen der Seiten von Dokumenten ohne gute Textebene (OCR).',
+  'An image of each page that is read.': 'Ein Bild jeder gelesenen Seite.',
   'Separate AI provider for the chat': 'Eigener KI-Anbieter für den Chat',
   'Document processing keeps the AI provider and model from the AI settings. When enabled, the chat and its smart search terms use only the settings below. Nothing is inherited from the main AI settings.':
     'Die Dokumentverarbeitung nutzt weiter den KI-Anbieter und das Modell aus den KI-Einstellungen. Wenn aktiviert, nutzen der Chat und die intelligenten Suchbegriffe ausschließlich die folgenden Einstellungen. Nichts wird aus den Haupt-KI-Einstellungen übernommen.',

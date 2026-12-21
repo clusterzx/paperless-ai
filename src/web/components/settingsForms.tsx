@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Bot, Cloud, Cpu, KeyRound, Plug, Plus, Server, Sparkle, Trash2, Wand2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bot, Cloud, Cpu, Globe, House, KeyRound, Plug, Plus, Server, Sparkle, Trash2, Wand2 } from 'lucide-react';
 import type { AppConfig } from '../../server/config/schema';
 import type { ConnectionTestResult } from '@shared/api';
 import {
@@ -23,6 +23,7 @@ import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { getIn, SECRET_MASK, type Setter } from '../lib/draft';
 import { cn, formatDate } from '../lib/format';
+import { aiAddress, destinationOf, embeddingDestination, type Destination } from '../lib/dataFlow';
 import { t, tr } from '../lib/i18n';
 import { Link } from 'wouter';
 import {
@@ -283,6 +284,52 @@ function extraBodyError(value: string): string | null {
   }
 }
 
+/**
+ * What an AI setting is used for, what it receives and where that goes (#1150): this server, the
+ * local network or the internet, read from the address entered (no request is made for it).
+ */
+export function DataFlowNote({
+  uses,
+  receives,
+  destination,
+  note,
+}: {
+  uses: string;
+  receives: string;
+  destination: Destination | null;
+  /** Where the address comes from when it is not the one of this setting. */
+  note?: string;
+}) {
+  const where = !destination
+    ? null
+    : destination.kind === 'server'
+      ? { icon: <Server className="size-3.5" />, text: t('Stays on this server.') }
+      : destination.kind === 'local'
+        ? { icon: <House className="size-3.5" />, text: t('Goes to {host} in your network, not to the internet.', { host: destination.host }) }
+        : destination.kind === 'internet'
+          ? { icon: <Globe className="size-3.5" />, text: t('Leaves your network: goes to {host}.', { host: destination.host }) }
+          : { icon: <Globe className="size-3.5" />, text: t('Goes to the address below once it is filled in.') };
+  return (
+    <div className="space-y-1 rounded-lg border border-border bg-surface-2/50 px-3 py-2 text-xs text-muted" role="note">
+      <p>
+        <span className="font-semibold text-fg">{t('Used for:')}</span> {uses}
+      </p>
+      <p>
+        <span className="font-semibold text-fg">{t('Receives:')}</span> {receives}
+      </p>
+      {where && (
+        <p className={cn('flex items-start gap-1.5', destination?.kind === 'internet' && 'text-fg')}>
+          <span className="mt-px shrink-0">{where.icon}</span>
+          <span>
+            {where.text}
+            {note ? ` ${note}` : ''}
+          </span>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function AiSection({
   draft,
   set,
@@ -374,6 +421,21 @@ export function AiSection({
 
   return (
     <div className="space-y-6">
+      {prefix === 'ai' ? (
+        <DataFlowNote
+          uses={t(
+            'The analysis of documents (title, tags, correspondent, document type, dates, custom fields), AI questions and AI fields of workflows, and the chat unless it has a provider of its own.',
+          )}
+          receives={t('The text of each analysed document and the names of your tags, correspondents and document types.')}
+          destination={destinationOf(aiAddress(ai))}
+        />
+      ) : (
+        <DataFlowNote
+          uses={t('The answers of “Ask your archive”, the chat about one document and the smart search terms.')}
+          receives={t('Each question, the conversation so far and the passages found in your documents.')}
+          destination={destinationOf(aiAddress(ai))}
+        />
+      )}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5" role="radiogroup" aria-label={t('AI provider')}>
         {PROVIDERS.map((prov) => (
           <button
@@ -1337,6 +1399,18 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
               </Field>
             </FormGrid>
           )}
+          {r.embeddingProvider !== 'none' && (
+            <DataFlowNote
+              uses={t('The search index of “Ask your archive” and the search for each question.')}
+              receives={t('The text of all documents, in passages, and each question.')}
+              destination={embeddingDestination(r, draft.ai)}
+              note={
+                r.embeddingProvider !== 'local' && !r.embeddingUrl.trim()
+                  ? t('(The embedding server is empty: the address and key of the AI provider are used.)')
+                  : undefined
+              }
+            />
+          )}
           {r.embeddingProvider !== 'none' && <EmbeddingPromptFields draft={draft} set={set} locked={locked} />}
           <FormGrid className="lg:grid-cols-3">
             <Field
@@ -1431,6 +1505,14 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
           locked={locked['rag.chatLlmEnabled']}
           onChange={(v) => set('rag.chatLlmEnabled', v)}
         />
+        {!r.chatLlmEnabled && (
+          <DataFlowNote
+            uses={t('The answers of “Ask your archive”, the chat about one document and the smart search terms.')}
+            receives={t('Each question, the conversation so far and the passages found in your documents.')}
+            destination={destinationOf(aiAddress(draft.ai))}
+            note={t('(The AI provider of the AI settings.)')}
+          />
+        )}
         {r.chatLlmEnabled && (
           <AiSection
             draft={draft}
@@ -1791,6 +1873,11 @@ function VisionOcrSettings({ draft, set, locked }: SectionProps) {
   const ollama = v.provider === 'ollama';
   return (
     <div className="space-y-4 rounded-xl border border-border bg-surface-2 p-4">
+      <DataFlowNote
+        uses={t('Reading the pages of documents without a good text layer (OCR).')}
+        receives={t('An image of each page that is read.')}
+        destination={destinationOf(v.url)}
+      />
       <FormGrid>
         <Field label={t('Provider')} locked={locked['ocr.vision.provider']}>
           <Select {...bind(draft, set, locked, 'ocr.vision.provider')}>

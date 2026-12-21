@@ -234,6 +234,8 @@ const de: Record<string, string> = {
   'Filter by {name}': 'Nach {name} filtern',
   Preview: 'Vorschau',
   'Filters on top': 'Filter oben',
+  'Keep the filters on top while scrolling': 'Filter beim Scrollen oben halten',
+  'Let the filters scroll with the list': 'Filter mit der Liste scrollen lassen',
   'Tile size': 'Kachelgröße',
   'Small tiles': 'Kleine Kacheln',
   'Medium tiles': 'Mittlere Kacheln',
