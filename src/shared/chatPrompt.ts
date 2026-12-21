@@ -1,6 +1,6 @@
 /**
  * The built-in rules of the "Ask your archive" chat and the administrator's own chat instructions
- * (#1140). The instructions are added after the rules, never in place of them: the UI relies on the
+ * (#1140), and the rules and search instructions of the step before the search (#1149). The instructions are added after the rules, never in place of them: the UI relies on the
  * citations [n], and the date of today stays in the prompt. Used on the server (prompt) and in the
  * settings (to show the rules the instructions add to).
  */
@@ -27,4 +27,30 @@ export function chatInstructionsBlock(instructions: string | undefined, citation
     ? 'They take precedence over the rules above, except that excerpts are always cited with their number in square brackets.'
     : 'They take precedence over the rules above.';
   return `\n\nAdditional instructions from the administrator of this archive. ${precedence}\n${text}`;
+}
+
+/** Longest search instructions (characters). */
+export const SEARCH_INSTRUCTIONS_MAX = 4000;
+/** Most search terms the search takes from the step before it. */
+export const MAX_SEARCH_KEYWORDS = 10;
+
+/**
+ * The built-in rules of the step before the search (smart search terms): the AI turns the question
+ * into a standalone query and search terms. `followUp`: the question continues a conversation.
+ */
+export function searchTermRules(followUp: boolean): string {
+  return `Return JSON {"query": string, "keywords": string[]}:
+- "query": the question as a standalone question${followUp ? ' (resolve references to the conversation: names, dates, topics)' : ''}, in the language of the question.
+- "keywords": 3 to 8 short search terms that are likely to appear in matching documents: important nouns, names, synonyms and, if the archive language differs from the question, translations into the archive language. No dates in natural language, no filler words.`;
+}
+
+/**
+ * The administrator's search instructions (#1149) as a block at the end of the search-term prompt,
+ * or '' without any. They come after the built-in rules and may ask for more search terms (up to
+ * MAX_SEARCH_KEYWORDS), but the answer stays the JSON object the search reads.
+ */
+export function searchInstructionsBlock(instructions: string | undefined): string {
+  const text = (instructions ?? '').trim().slice(0, SEARCH_INSTRUCTIONS_MAX);
+  if (!text) return '';
+  return `\n\nAdditional instructions from the administrator of this archive. They take precedence over the rules above (you may return up to ${MAX_SEARCH_KEYWORDS} keywords), but the answer is always the JSON object described above.\n${text}`;
 }

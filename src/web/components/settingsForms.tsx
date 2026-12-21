@@ -17,7 +17,7 @@ import {
 import { buildWizardPrompt } from '@shared/promptWizard';
 import { retirementOf } from '@shared/aiModels';
 import { autoEmbeddingPrompts, DEFAULT_EMBEDDING_MODELS, promptTemplate } from '@shared/embeddingPrompts';
-import { ARCHIVE_CHAT_RULES, CHAT_INSTRUCTIONS_MAX } from '@shared/chatPrompt';
+import { ARCHIVE_CHAT_RULES, CHAT_INSTRUCTIONS_MAX, SEARCH_INSTRUCTIONS_MAX, searchTermRules } from '@shared/chatPrompt';
 import type { RagStatus } from '@shared/api';
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
@@ -1392,6 +1392,32 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
           <details className="rounded-lg border border-border p-3">
             <summary className="cursor-pointer text-sm text-muted">{t('Built-in rules of the chat')}</summary>
             <pre className="mt-3 whitespace-pre-wrap font-sans text-xs text-muted">{ARCHIVE_CHAT_RULES}</pre>
+          </details>
+          <Field
+            label={t('Search instructions (optional)')}
+            locked={locked['rag.searchInstructions']}
+            hint={
+              r.queryExpansion
+                ? t(
+                    'Added to the built-in rules of the step that turns a question into search terms, before anything is searched: the words your documents use, how they write dates. They apply to every question.',
+                  )
+                : t('Used for follow-up questions only while “Smart search terms” is off.')
+            }
+          >
+            <Textarea
+              rows={4}
+              maxLength={SEARCH_INSTRUCTIONS_MAX}
+              placeholder={t(
+                'e.g. For a balance on a day that is not the end of a month, also search for the last day of that month (statements close at month end) and for “closing balance”.',
+              )}
+              value={r.searchInstructions}
+              disabled={Boolean(locked['rag.searchInstructions'])}
+              onChange={(e) => set('rag.searchInstructions', e.target.value)}
+            />
+          </Field>
+          <details className="rounded-lg border border-border p-3">
+            <summary className="cursor-pointer text-sm text-muted">{t('Built-in rules of the search terms')}</summary>
+            <pre className="mt-3 whitespace-pre-wrap font-sans text-xs text-muted">{searchTermRules(false)}</pre>
           </details>
         </>
       )}

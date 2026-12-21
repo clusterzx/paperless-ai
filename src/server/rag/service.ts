@@ -37,7 +37,7 @@ import { metaLine, RagStore, type ChunkWithMeta, type LibraryFilter, type RagDoc
 import { asksForRecency, buildFtsQuery, makeSnippet, mentionedMonths, mentionedYears, queryTerms, stem } from './text.js';
 import { createVectorSearch } from './vectorSearch.js';
 import { localDay } from '../../shared/dates.js';
-import { ARCHIVE_CHAT_RULES, chatInstructionsBlock } from '../../shared/chatPrompt.js';
+import { ARCHIVE_CHAT_RULES, chatInstructionsBlock, MAX_SEARCH_KEYWORDS, searchInstructionsBlock, searchTermRules } from '../../shared/chatPrompt.js';
 
 const log = logger.child({ module: 'rag' });
 
@@ -816,24 +816,25 @@ ${ARCHIVE_CHAT_RULES}${chatInstructionsBlock(this.cfg.rag.chatInstructions, true
         .slice(-6)
         .map((t) => `${t.role === 'user' ? 'User' : 'Assistant'}: ${truncateToTokens(stripCitations(t.content), 250).text}`)
         .join('\n');
+      // The administrator's search instructions (#1149) come after the built-in rules.
+      const instructions = searchInstructionsBlock(this.cfg.rag.searchInstructions);
       const system = `You prepare searches in a personal document archive (scanned letters, invoices, contracts …).
 Example document titles from the archive: ${titles.join(' | ') || '(none yet)'}
-Return JSON {"query": string, "keywords": string[]}:
-- "query": the question as a standalone question${history.length ? ' (resolve references to the conversation: names, dates, topics)' : ''}, in the language of the question.
-- "keywords": 3–8 short search terms that are likely to appear in matching documents: important nouns, names, synonyms and – if the archive language differs from the question – translations into the archive language. No dates in natural language, no filler words.`;
+${searchTermRules(history.length > 0)}${instructions}`;
       const user = history.length ? `Conversation:\n${convo}\n\nQuestion: ${question}` : `Question: ${question}`;
       const res = await llm.complete(
         [
           { role: 'system', content: system },
           { role: 'user', content: user },
         ],
-        { json: true, temperature: 0, maxTokens: 250, signal, timeoutMs: 30_000 },
+        // More room when instructions ask for more search terms (dates, label words).
+        { json: true, temperature: 0, maxTokens: instructions ? 400 : 250, signal, timeoutMs: 30_000 },
       );
       this.ctx.recordUsage('rag', res);
       const parsed = extractJsonObject<{ query?: unknown; keywords?: unknown }>(res.text);
       const query = typeof parsed.query === 'string' && parsed.query.trim() ? parsed.query.trim() : question;
       const keywords = Array.isArray(parsed.keywords)
-        ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 1).map((k) => k.trim().slice(0, 60)).slice(0, 10)
+        ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 1).map((k) => k.trim().slice(0, 60)).slice(0, MAX_SEARCH_KEYWORDS)
         : [];
       return { query, keywords };
     } catch (err) {

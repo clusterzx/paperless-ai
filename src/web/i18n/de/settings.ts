@@ -303,6 +303,13 @@ const de: Record<string, string> = {
   'e.g. Never give an estimated amount: say that you cannot find it. For a balance, look for the line that states it instead of adding up transactions.':
     'z. B. Nenne nie einen geschätzten Betrag, sondern sag, dass du ihn nicht findest. Suche für einen Kontostand die Zeile, in der er steht, statt Buchungen zu addieren.',
   'Built-in rules of the chat': 'Eingebaute Regeln des Chats',
+  'Search instructions (optional)': 'Anweisungen für die Suche (optional)',
+  'Added to the built-in rules of the step that turns a question into search terms, before anything is searched: the words your documents use, how they write dates. They apply to every question.':
+    'Werden an die eingebauten Regeln des Schritts angehängt, der aus der Frage Suchbegriffe macht, bevor gesucht wird: die Wörter, die deine Dokumente verwenden, wie sie Daten schreiben. Sie gelten für jede Frage.',
+  'Used for follow-up questions only while “Smart search terms” is off.': 'Werden nur für Folgefragen genutzt, solange „Intelligente Suchbegriffe“ aus ist.',
+  'e.g. For a balance on a day that is not the end of a month, also search for the last day of that month (statements close at month end) and for “closing balance”.':
+    'z. B. Suche bei einem Kontostand an einem Tag, der nicht das Monatsende ist, auch nach dem letzten Tag dieses Monats (Auszüge schließen zum Monatsende) und nach „Endsaldo“.',
+  'Built-in rules of the search terms': 'Eingebaute Regeln der Suchbegriffe',
   'Separate AI provider for the chat': 'Eigener KI-Anbieter für den Chat',
   'Document processing keeps the AI provider and model from the AI settings. When enabled, the chat and its smart search terms use only the settings below. Nothing is inherited from the main AI settings.':
     'Die Dokumentverarbeitung nutzt weiter den KI-Anbieter und das Modell aus den KI-Einstellungen. Wenn aktiviert, nutzen der Chat und die intelligenten Suchbegriffe ausschließlich die folgenden Einstellungen. Nichts wird aus den Haupt-KI-Einstellungen übernommen.',

@@ -11,7 +11,7 @@ import {
   DEFAULT_SCAN_INTERVAL,
 } from './defaults.js';
 import { buildWizardPrompt } from '../../shared/promptWizard.js';
-import { CHAT_INSTRUCTIONS_MAX } from '../../shared/chatPrompt.js';
+import { CHAT_INSTRUCTIONS_MAX, SEARCH_INSTRUCTIONS_MAX } from '../../shared/chatPrompt.js';
 import { normalizePaperlessUrl } from './url.js';
 import {
   OCR_DEVICES,
@@ -493,6 +493,11 @@ export const configSchema = z.object({
        * built-in rules (#1140). Not trimmed here: line breaks belong to the text.
        */
       chatInstructions: z.string().max(CHAT_INSTRUCTIONS_MAX).default(''),
+      /**
+       * The administrator's own instructions for the step that turns a question into search terms
+       * (smart search terms), added after its built-in rules (#1149). Not trimmed here either.
+       */
+      searchInstructions: z.string().max(SEARCH_INSTRUCTIONS_MAX).default(''),
       /** Keep the index in sync automatically. */
       autoSync: bool(true),
       /** Let the AI extract search keywords/synonyms/translations from each question. */
