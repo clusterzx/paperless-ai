@@ -47,7 +47,6 @@ import { RunWorkflowModal } from '../components/workflowEditor';
 import { MergeModal } from '../components/pdfEditor';
 import {
   Alert,
-  Badge,
   Button,
   buttonClass,
   EmptyState,
@@ -80,7 +79,7 @@ import {
   type ListState,
 } from '../components/documents';
 import { errorMessage, get, post, qs } from '../lib/api';
-import { useAsync, useDebounced, useLocalStorage } from '../lib/hooks';
+import { useAsync, useLocalStorage } from '../lib/hooks';
 import { cn, formatDate, formatNumber } from '../lib/format';
 import { useMetadata, type CustomFieldMeta, type MetadataLookup } from '../lib/metadata';
 import { fieldDraftValue, formatMonetary } from '../components/customFieldInput';
@@ -88,6 +87,8 @@ import { useLiveEvents } from '../lib/live';
 import { useSession } from '../lib/session';
 import { t } from '../lib/i18n';
 import { clickSelect } from '../lib/rangeSelect';
+import { includedTags as includedTagsOf, nextTagFilter, tagModeOf, withTagMode, type TagMode } from '../lib/tagFilter';
+import { FilterChips } from '../components/filterChips';
 
 const PAGE = 50;
 
@@ -271,12 +272,6 @@ function TitleWithCorrespondent({
 // ---------------------------------------------------------------- filters
 
 /** A tag in the filter: the first click includes it, the second excludes it, the third removes it. */
-function nextTagFilter(state: ListState, id: number): Partial<ListState> {
-  if (idSet(state.tags).includes(id)) return { tags: toggleId(state.tags, id), tagsNone: toggleId(state.tagsNone, id) };
-  if (idSet(state.tagsNone).includes(id)) return { tagsNone: toggleId(state.tagsNone, id) };
-  return { tags: toggleId(state.tags, id) };
-}
-
 function FacetList({
   title,
   items,
@@ -284,6 +279,7 @@ function FacetList({
   excluded,
   onToggle,
   extra,
+  before,
   bare = false,
   tagColor,
 }: {
@@ -294,6 +290,8 @@ function FacetList({
   excluded?: number[];
   onToggle: (id: number) => void;
   extra?: ReactNode;
+  /** Above the entries (the switch any / all of the tags). */
+  before?: ReactNode;
   /** In a dropdown of the filter bar: no heading, the search earlier, every entry (the dropdown scrolls). */
   bare?: boolean;
   /** Tags: a dot in each tag's colour (#1116). */
@@ -316,6 +314,7 @@ function FacetList({
   return (
     <section>
       {!bare && <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>}
+      {before}
       {items.length > (bare ? 8 : 12) && (
         <Input
           value={find}
@@ -433,9 +432,33 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
     });
   }
   // Tags have three states: a click includes a tag, a second click excludes it, a third one removes it.
-  const includedTags = idSet(state.tags);
+  const includedTags = includedTagsOf(state);
   const excludedTags = idSet(state.tagsNone);
   const tags = withCounts(meta.tags, facets?.tags, [...includedTags, ...excludedTags]);
+  // With two or more chosen: documents with any of them, or with all of them (#1165).
+  const tagMode = tagModeOf(state);
+  const modeSwitch =
+    includedTags.length >= 2 ? (
+      <div className="mb-1.5 flex px-2" role="group" aria-label={t('Documents with the tags')}>
+        <div className="flex rounded-lg border border-border p-0.5 text-xs">
+          {(['any', 'all'] as TagMode[]).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={tagMode === m}
+              title={m === 'any' ? t('Documents with at least one of the chosen tags') : t('Documents with every one of the chosen tags')}
+              onClick={() => set(withTagMode(state, m))}
+              className={cn(
+                'rounded-md px-2 py-0.5 whitespace-nowrap transition',
+                tagMode === m ? 'bg-accent-soft text-accent-text' : 'text-muted hover:text-fg',
+              )}
+            >
+              {m === 'any' ? t('Any tag') : t('All tags')}
+            </button>
+          ))}
+        </div>
+      </div>
+    ) : null;
   // Shown as long as there are tags at all, also when none is in the documents of the filter.
   if (meta.tags.length) {
     sections.push({
@@ -449,6 +472,7 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
           items={tags}
           selected={includedTags}
           excluded={excludedTags}
+          before={modeSwitch}
           onToggle={(id) => set(nextTagFilter(state, id))}
           tagColor={meta.tagColor}
         />
@@ -859,18 +883,34 @@ export default function DocumentsPage() {
     (patch: Partial<ListState>) => navigate(`/documents${searchFromState({ ...state, ...patch })}`, { replace: true }),
     [navigate, state],
   );
+  // The search box goes into the address 350 ms after the last key. Another change of the search in
+  // the address ("Clear all", a saved view, the back button) is shown in the box and cancels what was
+  // still on its way; before, the old text stayed in the box (#1164).
   const [text, setText] = useState(state.q ?? '');
-  const q = useDebounced(text, 350);
+  const searchFromBox = useRef(state.q);
+  const typing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef({ state, set });
+  latest.current = { state, set };
   useEffect(() => {
-    // Relevance only for words to search for – tag:, created: … alone keep the date order.
-    const words = Boolean(q && parseSearch(q).text);
-    if ((q || undefined) !== state.q)
-      set({
-        q: q || undefined,
-        sort: words && !state.sort ? 'relevance' : state.sort === 'relevance' && !words ? undefined : state.sort,
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q]);
+    if (state.q === searchFromBox.current) return;
+    searchFromBox.current = state.q;
+    if (typing.current) clearTimeout(typing.current);
+    setText(state.q ?? '');
+  }, [state.q]);
+  useEffect(() => () => void (typing.current && clearTimeout(typing.current)), []);
+  const typeSearch = (next: string) => {
+    setText(next);
+    if (typing.current) clearTimeout(typing.current);
+    typing.current = setTimeout(() => {
+      const { state: now, set: apply } = latest.current;
+      const q = next.trim() ? next : undefined;
+      if (q === now.q) return;
+      // Relevance only for words to search for: tag:, created: … alone keep the date order.
+      const words = Boolean(q && parseSearch(q).text);
+      searchFromBox.current = q;
+      apply({ q, sort: words && !now.sort ? 'relevance' : now.sort === 'relevance' && !words ? undefined : now.sort });
+    }, 350);
+  };
 
   const params = useMemo(() => apiParams(state), [state]);
   /** The search has words to rank by (not only tag:, created: …). */
@@ -910,7 +950,7 @@ export default function DocumentsPage() {
   const filterBy = {
     correspondent: (id: number) => set({ correspondent: toggleId(state.correspondent === 'none' ? undefined : state.correspondent, id) }),
     documentType: (id: number) => set({ documentType: toggleId(state.documentType === 'none' ? undefined : state.documentType, id) }),
-    tag: (id: number) => set({ tags: toggleId(state.tags, id) }),
+    tag: (id: number) => set(tagModeOf(state) === 'all' ? { tagsAll: toggleId(state.tagsAll, id) } : { tags: toggleId(state.tags, id) }),
   };
   const chooseView = (next: 'table' | 'grid') => {
     setLastView(next);
@@ -1108,7 +1148,7 @@ export default function DocumentsPage() {
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <DocumentSearchBox
                 value={text}
-                onChange={setText}
+                onChange={typeSearch}
                 meta={meta}
                 interpretation={interpretation}
                 libraries={Boolean(archive?.capabilities.libraries)}
@@ -1197,71 +1237,12 @@ export default function DocumentsPage() {
               </div>
             </div>
             {filtersOnTop && <FilterBar state={state} set={set} facets={facets} meta={meta} />}
-            {activeFilters > 0 && (
-              <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-                {idSet(state.tags).map((tag) => (
-                  <Badge key={`t${tag}`} tone="accent">
-                    <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> {meta.tagName(tag)}
-                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tags: toggleId(state.tags, tag) })}>
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                ))}
-                {/* Excluded tags: documents without them. */}
-                {idSet(state.tagsNone).map((tag) => (
-                  <Badge key={`n${tag}`} tone="danger">
-                    <span title={t('Excluded: documents without {name}', { name: meta.tagName(tag) })} className="inline-flex items-center gap-1">
-                      <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> <span className="line-through">{meta.tagName(tag)}</span>
-                    </span>
-                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tagsNone: toggleId(state.tagsNone, tag) })}>
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                ))}
-                {state.correspondent && (
-                  <Badge tone="accent">
-                    {state.correspondent === 'none'
-                      ? t('Without correspondent')
-                      : idSet(state.correspondent)
-                          .map((c) => meta.correspondentName(c))
-                          .join(', ')}
-                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ correspondent: undefined })}>
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                )}
-                {state.documentType && (
-                  <Badge tone="accent">
-                    {idSet(state.documentType)
-                      .map((c) => meta.documentTypeName(c))
-                      .join(', ')}
-                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ documentType: undefined })}>
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                )}
-                {(state.createdFrom || state.createdTo) && (
-                  <Badge tone="accent">
-                    {state.createdFrom ? formatDate(state.createdFrom) : '…'} –{' '}
-                    {state.createdTo ? formatDate(state.createdTo) : '…'}
-                    <button
-                      type="button"
-                      aria-label={t('Remove filter')}
-                      onClick={() => set({ createdFrom: undefined, createdTo: undefined })}
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                )}
-                <button
-                  type="button"
-                  className="text-xs text-muted hover:text-fg hover:underline"
-                  onClick={() => navigate(`/documents${searchFromState({ view: state.view })}`, { replace: true })}
-                >
-                  {t('Clear all')}
-                </button>
-              </div>
-            )}
+            <FilterChips
+              state={state}
+              set={set}
+              meta={meta}
+              onClearAll={() => navigate(`/documents${searchFromState({ view: state.view })}`, { replace: true })}
+            />
           </div>
           {stale && (
             <Alert

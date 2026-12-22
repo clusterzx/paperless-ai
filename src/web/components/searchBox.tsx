@@ -3,7 +3,7 @@
  * of keys and names (tag:, correspondent: …), a help panel, and what the server understood.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CircleHelp, Search } from 'lucide-react';
+import { AlertTriangle, CircleHelp, Search, X } from 'lucide-react';
 import type { SearchInterpretation } from '@shared/api';
 import { SEARCH_KEYS, searchValue, tokenAt, type SearchKey } from '@shared/searchSyntax';
 import { get } from '../lib/api';
@@ -188,7 +188,7 @@ export function DocumentSearchBox({
             }
           }}
           placeholder={t('Search… e.g. tag:steuer from:adac created:2024')}
-          className="pr-10 pl-9"
+          className={cn('pl-9', value ? 'pr-[4.5rem]' : 'pr-10')}
           aria-label={t('Search documents')}
           role="combobox"
           aria-expanded={open}
@@ -197,6 +197,20 @@ export function DocumentSearchBox({
           autoComplete="off"
           spellCheck={false}
         />
+        {/* Empties the search at once (#1164), the cursor stays in the field. */}
+        {value && (
+          <IconButton
+            label={t('Clear the search')}
+            onClick={() => {
+              onChange('');
+              setCursor(0);
+              requestAnimationFrame(() => ref.current?.focus());
+            }}
+            className="absolute top-1/2 right-9 -translate-y-1/2"
+          >
+            <X className="size-4" />
+          </IconButton>
+        )}
         <IconButton
           label={t('Search help')}
           onClick={() => setHelp((h) => !h)}
