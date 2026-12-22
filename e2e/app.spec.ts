@@ -438,11 +438,24 @@ test('OCR page finds documents with poor text, reads them and the AI renames the
   await page.getByLabel('Engine').selectOption('vision');
   await page.getByRole('textbox', { name: 'Address' }).fill('http://127.0.0.1:9');
   await page.getByRole('textbox', { name: 'Model' }).fill('glm-ocr');
+  // The most text per page (#1158): 4096 by default, higher for dense pages.
+  const maxText = page.getByLabel('Max. text per page (tokens)');
+  await expect(maxText).toHaveValue('4096');
+  // The longer hint sits behind the (?) next to the label.
+  await page
+    .locator('.label', { hasText: 'Max. text per page (tokens)' })
+    .getByRole('button', { name: 'More information' })
+    .click();
+  await expect(page.getByRole('note').filter({ hasText: /dense ones \(registers, tables\) may need 8192/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await maxText.fill('8192');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText(/Settings saved/)).toBeVisible();
   await page.goto('/ocr');
   await expect(page.getByText(/read them again with the vision model glm-ocr\./)).toBeVisible();
   await page.goto('/settings?tab=ocr');
+  await expect(page.getByLabel('Max. text per page (tokens)')).toHaveValue('8192');
+  await page.getByLabel('Max. text per page (tokens)').fill('4096');
   await page.getByLabel('Engine').selectOption('paddle');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText(/Settings saved/)).toBeVisible();

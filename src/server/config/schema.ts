@@ -43,6 +43,9 @@ const tagList = z
   .default([])
   .transform((tags) => [...new Set(tags)]);
 
+/** Most text a vision model may write for one page by default (tokens, #1158). */
+export const DEFAULT_VISION_OUTPUT_TOKENS = 4096;
+
 export const CUSTOM_FIELD_TYPES = [
   'string',
   'longtext',
@@ -551,6 +554,11 @@ export const configSchema = z.object({
           temperature: z.coerce.number().min(0).max(2).default(0),
           /** Longest side of a page image (px); smaller needs less GPU memory. */
           maxSide: z.coerce.number().int().min(512).max(7000).default(2200),
+          /**
+           * Most text the model may write for one page (tokens, #1158). Dense pages (registers,
+           * tables) can need more than the default; on Ollama the context grows with it.
+           */
+          maxOutputTokens: z.coerce.number().int().min(256).max(32_768).default(DEFAULT_VISION_OUTPUT_TOKENS),
         })
         .prefault({}),
       language: z.enum(OCR_LANGUAGES).default('latin'),

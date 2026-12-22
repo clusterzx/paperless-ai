@@ -9,7 +9,7 @@
  * text with invented or "corrected" numbers; the check keeps a better text that is already there).
  */
 import { createHash } from 'node:crypto';
-import type { AppConfig } from '../config/schema.js';
+import { DEFAULT_VISION_OUTPUT_TOKENS, type AppConfig } from '../config/schema.js';
 import { ollamaContextSize } from '../ai/factory.js';
 import { HttpError, request, sleep } from '../util/http.js';
 import { renderPages, type RenderOptions } from './render.js';
@@ -28,21 +28,35 @@ export type VisionSettings = AppConfig['ocr']['vision'];
 export const DEFAULT_VISION_PROMPT =
   'Transcribe all text on this page exactly as it is written, in reading order. Keep the original language, numbers, dates and line breaks. Do not translate, correct, summarise or explain anything. Output only the text.';
 
-/** Most text a page may produce (tokens); a dense A4 page needs less than 3,000. */
-const MAX_TOKENS = 4096;
+/**
+ * Room for the text in the context of a page request: a dense A4 page needs less than 3,000 tokens,
+ * so up to the default limit 3,072 (the context stays as it was); a higher limit gets its full room
+ * (#1158), a lower one only what it may write.
+ */
+export function textRoom(maxOutputTokens: number): number {
+  return maxOutputTokens > DEFAULT_VISION_OUTPUT_TOKENS ? maxOutputTokens : Math.min(maxOutputTokens, 3072);
+}
+
+/** The limit of a page (tokens): from the settings, the default for settings stored before it. */
+const outputLimit = (v: VisionSettings) => v.maxOutputTokens || DEFAULT_VISION_OUTPUT_TOKENS;
+
+/** The log line when a page was cut off at the limit. */
+const cutOff = (v: VisionSettings) =>
+  `${v.model.trim()}: the text of a page was cut off at ${outputLimit(v)} tokens - raise "Max. text per page" (Settings → OCR, OCR_VISION_MAX_OUTPUT_TOKENS)`;
+
 /** The automatic size reduction stops here: below it, ordinary print gets hard to read. */
 const MIN_SIDE = 1000;
 
 /**
  * Context (num_ctx) of the page requests on Ollama for pages of at most `side` px: the image of an
  * A4 page that large (about one token per 28 × 28 px, as glm-ocr and Qwen-VL count), the
- * instruction and 3,072 tokens of text, rounded up to 2,048. Without it Ollama takes its default
- * (often 4096) and cuts off dense pages; much more only costs GPU memory. It follows the size limit,
- * not the size of each page: a different num_ctx makes Ollama load the model again.
+ * instruction and the room for the text (textRoom), rounded up to 2,048. Without it Ollama takes its
+ * default (often 4096) and cuts off dense pages; much more only costs GPU memory. It follows the size
+ * limit, not the size of each page: a different num_ctx makes Ollama load the model again.
  */
-export function visionContext(side: number): number {
+export function visionContext(side: number, maxOutputTokens = DEFAULT_VISION_OUTPUT_TOKENS): number {
   const imageTokens = Math.ceil((side * Math.round(side / Math.SQRT2)) / 784);
-  return Math.ceil((imageTokens + 300 + 3072) / 2048) * 2048;
+  return Math.ceil((imageTokens + 300 + textRoom(maxOutputTokens)) / 2048) * 2048;
 }
 
 /**
@@ -190,7 +204,7 @@ export async function readPageImage(
   v: VisionSettings,
   pngBase64: string,
   signal?: AbortSignal,
-  numCtx = visionContext(v.maxSide),
+  numCtx = visionContext(v.maxSide, outputLimit(v)),
 ): Promise<string> {
   if (!v.url.trim() || !v.model.trim())
     throw new Error('The vision model for OCR is not set up (address and model, Settings → OCR)');
@@ -206,7 +220,7 @@ export async function readPageImage(
             model: v.model.trim(),
             stream: false,
             messages: [{ role: 'user', content: prompt, images: [pngBase64] }],
-            options: { temperature: v.temperature, num_predict: MAX_TOKENS, num_ctx: numCtx },
+            options: { temperature: v.temperature, num_predict: outputLimit(v), num_ctx: numCtx },
           },
           timeoutMs,
           signal,
@@ -214,7 +228,7 @@ export async function readPageImage(
       );
       // An unfinished answer comes back when the model stopped on the page (e.g. out of memory).
       if (res?.done === false) throw new PageTooLargeError('The model gave no complete answer (see the log of Ollama)');
-      if (res?.done_reason === 'length') log.warn(`${v.model.trim()}: the text of a page was cut off at ${MAX_TOKENS} tokens`);
+      if (res?.done_reason === 'length') log.warn(cutOff(v));
       return cleanVisionText(res?.message?.content ?? '');
     }
     const endpoint = /\/chat\/completions$/.test(base(v.url)) ? base(v.url) : `${base(v.url)}/chat/completions`;
@@ -230,7 +244,7 @@ export async function readPageImage(
           body: {
             model: v.model.trim(),
             ...(skip.temperature ? {} : { temperature: v.temperature }),
-            ...(skip.noLimit ? {} : skip.maxTokens ? { max_completion_tokens: MAX_TOKENS } : { max_tokens: MAX_TOKENS }),
+            ...(skip.noLimit ? {} : skip.maxTokens ? { max_completion_tokens: outputLimit(v) } : { max_tokens: outputLimit(v) }),
             messages: [
               {
                 role: 'user',
@@ -259,8 +273,7 @@ export async function readPageImage(
         refused.set(key, { ...skip, [param]: true });
       }
     }
-    if (res?.choices?.[0]?.finish_reason === 'length')
-      log.warn(`${v.model.trim()}: the text of a page was cut off at ${MAX_TOKENS} tokens`);
+    if (res?.choices?.[0]?.finish_reason === 'length') log.warn(cutOff(v));
     const content = res?.choices?.[0]?.message?.content;
     return cleanVisionText(Array.isArray(content) ? content.map((c) => c.text ?? '').join('') : (content ?? ''));
   } catch (err) {
@@ -339,7 +352,7 @@ export class VisionOcrEngine implements OcrEngine {
 
   /** The context of the page requests for pages of at most `side` px. */
   private contextFor(side: number): number {
-    const needed = visionContext(side);
+    const needed = visionContext(side, outputLimit(this.settings));
     return this.sharedContext >= needed ? this.sharedContext : needed;
   }
 
@@ -349,7 +362,8 @@ export class VisionOcrEngine implements OcrEngine {
 
   private get key(): string {
     const v = this.settings;
-    return `${v.provider}|${base(v.url)}|${v.model.trim()}|${v.maxSide}`;
+    // The limit sets the context on Ollama, and with it the GPU memory a page needs.
+    return `${v.provider}|${base(v.url)}|${v.model.trim()}|${v.maxSide}|${outputLimit(v)}`;
   }
 
   /** Rate limits hold per server and model. */
@@ -418,7 +432,19 @@ export class VisionOcrEngine implements OcrEngine {
     const v = this.settings;
     return createHash('sha256')
       .update(bytes)
-      .update(JSON.stringify([v.provider, base(v.url), v.model.trim(), v.prompt.trim(), v.temperature, v.maxSide, render.dpi]))
+      .update(
+        JSON.stringify([
+          v.provider,
+          base(v.url),
+          v.model.trim(),
+          v.prompt.trim(),
+          v.temperature,
+          v.maxSide,
+          render.dpi,
+          // Only a changed limit is part of the key: pages stored before it stay valid.
+          ...(outputLimit(v) !== DEFAULT_VISION_OUTPUT_TOKENS ? [outputLimit(v)] : []),
+        ]),
+      )
       .digest('hex');
   }
 

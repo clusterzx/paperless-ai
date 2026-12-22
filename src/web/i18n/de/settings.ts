@@ -310,6 +310,9 @@ const de: Record<string, string> = {
   'e.g. For a balance on a day that is not the end of a month, also search for the last day of that month (statements close at month end) and for “closing balance”.':
     'z. B. Suche bei einem Kontostand an einem Tag, der nicht das Monatsende ist, auch nach dem letzten Tag dieses Monats (Auszüge schließen zum Monatsende) und nach „Endsaldo“.',
   'Built-in rules of the search terms': 'Eingebaute Regeln der Suchbegriffe',
+  'Max. text per page (tokens)': 'Max. Text pro Seite (Tokens)',
+  'Most text the model may write for one page. 4096 is enough for most pages; dense ones (registers, tables) may need 8192. On Ollama a higher value needs more GPU memory.':
+    'So viel Text darf das Modell für eine Seite schreiben. 4096 reicht für die meisten Seiten; dichte Seiten (Register, Tabellen) brauchen eventuell 8192. Bei Ollama braucht ein höherer Wert mehr GPU-Speicher.',
   'Used for:': 'Genutzt für:',
   'Receives:': 'Bekommt:',
   'Stays on this server.': 'Bleibt auf diesem Server.',

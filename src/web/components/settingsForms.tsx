@@ -1930,6 +1930,15 @@ function VisionOcrSettings({ draft, set, locked }: SectionProps) {
         >
           <NumberInput min={512} max={7000} step={100} {...bindNumber(draft, set, locked, 'ocr.vision.maxSide')} />
         </Field>
+        <Field
+          label={t('Max. text per page (tokens)')}
+          locked={locked['ocr.vision.maxOutputTokens']}
+          hint={t(
+            'Most text the model may write for one page. 4096 is enough for most pages; dense ones (registers, tables) may need 8192. On Ollama a higher value needs more GPU memory.',
+          )}
+        >
+          <NumberInput min={256} max={32768} step={512} {...bindNumber(draft, set, locked, 'ocr.vision.maxOutputTokens')} />
+        </Field>
         <Field label={t('Max. pages per document')} locked={locked['ocr.maxPages']} hint={t('0 = all pages.')}>
           <NumberInput min={0} max={2000} {...bindNumber(draft, set, locked, 'ocr.maxPages')} />
         </Field>

@@ -68,6 +68,7 @@ const settings = (s: Partial<VisionSettings>): VisionSettings => ({
   pageDelaySeconds: 0,
   temperature: 0,
   maxSide: 2200,
+  maxOutputTokens: 4096,
   ...s,
 });
 
