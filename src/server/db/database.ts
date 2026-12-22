@@ -692,6 +692,65 @@ const MIGRATIONS: Migration[] = [
         );
       `),
   },
+  {
+    version: 32,
+    name: 'Built-in archive: PDFs of e-mails and HTML pages made after storing',
+    up: (db) =>
+      db.exec(`
+        -- Versions whose PDF is still to be made (#1161); kept across a restart
+        CREATE TABLE lib_pending_pdfs (
+          document_id INTEGER NOT NULL REFERENCES lib_documents(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (document_id, version)
+        );
+      `),
+  },
+  {
+    version: 33,
+    name: 'e-mail intake: account ids are never used again',
+    // The intake references of the messages start with the account id: a new account that got the id
+    // of a deleted one took its messages as stored already (#1159). AUTOINCREMENT needs the table
+    // built again; the sequence starts after every id the references know.
+    up: (db) =>
+      db.exec(`
+        CREATE TABLE intake_mail_accounts_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          host TEXT NOT NULL,
+          port INTEGER NOT NULL DEFAULT 993,
+          security TEXT NOT NULL DEFAULT 'tls' CHECK (security IN ('tls', 'starttls', 'none')),
+          username TEXT NOT NULL,
+          password_enc TEXT NOT NULL,
+          folders TEXT NOT NULL DEFAULT '["INBOX"]',
+          rules TEXT NOT NULL DEFAULT '[]',
+          -- leave: nothing is changed in the mailbox (opened read-only); the last read UID is remembered
+          after TEXT NOT NULL DEFAULT 'seen' CHECK (after IN ('seen', 'move', 'delete', 'leave')),
+          after_folder TEXT,
+          state TEXT NOT NULL DEFAULT '{}',
+          last_error TEXT,
+          last_checked_at INTEGER,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          skip_existing INTEGER NOT NULL DEFAULT 0,
+          auth TEXT NOT NULL DEFAULT 'password',
+          oauth_enc TEXT,
+          after_label TEXT
+        );
+        INSERT INTO intake_mail_accounts_new (id, library_id, name, host, port, security, username, password_enc, folders, rules, after, after_folder, state, last_error, last_checked_at, enabled, skip_existing, auth, oauth_enc, after_label)
+          SELECT id, library_id, name, host, port, security, username, password_enc, folders, rules, after, after_folder, state, last_error, last_checked_at, enabled, skip_existing, auth, oauth_enc, after_label FROM intake_mail_accounts;
+        DROP TABLE intake_mail_accounts;
+        ALTER TABLE intake_mail_accounts_new RENAME TO intake_mail_accounts;
+        DELETE FROM sqlite_sequence WHERE name IN ('intake_mail_accounts', 'intake_mail_accounts_new');
+        INSERT INTO sqlite_sequence (name, seq)
+          SELECT 'intake_mail_accounts', COALESCE(MAX(n), 0) FROM (
+            SELECT MAX(id) AS n FROM intake_mail_accounts
+            UNION ALL
+            SELECT MAX(CAST(substr(channel_ref, 1, instr(channel_ref, ':') - 1) AS INTEGER)) FROM lib_intake
+              WHERE channel = 'mail' AND instr(channel_ref, ':') > 1
+          );
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

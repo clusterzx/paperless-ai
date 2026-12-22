@@ -470,7 +470,7 @@ export class IngestService {
       }
     }
 
-    // Text, pages – and for Office documents (HTML and e-mails with the converter) a PDF of the file.
+    // Text, pages, and for Office documents a PDF of the file (HTML and e-mails: after storing).
     const info = await prepareFile(bytes, mime, this.backend.office);
     const quality = info.text ? assessText(info.text, info.pages ?? undefined, this.ctx.cfg.ocr.poorBelow).score : 0;
     const archive = info.archive ? await this.backend.blobs.putBytes(info.archive) : null;
@@ -503,6 +503,11 @@ export class IngestService {
     const created = hints.created ? normalizeDate(hints.created) : (info.created ?? null);
 
     const id = this.db.transaction(() => {
+      // The library may have been deleted while the file was read, e.g. by a mail check running then (#1159).
+      const library = this.db.prepare('SELECT deleted_at FROM libraries WHERE id = ?').get(libraryId) as
+        { deleted_at: number | null } | undefined;
+      if (!library || library.deleted_at)
+        throw new ArchiveError('The library was deleted meanwhile, the file was not stored', 409, 'library_deleted');
       this.db
         .prepare('INSERT OR IGNORE INTO blobs (sha256, size, mime_type, created_at) VALUES (?, ?, ?, ?)')
         .run(blob.sha256, blob.size, mime, Date.now());
@@ -556,6 +561,7 @@ export class IngestService {
             Date.now(),
           );
         addArchive(replaces, version);
+        if (info.pdfLater) this.backend.pagePdfs.mark(replaces, version);
         this.backend.setText(replaces, version, info.text, 'text_layer', info.text ? quality : null);
         this.db
           .prepare(
@@ -599,6 +605,7 @@ export class IngestService {
         )
         .run(docId, 'original', blob.sha256, file.filename, mime, blob.size, info.pages, userId, Date.now());
       addArchive(docId, 1);
+      if (info.pdfLater) this.backend.pagePdfs.mark(docId, 1);
       this.backend.setText(docId, 1, info.text, 'text_layer', info.text ? quality : null);
       if (tagIds.length) this.backend.setTags(docId, libraryId, created, tagIds);
       if (fields.length) this.backend.setFields(docId, libraryId, fields);
@@ -627,13 +634,15 @@ export class IngestService {
         context: { ...hints.context, filename: file.filename },
       });
     // The thumbnail is made right away (the list shows it), but never delays or fails the intake.
-    void this.backend
+    const version = this.backend.row(id, true)?.current_version ?? 1;
+    const thumbnail = this.backend
       .renderThumbnail({ bytes, mime, archive: info.archive, text: info.text })
       .then((thumb) => {
-        const version = this.backend.row(id, true)?.current_version ?? 1;
         if (thumb) fs.writeFileSync(this.backend.blobs.thumbPath(id, version), thumb);
       })
       .catch(() => undefined);
+    // Then the PDF of an e-mail or HTML page (#1161), whose thumbnail replaces this one.
+    if (info.pdfLater) this.backend.pagePdfs.start(id, version, info.pdfLater, thumbnail);
     return { status: 'stored', documentId: id, intakeId };
   }
 

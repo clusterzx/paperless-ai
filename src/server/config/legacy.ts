@@ -11,7 +11,7 @@ import { isAppRedirectUri } from '../util/appRedirectUri.js';
 import type { AppConfig, CustomFieldConfig, DeepPartial } from './schema.js';
 import { CUSTOM_FIELD_TYPES } from './schema.js';
 import { normalizePaperlessUrl } from './url.js';
-import { CHAT_INSTRUCTIONS_MAX } from '../../shared/chatPrompt.js';
+import { CHAT_INSTRUCTIONS_MAX, SEARCH_INSTRUCTIONS_MAX } from '../../shared/chatPrompt.js';
 
 type Env = Record<string, string | undefined>;
 
@@ -256,6 +256,7 @@ export const ENV_MAPPINGS: Mapping[] = [
   // Separate AI provider/model for the chat and its query analysis (#1141).
   { env: 'RAG_CHAT_LLM_ENABLED', path: 'rag.chatLlmEnabled', parse: b },
   { env: 'RAG_CHAT_INSTRUCTIONS', path: 'rag.chatInstructions', parse: (v) => decodeLegacyPrompt(v).slice(0, CHAT_INSTRUCTIONS_MAX) || undefined },
+  { env: 'RAG_SEARCH_INSTRUCTIONS', path: 'rag.searchInstructions', parse: (v) => decodeLegacyPrompt(v).slice(0, SEARCH_INSTRUCTIONS_MAX) || undefined },
   { env: 'RAG_CHAT_AI_PROVIDER', path: 'rag.chat.provider', parse: (v) => v.trim().toLowerCase() },
   { env: 'RAG_CHAT_TOKEN_LIMIT', path: 'rag.chat.tokenLimit', parse: i },
   { env: 'RAG_CHAT_RESPONSE_TOKENS', path: 'rag.chat.responseTokens', parse: i },
@@ -281,6 +282,7 @@ export const ENV_MAPPINGS: Mapping[] = [
   { env: 'OCR_VISION_TIMEOUT', path: 'ocr.vision.timeoutSeconds', parse: i },
   { env: 'OCR_VISION_PAGE_DELAY', path: 'ocr.vision.pageDelaySeconds', parse: (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined) },
   { env: 'OCR_VISION_MAX_SIDE', path: 'ocr.vision.maxSide', parse: i },
+  { env: 'OCR_VISION_MAX_OUTPUT_TOKENS', path: 'ocr.vision.maxOutputTokens', parse: i },
   { env: 'OCR_VISION_TEMPERATURE', path: 'ocr.vision.temperature', parse: (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined) },
   { env: 'OCR_LANGUAGE', path: 'ocr.language', parse: (v) => v.trim().toLowerCase() },
   { env: 'OCR_QUALITY', path: 'ocr.quality', parse: (v) => v.trim().toLowerCase() },

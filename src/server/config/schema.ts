@@ -11,7 +11,7 @@ import {
   DEFAULT_SCAN_INTERVAL,
 } from './defaults.js';
 import { buildWizardPrompt } from '../../shared/promptWizard.js';
-import { CHAT_INSTRUCTIONS_MAX } from '../../shared/chatPrompt.js';
+import { CHAT_INSTRUCTIONS_MAX, SEARCH_INSTRUCTIONS_MAX } from '../../shared/chatPrompt.js';
 import { normalizePaperlessUrl } from './url.js';
 import {
   OCR_DEVICES,
@@ -42,6 +42,9 @@ const tagList = z
   .array(z.string().trim().min(1).max(128))
   .default([])
   .transform((tags) => [...new Set(tags)]);
+
+/** Most text a vision model may write for one page by default (tokens, #1158). */
+export const DEFAULT_VISION_OUTPUT_TOKENS = 4096;
 
 export const CUSTOM_FIELD_TYPES = [
   'string',
@@ -493,6 +496,11 @@ export const configSchema = z.object({
        * built-in rules (#1140). Not trimmed here: line breaks belong to the text.
        */
       chatInstructions: z.string().max(CHAT_INSTRUCTIONS_MAX).default(''),
+      /**
+       * The administrator's own instructions for the step that turns a question into search terms
+       * (smart search terms), added after its built-in rules (#1149). Not trimmed here either.
+       */
+      searchInstructions: z.string().max(SEARCH_INSTRUCTIONS_MAX).default(''),
       /** Keep the index in sync automatically. */
       autoSync: bool(true),
       /** Let the AI extract search keywords/synonyms/translations from each question. */
@@ -546,6 +554,11 @@ export const configSchema = z.object({
           temperature: z.coerce.number().min(0).max(2).default(0),
           /** Longest side of a page image (px); smaller needs less GPU memory. */
           maxSide: z.coerce.number().int().min(512).max(7000).default(2200),
+          /**
+           * Most text the model may write for one page (tokens, #1158). Dense pages (registers,
+           * tables) can need more than the default; on Ollama the context grows with it.
+           */
+          maxOutputTokens: z.coerce.number().int().min(256).max(32_768).default(DEFAULT_VISION_OUTPUT_TOKENS),
         })
         .prefault({}),
       language: z.enum(OCR_LANGUAGES).default('latin'),

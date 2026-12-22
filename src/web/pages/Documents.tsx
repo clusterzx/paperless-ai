@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import {
   Bookmark,
@@ -17,6 +17,8 @@ import {
   List,
   PanelLeft,
   PanelTop,
+  Pin,
+  PinOff,
   RefreshCw,
   ScanText,
   Search,
@@ -85,6 +87,7 @@ import { fieldDraftValue, formatMonetary } from '../components/customFieldInput'
 import { useLiveEvents } from '../lib/live';
 import { useSession } from '../lib/session';
 import { t } from '../lib/i18n';
+import { clickSelect } from '../lib/rangeSelect';
 
 const PAGE = 50;
 
@@ -186,7 +189,12 @@ function TileThumb({ doc, size, canTurn }: { doc: DocumentRow; size: TileSize; c
       )}
       {pages > 0 && (
         <span
-          className="absolute top-2 right-2 z-10 rounded-full bg-black/60 px-1.5 py-px text-[10.5px] font-medium text-white tabular-nums"
+          className={cn(
+            // Bottom right, where letters have footer text, not the logo of the letterhead (#1152).
+            'absolute right-2 bottom-2 z-20 rounded-full bg-black/60 px-1.5 py-px text-[10.5px] font-medium text-white tabular-nums transition-[bottom]',
+            // S and M: above the buttons that appear over the bottom of the preview.
+            size !== 'l' && 'group-focus-within:bottom-12 group-hover:bottom-12 [@media(hover:none)]:bottom-12',
+          )}
           title={pages === 1 ? t('{n} page', { n: pages }) : t('{n} pages', { n: pages })}
         >
           {turn && page > 1 ? `${page}/${pages}` : pages}
@@ -892,6 +900,9 @@ export default function DocumentsPage() {
   // view in the address (a saved view, a shared link) comes first.
   const [lastView, setLastView] = useLocalStorage<'table' | 'grid'>('pai-documents-view', 'table');
   const filtersOnTop = filterPlace === 'top';
+  // Filters on top: pinned, search, filters and view stay at the top while the list scrolls (#1151).
+  const [filtersPinned, setFiltersPinned] = useLocalStorage<boolean>('pai-documents-filters-pinned', true);
+  const stickyBar = filtersOnTop && filtersPinned;
   const [stale, setStale] = useState(false);
   const view = state.view ?? lastView;
   // A click on a correspondent, type or tag of a document filters the list by it, or takes it out of
@@ -997,14 +1008,24 @@ export default function DocumentsPage() {
 
   const allOnScreen = rows.length > 0 && rows.every((r) => selected.has(r.id));
   const toggleAll = () => setSelected(allOnScreen ? new Set() : new Set(rows.map((r) => r.id)));
-  const toggle = (id: number) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      setAllMatching(false);
-      return n;
-    });
+  // Shift+click selects or clears the documents from the last one clicked to this one (#1160).
+  const anchor = useRef<number | null>(null);
+  const toggle = (id: number, range = false) => {
+    const next = clickSelect(
+      selected,
+      rows.map((r) => r.id),
+      anchor.current,
+      id,
+      range,
+    );
+    anchor.current = next.anchor;
+    setAllMatching(false);
+    setSelected(next.selected);
+  };
+  /** Shift+click must not select the text of the page. */
+  const keepTextSelection = (e: ReactMouseEvent) => {
+    if (e.shiftKey) e.preventDefault();
+  };
 
   const activeFilters = Object.keys(params).filter((k) => k !== 'sort' && k !== 'q').length;
   const admin = session?.user?.role === 'admin';
@@ -1077,153 +1098,171 @@ export default function DocumentsPage() {
           </aside>
         )}
         <div className="min-w-0">
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <DocumentSearchBox
-              value={text}
-              onChange={setText}
-              meta={meta}
-              interpretation={interpretation}
-              libraries={Boolean(archive?.capabilities.libraries)}
-            />
-            <Button className="lg:hidden" icon={<Filter className="size-4" />} onClick={() => setFiltersOpen(true)}>
-              {t('Filters')}
-              {activeFilters ? ` (${activeFilters})` : ''}
-            </Button>
-            <Select
-              aria-label={t('Sort')}
-              value={state.sort ?? (searchWords ? 'relevance' : '-created')}
-              onChange={(e) => set({ sort: e.target.value as ListState['sort'] })}
-              className="w-auto"
-            >
-              {SORT_OPTIONS.filter((o) => o.value !== 'relevance' || searchWords).map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </Select>
-            <div className="hidden rounded-xl border border-border p-0.5 lg:flex">
-              <IconButton
-                label={t('Filters on the left')}
-                aria-pressed={!filtersOnTop}
-                onClick={() => setFilterPlace('side')}
-                className={cn(!filtersOnTop && 'bg-surface-2')}
+          <div
+            data-pinned={stickyBar || undefined}
+            className={cn(
+              stickyBar &&
+                'lg:sticky lg:top-0 lg:z-30 lg:-mx-2 lg:border-b lg:border-border lg:bg-sheet/95 lg:px-2 lg:pt-3 lg:backdrop-blur contrast:lg:bg-sheet',
+            )}
+          >
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <DocumentSearchBox
+                value={text}
+                onChange={setText}
+                meta={meta}
+                interpretation={interpretation}
+                libraries={Boolean(archive?.capabilities.libraries)}
+              />
+              <Button className="lg:hidden" icon={<Filter className="size-4" />} onClick={() => setFiltersOpen(true)}>
+                {t('Filters')}
+                {activeFilters ? ` (${activeFilters})` : ''}
+              </Button>
+              <Select
+                aria-label={t('Sort')}
+                value={state.sort ?? (searchWords ? 'relevance' : '-created')}
+                onChange={(e) => set({ sort: e.target.value as ListState['sort'] })}
+                className="w-auto"
               >
-                <PanelLeft className="size-4" />
-              </IconButton>
-              <IconButton
-                label={t('Filters on top')}
-                aria-pressed={filtersOnTop}
-                onClick={() => setFilterPlace('top')}
-                className={cn(filtersOnTop && 'bg-surface-2')}
-              >
-                <PanelTop className="size-4" />
-              </IconButton>
-            </div>
-            {view === 'grid' && (
-              <div className="flex rounded-xl border border-border p-0.5" role="group" aria-label={t('Tile size')}>
-                {(['s', 'm', 'l'] as const).map((size) => (
-                  <button
-                    key={size}
-                    type="button"
-                    aria-pressed={tileSize === size}
-                    aria-label={{ s: t('Small tiles'), m: t('Medium tiles'), l: t('Large tiles') }[size]}
-                    title={{ s: t('Small tiles'), m: t('Medium tiles'), l: t('Large tiles') }[size]}
-                    onClick={() => setTileSize(size)}
-                    className={cn(
-                      'h-8 min-w-8 rounded-lg px-2 text-xs font-semibold text-muted uppercase transition hover:text-fg contrast:text-accent-text contrast:aria-pressed:bg-accent contrast:aria-pressed:text-on-accent',
-                      tileSize === size && 'bg-surface-2 text-fg',
-                    )}
-                  >
-                    {size}
-                  </button>
+                {SORT_OPTIONS.filter((o) => o.value !== 'relevance' || searchWords).map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
                 ))}
+              </Select>
+              <div className="hidden rounded-xl border border-border p-0.5 lg:flex">
+                <IconButton
+                  label={t('Filters on the left')}
+                  aria-pressed={!filtersOnTop}
+                  onClick={() => setFilterPlace('side')}
+                  className={cn(!filtersOnTop && 'bg-surface-2')}
+                >
+                  <PanelLeft className="size-4" />
+                </IconButton>
+                <IconButton
+                  label={t('Filters on top')}
+                  aria-pressed={filtersOnTop}
+                  onClick={() => setFilterPlace('top')}
+                  className={cn(filtersOnTop && 'bg-surface-2')}
+                >
+                  <PanelTop className="size-4" />
+                </IconButton>
+                {filtersOnTop && (
+                  <IconButton
+                    label={filtersPinned ? t('Let the filters scroll with the list') : t('Keep the filters on top while scrolling')}
+                    aria-pressed={filtersPinned}
+                    onClick={() => setFiltersPinned(!filtersPinned)}
+                    className={cn(filtersPinned && 'bg-surface-2')}
+                  >
+                    {filtersPinned ? <Pin className="size-4" /> : <PinOff className="size-4" />}
+                  </IconButton>
+                )}
+              </div>
+              {view === 'grid' && (
+                <div className="flex rounded-xl border border-border p-0.5" role="group" aria-label={t('Tile size')}>
+                  {(['s', 'm', 'l'] as const).map((size) => (
+                    <button
+                      key={size}
+                      type="button"
+                      aria-pressed={tileSize === size}
+                      aria-label={{ s: t('Small tiles'), m: t('Medium tiles'), l: t('Large tiles') }[size]}
+                      title={{ s: t('Small tiles'), m: t('Medium tiles'), l: t('Large tiles') }[size]}
+                      onClick={() => setTileSize(size)}
+                      className={cn(
+                        'h-8 min-w-8 rounded-lg px-2 text-xs font-semibold text-muted uppercase transition hover:text-fg contrast:text-accent-text contrast:aria-pressed:bg-accent contrast:aria-pressed:text-on-accent',
+                        tileSize === size && 'bg-surface-2 text-fg',
+                      )}
+                    >
+                      {size}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="flex rounded-xl border border-border p-0.5">
+                <IconButton
+                  label={t('Table')}
+                  aria-pressed={view === 'table'}
+                  onClick={() => chooseView('table')}
+                  className={cn(view === 'table' && 'bg-surface-2')}
+                >
+                  <List className="size-4" />
+                </IconButton>
+                <IconButton
+                  label={t('Grid')}
+                  aria-pressed={view === 'grid'}
+                  onClick={() => chooseView('grid')}
+                  className={cn(view === 'grid' && 'bg-surface-2')}
+                >
+                  <LayoutGrid className="size-4" />
+                </IconButton>
+              </div>
+            </div>
+            {filtersOnTop && <FilterBar state={state} set={set} facets={facets} meta={meta} />}
+            {activeFilters > 0 && (
+              <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+                {idSet(state.tags).map((tag) => (
+                  <Badge key={`t${tag}`} tone="accent">
+                    <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> {meta.tagName(tag)}
+                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tags: toggleId(state.tags, tag) })}>
+                      <X className="size-3" />
+                    </button>
+                  </Badge>
+                ))}
+                {/* Excluded tags: documents without them. */}
+                {idSet(state.tagsNone).map((tag) => (
+                  <Badge key={`n${tag}`} tone="danger">
+                    <span title={t('Excluded: documents without {name}', { name: meta.tagName(tag) })} className="inline-flex items-center gap-1">
+                      <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> <span className="line-through">{meta.tagName(tag)}</span>
+                    </span>
+                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tagsNone: toggleId(state.tagsNone, tag) })}>
+                      <X className="size-3" />
+                    </button>
+                  </Badge>
+                ))}
+                {state.correspondent && (
+                  <Badge tone="accent">
+                    {state.correspondent === 'none'
+                      ? t('Without correspondent')
+                      : idSet(state.correspondent)
+                          .map((c) => meta.correspondentName(c))
+                          .join(', ')}
+                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ correspondent: undefined })}>
+                      <X className="size-3" />
+                    </button>
+                  </Badge>
+                )}
+                {state.documentType && (
+                  <Badge tone="accent">
+                    {idSet(state.documentType)
+                      .map((c) => meta.documentTypeName(c))
+                      .join(', ')}
+                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ documentType: undefined })}>
+                      <X className="size-3" />
+                    </button>
+                  </Badge>
+                )}
+                {(state.createdFrom || state.createdTo) && (
+                  <Badge tone="accent">
+                    {state.createdFrom ? formatDate(state.createdFrom) : '…'} –{' '}
+                    {state.createdTo ? formatDate(state.createdTo) : '…'}
+                    <button
+                      type="button"
+                      aria-label={t('Remove filter')}
+                      onClick={() => set({ createdFrom: undefined, createdTo: undefined })}
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </Badge>
+                )}
+                <button
+                  type="button"
+                  className="text-xs text-muted hover:text-fg hover:underline"
+                  onClick={() => navigate(`/documents${searchFromState({ view: state.view })}`, { replace: true })}
+                >
+                  {t('Clear all')}
+                </button>
               </div>
             )}
-            <div className="flex rounded-xl border border-border p-0.5">
-              <IconButton
-                label={t('Table')}
-                aria-pressed={view === 'table'}
-                onClick={() => chooseView('table')}
-                className={cn(view === 'table' && 'bg-surface-2')}
-              >
-                <List className="size-4" />
-              </IconButton>
-              <IconButton
-                label={t('Grid')}
-                aria-pressed={view === 'grid'}
-                onClick={() => chooseView('grid')}
-                className={cn(view === 'grid' && 'bg-surface-2')}
-              >
-                <LayoutGrid className="size-4" />
-              </IconButton>
-            </div>
           </div>
-          {filtersOnTop && <FilterBar state={state} set={set} facets={facets} meta={meta} />}
-          {activeFilters > 0 && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-              {idSet(state.tags).map((tag) => (
-                <Badge key={`t${tag}`} tone="accent">
-                  <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> {meta.tagName(tag)}
-                  <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tags: toggleId(state.tags, tag) })}>
-                    <X className="size-3" />
-                  </button>
-                </Badge>
-              ))}
-              {/* Excluded tags: documents without them. */}
-              {idSet(state.tagsNone).map((tag) => (
-                <Badge key={`n${tag}`} tone="danger">
-                  <span title={t('Excluded: documents without {name}', { name: meta.tagName(tag) })} className="inline-flex items-center gap-1">
-                    <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> <span className="line-through">{meta.tagName(tag)}</span>
-                  </span>
-                  <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tagsNone: toggleId(state.tagsNone, tag) })}>
-                    <X className="size-3" />
-                  </button>
-                </Badge>
-              ))}
-              {state.correspondent && (
-                <Badge tone="accent">
-                  {state.correspondent === 'none'
-                    ? t('Without correspondent')
-                    : idSet(state.correspondent)
-                        .map((c) => meta.correspondentName(c))
-                        .join(', ')}
-                  <button type="button" aria-label={t('Remove filter')} onClick={() => set({ correspondent: undefined })}>
-                    <X className="size-3" />
-                  </button>
-                </Badge>
-              )}
-              {state.documentType && (
-                <Badge tone="accent">
-                  {idSet(state.documentType)
-                    .map((c) => meta.documentTypeName(c))
-                    .join(', ')}
-                  <button type="button" aria-label={t('Remove filter')} onClick={() => set({ documentType: undefined })}>
-                    <X className="size-3" />
-                  </button>
-                </Badge>
-              )}
-              {(state.createdFrom || state.createdTo) && (
-                <Badge tone="accent">
-                  {state.createdFrom ? formatDate(state.createdFrom) : '…'} –{' '}
-                  {state.createdTo ? formatDate(state.createdTo) : '…'}
-                  <button
-                    type="button"
-                    aria-label={t('Remove filter')}
-                    onClick={() => set({ createdFrom: undefined, createdTo: undefined })}
-                  >
-                    <X className="size-3" />
-                  </button>
-                </Badge>
-              )}
-              <button
-                type="button"
-                className="text-xs text-muted hover:text-fg hover:underline"
-                onClick={() => navigate(`/documents${searchFromState({ view: state.view })}`, { replace: true })}
-              >
-                {t('Clear all')}
-              </button>
-            </div>
-          )}
           {stale && (
             <Alert
               tone="info"
@@ -1266,7 +1305,9 @@ export default function DocumentsPage() {
                       type="button"
                       className="absolute top-2 left-2 z-20 rounded bg-surface/90 p-0.5"
                       aria-label={t('Select')}
-                      onClick={() => toggle(d.id)}
+                      title={t('Select (Shift+click: all from the last one)')}
+                      onMouseDown={keepTextSelection}
+                      onClick={(e) => toggle(d.id, e.shiftKey)}
                     >
                       {selected.has(d.id) ? (
                         <CheckSquare className="size-4 text-accent" />
@@ -1395,7 +1436,13 @@ export default function DocumentsPage() {
                       )}
                     >
                       <td className="px-3 py-2.5">
-                        <button type="button" aria-label={t('Select')} onClick={() => toggle(d.id)}>
+                        <button
+                          type="button"
+                          aria-label={t('Select')}
+                          title={t('Select (Shift+click: all from the last one)')}
+                          onMouseDown={keepTextSelection}
+                          onClick={(e) => toggle(d.id, e.shiftKey)}
+                        >
                           {selected.has(d.id) ? (
                             <CheckSquare className="size-4 text-accent" />
                           ) : (

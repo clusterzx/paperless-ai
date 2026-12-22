@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHarness, type Harness } from '../helpers/appHarness.js';
 import { makePdf } from '../helpers/pdf.js';
-import { makeDocx } from '../helpers/office.js';
+import { FakeOfficeEngine, makeDocx } from '../helpers/office.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import sharp from 'sharp';
 import { isMailDecoration, type MailClient } from '../../src/server/archive/mail.js';
@@ -229,6 +229,55 @@ describe('e-mail intake', () => {
     imap.folders.get('INBOX')!.uidValidity = 99;
     await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } });
     expect((h.ctx.db.prepare("SELECT COUNT(*) AS c FROM lib_documents WHERE source = 'mail'").get() as { c: number }).c).toBe(5);
+  });
+
+  it('does not wait for the PDF of an e-mail: the next messages and accounts go on, the PDF follows (#1161)', async () => {
+    const lib = local().ensureDefaultLibrary();
+    // LibreOffice hangs on the page of the e-mail until released.
+    const fake = new FakeOfficeEngine();
+    let release!: () => void;
+    const hanging = new Promise<void>((resolve) => (release = resolve));
+    const normal = fake.behave;
+    fake.behave = async (call, ext, format) => {
+      if (ext === 'html') await hanging;
+      return normal(call, ext, format);
+    };
+    local().office.engineFactory = () => fake;
+    h.ctx.config.update({ archive: { builtin: { office: { enabled: true } } } });
+    imap.add(message({ from: 'stadtwerke@example.com', subject: 'Abschlag Januar', attachments: [] }));
+    imap.add(
+      message({
+        from: 'bank@example.com',
+        subject: 'Rechnung',
+        attachments: [{ name: 'r.pdf', data: makePdf([['Rechnung der Bank']]), type: 'application/pdf' }],
+      }),
+    );
+    const account = (
+      await h.inject({
+        method: 'POST',
+        url: `/api/libraries/${lib}/intake/mail`,
+        headers: { cookie },
+        payload: { name: 'Post', host: 'h', username: 'u', password: 'imap-secret', rules: [{ storeMail: 'no_attachments', skipAnalysis: true }] },
+      })
+    ).json() as MailAccountInfo;
+    const check = await h.inject({ method: 'POST', url: `/api/intake/mail/${account.id}/check`, headers: { cookie } });
+    expect(check.json()).toMatchObject({ messages: 2, stored: 2, errors: [] });
+    const [mail, pdf] = h.ctx.db
+      .prepare("SELECT id, page_count FROM lib_documents WHERE source = 'mail' ORDER BY id")
+      .all() as { id: number; page_count: number | null }[];
+    // The e-mail is there with its text, the PDF is still being made.
+    expect((await h.ctx.backend().getDocument(mail.id)).content).toContain('Siehe Anhang.');
+    expect(mail.page_count).toBeNull();
+    expect(local().fileRow(mail.id, 1, 'archive')).toBeUndefined();
+    expect(pdf.page_count).toBe(1);
+    expect(h.ctx.db.prepare('SELECT document_id, version FROM lib_pending_pdfs').all()).toEqual([{ document_id: mail.id, version: 1 }]);
+
+    release();
+    await local().pagePdfs.idle();
+    expect(local().fileRow(mail.id, 1, 'archive')).toMatchObject({ mime_type: 'application/pdf', original_filename: 'Abschlag Januar.pdf', page_count: 1 });
+    expect((h.ctx.db.prepare('SELECT page_count FROM lib_documents WHERE id = ?').get(mail.id) as { page_count: number }).page_count).toBe(1);
+    expect(h.ctx.db.prepare('SELECT * FROM lib_pending_pdfs').all()).toEqual([]);
+    expect(fake.calls.filter((c) => c.ext === 'html')).toHaveLength(1);
   });
 
   it('stores attachments once, applies rules and marks or moves the messages', async () => {
@@ -851,5 +900,62 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
       payload: { name: 'M', host: 'h', username: 'u', rules: [{ from: 'x', libraryId: 999 }] },
     });
     expect(bad.statusCode).toBe(400);
+  });
+
+  it('imports the messages again into a mailbox added anew after its library was deleted (#1159)', async () => {
+    const newLibrary = async (name: string) =>
+      ((await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name } })).json() as { id: number }).id;
+    const family = await newLibrary('Family');
+    imap.add(
+      message({
+        from: 'kita@example.com',
+        subject: 'Elternbrief',
+        attachments: [{ name: 'kita.pdf', data: makePdf([['Elternbrief der Kita']]), type: 'application/pdf' }],
+      }),
+    );
+    const first = await createAccount(family, { after: 'leave' });
+    expect(await check(first.id)).toMatchObject({ stored: 1, errors: [] });
+    // The documents deleted for good, then the library.
+    h.ctx.db.prepare('DELETE FROM lib_documents WHERE library_id = ?').run(family);
+    expect((await h.inject({ method: 'DELETE', url: `/api/libraries/${family}`, headers: { cookie } })).statusCode).toBe(200);
+
+    // The same mailbox in a new library: a new account id, so the messages are not taken as stored.
+    const school = await newLibrary('School');
+    const second = await createAccount(school, { after: 'leave' });
+    expect(second.id).toBeGreaterThan(first.id);
+    expect(await check(second.id)).toMatchObject({ stored: 1, errors: [] });
+    expect(h.ctx.db.prepare("SELECT original_filename AS file, library_id AS lib FROM lib_documents WHERE source = 'mail'").all()).toEqual([
+      { file: 'kita.pdf', lib: school },
+    ]);
+  });
+
+  it('stores nothing in a library deleted while its mail check runs (#1159)', async () => {
+    const family = (
+      (await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name: 'Family' } })).json() as {
+        id: number;
+      }
+    ).id;
+    imap.add(
+      message({
+        from: 'kita@example.com',
+        subject: 'Elternbrief',
+        attachments: [{ name: 'kita.pdf', data: makePdf([['Elternbrief der Kita']]), type: 'application/pdf' }],
+      }),
+    );
+    const account = await createAccount(family, { after: 'leave' });
+    // The library goes while the attachment is being stored.
+    const blobs = local().blobs;
+    const put = blobs.putBytes.bind(blobs);
+    vi.spyOn(blobs, 'putBytes').mockImplementationOnce(async (data) => {
+      h.ctx.repos.libraries.markDeleted(family);
+      return put(data);
+    });
+    const res = await check(account.id);
+    expect(res.stored).toBe(0);
+    expect(res.errors.join()).toMatch(/library was deleted meanwhile.*left in the mailbox/);
+    expect(h.ctx.db.prepare('SELECT COUNT(*) AS c FROM lib_documents WHERE library_id = ?').get(family)).toEqual({ c: 0 });
+    expect(h.ctx.db.prepare("SELECT status, error FROM lib_intake WHERE channel = 'mail'").all()).toEqual([
+      { status: 'rejected', error: 'The library was deleted meanwhile, the file was not stored' },
+    ]);
   });
 });

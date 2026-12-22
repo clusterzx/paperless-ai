@@ -51,6 +51,7 @@ import { kindOf } from './formats.js';
 import { OfficeService } from '../office/service.js';
 import { IngestService } from './ingest.js';
 import { ArchiveMaintenance } from './maintenance.js';
+import { PagePdfs } from './pagePdfs.js';
 import { FolderWatcher } from './folder.js';
 import { MailWatcher } from './mail.js';
 import { ShareLinks } from './shareLinks.js';
@@ -137,6 +138,8 @@ export class LocalBackend implements DocumentBackend {
   readonly blobs: BlobStore;
   readonly ingestService: IngestService;
   readonly maintenance: ArchiveMaintenance;
+  /** PDFs of e-mails and HTML pages, made after storing (#1161). */
+  readonly pagePdfs: PagePdfs;
   readonly folders: FolderWatcher;
   readonly mail: MailWatcher;
   /** The documents as files in readable folders (optional). */
@@ -169,9 +172,11 @@ export class LocalBackend implements DocumentBackend {
     this.folderView = new FolderView(this);
     this.shares = new ShareLinks(this);
     this.office = new OfficeService(ctx, { watchConfig: !opts.passive });
+    this.pagePdfs = new PagePdfs(this);
     if (opts.passive) return;
     this.folderView.start();
     this.ingestService.recoverInterrupted();
+    this.pagePdfs.resume();
     this.ensureDefaultLibrary();
     if (ctx.cfg.archive.builtin.consumeDir || ctx.db.prepare('SELECT 1 FROM intake_folders WHERE enabled = 1 LIMIT 1').get())
       this.startIntake();
@@ -252,6 +257,7 @@ export class LocalBackend implements DocumentBackend {
     this.folders.stop();
     this.mail.stop();
     await this.ingestService.stop();
+    this.pagePdfs.stop();
     this.office.close();
     this.maintenance.stop();
     await this.reader.close();

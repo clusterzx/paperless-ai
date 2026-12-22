@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Bot, Cloud, Cpu, KeyRound, Plug, Plus, Server, Sparkle, Trash2, Wand2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bot, Cloud, Cpu, Globe, House, KeyRound, Plug, Plus, Server, Sparkle, Trash2, Wand2 } from 'lucide-react';
 import type { AppConfig } from '../../server/config/schema';
 import type { ConnectionTestResult } from '@shared/api';
 import {
@@ -17,12 +17,13 @@ import {
 import { buildWizardPrompt } from '@shared/promptWizard';
 import { retirementOf } from '@shared/aiModels';
 import { autoEmbeddingPrompts, DEFAULT_EMBEDDING_MODELS, promptTemplate } from '@shared/embeddingPrompts';
-import { ARCHIVE_CHAT_RULES, CHAT_INSTRUCTIONS_MAX } from '@shared/chatPrompt';
+import { ARCHIVE_CHAT_RULES, CHAT_INSTRUCTIONS_MAX, SEARCH_INSTRUCTIONS_MAX, searchTermRules } from '@shared/chatPrompt';
 import type { RagStatus } from '@shared/api';
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { getIn, SECRET_MASK, type Setter } from '../lib/draft';
 import { cn, formatDate } from '../lib/format';
+import { aiAddress, destinationOf, embeddingDestination, type Destination } from '../lib/dataFlow';
 import { t, tr } from '../lib/i18n';
 import { Link } from 'wouter';
 import {
@@ -283,6 +284,52 @@ function extraBodyError(value: string): string | null {
   }
 }
 
+/**
+ * What an AI setting is used for, what it receives and where that goes (#1150): this server, the
+ * local network or the internet, read from the address entered (no request is made for it).
+ */
+export function DataFlowNote({
+  uses,
+  receives,
+  destination,
+  note,
+}: {
+  uses: string;
+  receives: string;
+  destination: Destination | null;
+  /** Where the address comes from when it is not the one of this setting. */
+  note?: string;
+}) {
+  const where = !destination
+    ? null
+    : destination.kind === 'server'
+      ? { icon: <Server className="size-3.5" />, text: t('Stays on this server.') }
+      : destination.kind === 'local'
+        ? { icon: <House className="size-3.5" />, text: t('Goes to {host} in your network, not to the internet.', { host: destination.host }) }
+        : destination.kind === 'internet'
+          ? { icon: <Globe className="size-3.5" />, text: t('Leaves your network: goes to {host}.', { host: destination.host }) }
+          : { icon: <Globe className="size-3.5" />, text: t('Goes to the address below once it is filled in.') };
+  return (
+    <div className="space-y-1 rounded-lg border border-border bg-surface-2/50 px-3 py-2 text-xs text-muted" role="note">
+      <p>
+        <span className="font-semibold text-fg">{t('Used for:')}</span> {uses}
+      </p>
+      <p>
+        <span className="font-semibold text-fg">{t('Receives:')}</span> {receives}
+      </p>
+      {where && (
+        <p className={cn('flex items-start gap-1.5', destination?.kind === 'internet' && 'text-fg')}>
+          <span className="mt-px shrink-0">{where.icon}</span>
+          <span>
+            {where.text}
+            {note ? ` ${note}` : ''}
+          </span>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function AiSection({
   draft,
   set,
@@ -374,6 +421,21 @@ export function AiSection({
 
   return (
     <div className="space-y-6">
+      {prefix === 'ai' ? (
+        <DataFlowNote
+          uses={t(
+            'The analysis of documents (title, tags, correspondent, document type, dates, custom fields), AI questions and AI fields of workflows, and the chat unless it has a provider of its own.',
+          )}
+          receives={t('The text of each analysed document and the names of your tags, correspondents and document types.')}
+          destination={destinationOf(aiAddress(ai))}
+        />
+      ) : (
+        <DataFlowNote
+          uses={t('The answers of “Ask your archive”, the chat about one document and the smart search terms.')}
+          receives={t('Each question, the conversation so far and the passages found in your documents.')}
+          destination={destinationOf(aiAddress(ai))}
+        />
+      )}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5" role="radiogroup" aria-label={t('AI provider')}>
         {PROVIDERS.map((prov) => (
           <button
@@ -1337,6 +1399,18 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
               </Field>
             </FormGrid>
           )}
+          {r.embeddingProvider !== 'none' && (
+            <DataFlowNote
+              uses={t('The search index of “Ask your archive” and the search for each question.')}
+              receives={t('The text of all documents, in passages, and each question.')}
+              destination={embeddingDestination(r, draft.ai)}
+              note={
+                r.embeddingProvider !== 'local' && !r.embeddingUrl.trim()
+                  ? t('(The embedding server is empty: the address and key of the AI provider are used.)')
+                  : undefined
+              }
+            />
+          )}
           {r.embeddingProvider !== 'none' && <EmbeddingPromptFields draft={draft} set={set} locked={locked} />}
           <FormGrid className="lg:grid-cols-3">
             <Field
@@ -1393,6 +1467,32 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
             <summary className="cursor-pointer text-sm text-muted">{t('Built-in rules of the chat')}</summary>
             <pre className="mt-3 whitespace-pre-wrap font-sans text-xs text-muted">{ARCHIVE_CHAT_RULES}</pre>
           </details>
+          <Field
+            label={t('Search instructions (optional)')}
+            locked={locked['rag.searchInstructions']}
+            hint={
+              r.queryExpansion
+                ? t(
+                    'Added to the built-in rules of the step that turns a question into search terms, before anything is searched: the words your documents use, how they write dates. They apply to every question.',
+                  )
+                : t('Used for follow-up questions only while “Smart search terms” is off.')
+            }
+          >
+            <Textarea
+              rows={4}
+              maxLength={SEARCH_INSTRUCTIONS_MAX}
+              placeholder={t(
+                'e.g. For a balance on a day that is not the end of a month, also search for the last day of that month (statements close at month end) and for “closing balance”.',
+              )}
+              value={r.searchInstructions}
+              disabled={Boolean(locked['rag.searchInstructions'])}
+              onChange={(e) => set('rag.searchInstructions', e.target.value)}
+            />
+          </Field>
+          <details className="rounded-lg border border-border p-3">
+            <summary className="cursor-pointer text-sm text-muted">{t('Built-in rules of the search terms')}</summary>
+            <pre className="mt-3 whitespace-pre-wrap font-sans text-xs text-muted">{searchTermRules(false)}</pre>
+          </details>
         </>
       )}
       <div className="space-y-4 rounded-xl border border-border bg-surface-2/50 px-4 py-4">
@@ -1405,6 +1505,14 @@ export function RagSection({ draft, set, locked, localEmbeddings }: SectionProps
           locked={locked['rag.chatLlmEnabled']}
           onChange={(v) => set('rag.chatLlmEnabled', v)}
         />
+        {!r.chatLlmEnabled && (
+          <DataFlowNote
+            uses={t('The answers of “Ask your archive”, the chat about one document and the smart search terms.')}
+            receives={t('Each question, the conversation so far and the passages found in your documents.')}
+            destination={destinationOf(aiAddress(draft.ai))}
+            note={t('(The AI provider of the AI settings.)')}
+          />
+        )}
         {r.chatLlmEnabled && (
           <AiSection
             draft={draft}
@@ -1765,6 +1873,11 @@ function VisionOcrSettings({ draft, set, locked }: SectionProps) {
   const ollama = v.provider === 'ollama';
   return (
     <div className="space-y-4 rounded-xl border border-border bg-surface-2 p-4">
+      <DataFlowNote
+        uses={t('Reading the pages of documents without a good text layer (OCR).')}
+        receives={t('An image of each page that is read.')}
+        destination={destinationOf(v.url)}
+      />
       <FormGrid>
         <Field label={t('Provider')} locked={locked['ocr.vision.provider']}>
           <Select {...bind(draft, set, locked, 'ocr.vision.provider')}>
@@ -1816,6 +1929,15 @@ function VisionOcrSettings({ draft, set, locked }: SectionProps) {
           hint={t('Longest side of a page image. Smaller needs less GPU memory.')}
         >
           <NumberInput min={512} max={7000} step={100} {...bindNumber(draft, set, locked, 'ocr.vision.maxSide')} />
+        </Field>
+        <Field
+          label={t('Max. text per page (tokens)')}
+          locked={locked['ocr.vision.maxOutputTokens']}
+          hint={t(
+            'Most text the model may write for one page. 4096 is enough for most pages; dense ones (registers, tables) may need 8192. On Ollama a higher value needs more GPU memory.',
+          )}
+        >
+          <NumberInput min={256} max={32768} step={512} {...bindNumber(draft, set, locked, 'ocr.vision.maxOutputTokens')} />
         </Field>
         <Field label={t('Max. pages per document')} locked={locked['ocr.maxPages']} hint={t('0 = all pages.')}>
           <NumberInput min={0} max={2000} {...bindNumber(draft, set, locked, 'ocr.maxPages')} />
