@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import {
   Bookmark,
@@ -14,6 +14,7 @@ import {
   FileUp,
   Filter,
   LayoutGrid,
+  Library as LibraryIcon,
   List,
   PanelLeft,
   PanelTop,
@@ -270,11 +271,83 @@ function TitleWithCorrespondent({
 
 // ---------------------------------------------------------------- filters
 
+/**
+ * Where the included tags of the filter are: `tags` (documents with any of them) or `tagsAll`
+ * (documents with all of them). Without included tags, the next ones go to `tags`.
+ */
+function includedTagKey(state: ListState): 'tags' | 'tagsAll' {
+  return idSet(state.tagsAll).length ? 'tagsAll' : 'tags';
+}
+
 /** A tag in the filter: the first click includes it, the second excludes it, the third removes it. */
 function nextTagFilter(state: ListState, id: number): Partial<ListState> {
-  if (idSet(state.tags).includes(id)) return { tags: toggleId(state.tags, id), tagsNone: toggleId(state.tagsNone, id) };
+  const key = includedTagKey(state);
+  if (idSet(state[key]).includes(id)) return { [key]: toggleId(state[key], id), tagsNone: toggleId(state.tagsNone, id) };
   if (idSet(state.tagsNone).includes(id)) return { tagsNone: toggleId(state.tagsNone, id) };
-  return { tags: toggleId(state.tags, id) };
+  return { [key]: toggleId(state[key], id) };
+}
+
+/** Switch the included tags between "any of them" and "all of them". */
+function tagMatchFilter(state: ListState, all: boolean): Partial<ListState> {
+  const ids = state[includedTagKey(state)];
+  return all ? { tags: undefined, tagsAll: ids } : { tags: ids, tagsAll: undefined };
+}
+
+/**
+ * The chips of one filter above the list, in a group with its name: "or" / "and" stands between the
+ * chips (it joins them and belongs to none), the groups are joined by "and" – every filter applies.
+ */
+function FilterChips({
+  label,
+  items,
+  joiner,
+  tone = 'accent',
+}: {
+  label: string;
+  items: { key: string; content: ReactNode; title?: string; onRemove: () => void }[];
+  joiner: string;
+  tone?: 'accent' | 'danger';
+}) {
+  if (!items.length) return null;
+  return (
+    <div role="group" aria-label={label} className="inline-flex flex-wrap items-center gap-1.5 rounded-xl bg-surface-2 py-1 pr-1 pl-2.5">
+      <span className="text-xs text-muted">{label}</span>
+      {items.map((item, i) => (
+        <Fragment key={item.key}>
+          {i > 0 && <span className="text-xs text-muted">{joiner}</span>}
+          <Badge tone={tone}>
+            <span title={item.title} className="inline-flex items-center gap-1">
+              {item.content}
+            </span>
+            <button type="button" aria-label={t('Remove filter')} onClick={item.onRemove}>
+              <X className="size-3" />
+            </button>
+          </Badge>
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/** With two or more included tags: whether a document needs any of them or all of them. */
+function TagMatch({ all, onChange }: { all: boolean; onChange: (all: boolean) => void }) {
+  const option = (value: boolean, label: string, hint: string) => (
+    <button
+      type="button"
+      aria-pressed={all === value}
+      title={hint}
+      onClick={() => onChange(value)}
+      className={cn('rounded-md px-2 py-0.5 transition', all === value ? 'bg-surface shadow-sm' : 'text-muted hover:text-fg')}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div role="group" aria-label={t('Chosen tags')} className="mb-1.5 inline-flex rounded-lg bg-surface-2 p-0.5 text-xs">
+      {option(false, t('Any'), t('Documents with at least one of the chosen tags'))}
+      {option(true, t('All'), t('Documents with every chosen tag'))}
+    </div>
+  );
 }
 
 function FacetList({
@@ -283,6 +356,7 @@ function FacetList({
   selected,
   excluded,
   onToggle,
+  before,
   extra,
   bare = false,
   tagColor,
@@ -293,6 +367,8 @@ function FacetList({
   /** Tags: excluded with a second click (documents without them). */
   excluded?: number[];
   onToggle: (id: number) => void;
+  /** Above the entries (tags: any or all of them). */
+  before?: ReactNode;
   extra?: ReactNode;
   /** In a dropdown of the filter bar: no heading, the search earlier, every entry (the dropdown scrolls). */
   bare?: boolean;
@@ -325,6 +401,7 @@ function FacetList({
           aria-label={t('Find {title}', { title })}
         />
       )}
+      {before}
       <ul className="space-y-0.5">
         {shown.map((i) => {
           const on = selected.includes(i.id);
@@ -433,7 +510,8 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
     });
   }
   // Tags have three states: a click includes a tag, a second click excludes it, a third one removes it.
-  const includedTags = idSet(state.tags);
+  // Included tags match any of them or, switched over, all of them.
+  const includedTags = idSet(state[includedTagKey(state)]);
   const excludedTags = idSet(state.tagsNone);
   const tags = withCounts(meta.tags, facets?.tags, [...includedTags, ...excludedTags]);
   // Shown as long as there are tags at all, also when none is in the documents of the filter.
@@ -451,6 +529,24 @@ function useFilterSections({ state, set, facets, meta }: FilterProps, bare: bool
           excluded={excludedTags}
           onToggle={(id) => set(nextTagFilter(state, id))}
           tagColor={meta.tagColor}
+          before={
+            includedTags.length + excludedTags.length > 0 ? (
+              <div className="flex items-center justify-between gap-2">
+                {includedTags.length > 1 ? (
+                  <TagMatch all={includedTagKey(state) === 'tagsAll'} onChange={(all) => set(tagMatchFilter(state, all))} />
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  className="mb-1.5 px-2 text-xs text-muted hover:text-fg hover:underline"
+                  onClick={() => set({ tags: undefined, tagsAll: undefined, tagsNone: undefined })}
+                >
+                  {t('Clear tags')}
+                </button>
+              </div>
+            ) : undefined
+          }
         />
       ),
     });
@@ -855,6 +951,13 @@ export default function DocumentsPage() {
   const search = useSearch();
   const [, navigate] = useLocation();
   const state = useMemo(() => stateFromSearch(search), [search]);
+  // Names of the chosen libraries for their chips above the list (only fetched while one is chosen).
+  const filteredByLibrary = Boolean(state.library);
+  const libraryNames = useAsync(
+    (signal) => (filteredByLibrary ? get<LibraryInfo[]>('/api/libraries', signal) : Promise.resolve([] as LibraryInfo[])),
+    [filteredByLibrary],
+  );
+  const libraryName = (id: number) => libraryNames.data?.find((l) => l.id === id)?.name ?? t('Library {id}', { id });
   const set = useCallback(
     (patch: Partial<ListState>) => navigate(`/documents${searchFromState({ ...state, ...patch })}`, { replace: true }),
     [navigate, state],
@@ -905,12 +1008,14 @@ export default function DocumentsPage() {
   const stickyBar = filtersOnTop && filtersPinned;
   const [stale, setStale] = useState(false);
   const view = state.view ?? lastView;
+  // Where the chosen tags are: any of them (tags) or all of them (tagsAll).
+  const tagKey = includedTagKey(state);
   // A click on a correspondent, type or tag of a document filters the list by it, or takes it out of
   // the filter again; as in the filter panel, several of one kind show documents with any of them (#1120).
   const filterBy = {
     correspondent: (id: number) => set({ correspondent: toggleId(state.correspondent === 'none' ? undefined : state.correspondent, id) }),
     documentType: (id: number) => set({ documentType: toggleId(state.documentType === 'none' ? undefined : state.documentType, id) }),
-    tag: (id: number) => set({ tags: toggleId(state.tags, id) }),
+    tag: (id: number) => set({ [tagKey]: toggleId(state[tagKey], id) }),
   };
   const chooseView = (next: 'table' | 'grid') => {
     setLastView(next);
@@ -948,7 +1053,23 @@ export default function DocumentsPage() {
     setSelected(new Set());
     setAllMatching(false);
     void load();
-    get<DocumentFacetsResponse>(`/api/documents/facets${qs(params)}`).then(setFacets, () => setFacets(null));
+    // A section that takes any of its choices (tags with "any", correspondent, document type) is counted
+    // without its own choice, so the others stay there to be added; every other filter still applies.
+    // Tags with "all of them" are counted within the choice, showing the tags that still narrow it down.
+    const counts = (p: typeof params) => get<DocumentFacetsResponse>(`/api/documents/facets${qs(p)}`);
+    const anyOf = [
+      ['tags', 'tags'],
+      ['correspondent', 'correspondents'],
+      ['documentType', 'documentTypes'],
+    ] as const;
+    Promise.all([
+      counts(params),
+      ...anyOf.map(([param, section]) =>
+        params[param]
+          ? counts(Object.fromEntries(Object.entries(params).filter(([k]) => k !== param))).then((f) => ({ [section]: f[section] }))
+          : null,
+      ),
+    ]).then(([within, ...without]) => setFacets(Object.assign({ ...within }, ...without)), () => setFacets(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
@@ -1199,60 +1320,90 @@ export default function DocumentsPage() {
             {filtersOnTop && <FilterBar state={state} set={set} facets={facets} meta={meta} />}
             {activeFilters > 0 && (
               <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-                {idSet(state.tags).map((tag) => (
-                  <Badge key={`t${tag}`} tone="accent">
-                    <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> {meta.tagName(tag)}
-                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tags: toggleId(state.tags, tag) })}>
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                ))}
-                {/* Excluded tags: documents without them. */}
-                {idSet(state.tagsNone).map((tag) => (
-                  <Badge key={`n${tag}`} tone="danger">
-                    <span title={t('Excluded: documents without {name}', { name: meta.tagName(tag) })} className="inline-flex items-center gap-1">
-                      <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> <span className="line-through">{meta.tagName(tag)}</span>
-                    </span>
-                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ tagsNone: toggleId(state.tagsNone, tag) })}>
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                ))}
-                {state.correspondent && (
-                  <Badge tone="accent">
-                    {state.correspondent === 'none'
-                      ? t('Without correspondent')
-                      : idSet(state.correspondent)
-                          .map((c) => meta.correspondentName(c))
-                          .join(', ')}
-                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ correspondent: undefined })}>
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
+                {/* First, so it is clear which library the list shows. */}
+                <FilterChips
+                  label={t('Library')}
+                  joiner={t('or')}
+                  items={idSet(state.library).map((lib) => ({
+                    key: `l${lib}`,
+                    content: (
+                      <>
+                        <LibraryIcon className="size-3" /> {libraryName(lib)}
+                      </>
+                    ),
+                    onRemove: () => set({ library: toggleId(state.library, lib) }),
+                  }))}
+                />
+                <FilterChips
+                  label={t('Tags')}
+                  joiner={tagKey === 'tagsAll' ? t('and') : t('or')}
+                  items={idSet(state[tagKey]).map((tag) => ({
+                    key: `t${tag}`,
+                    content: (
+                      <>
+                        <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> {meta.tagName(tag)}
+                      </>
+                    ),
+                    onRemove: () => set({ [tagKey]: toggleId(state[tagKey], tag) }),
+                  }))}
+                />
+                {/* Excluded tags: documents without any of them – all of them are left out. */}
+                <FilterChips
+                  label={t('Excluded')}
+                  tone="danger"
+                  joiner={t('and')}
+                  items={idSet(state.tagsNone).map((tag) => ({
+                    key: `n${tag}`,
+                    title: t('Excluded: documents without {name}', { name: meta.tagName(tag) }),
+                    content: (
+                      <>
+                        <TagDot name={meta.tagName(tag)} color={meta.tagColor(tag)} /> <span className="line-through">{meta.tagName(tag)}</span>
+                      </>
+                    ),
+                    onRemove: () => set({ tagsNone: toggleId(state.tagsNone, tag) }),
+                  }))}
+                />
+                {state.correspondent === 'none' ? (
+                  <FilterChips
+                    label={t('Correspondent')}
+                    joiner={t('or')}
+                    items={[{ key: 'c-none', content: t('Without correspondent'), onRemove: () => set({ correspondent: undefined }) }]}
+                  />
+                ) : (
+                  <FilterChips
+                    label={t('Correspondent')}
+                    joiner={t('or')}
+                    items={idSet(state.correspondent).map((c) => ({
+                      key: `c${c}`,
+                      content: meta.correspondentName(c),
+                      onRemove: () => set({ correspondent: toggleId(state.correspondent, c) }),
+                    }))}
+                  />
                 )}
-                {state.documentType && (
-                  <Badge tone="accent">
-                    {idSet(state.documentType)
-                      .map((c) => meta.documentTypeName(c))
-                      .join(', ')}
-                    <button type="button" aria-label={t('Remove filter')} onClick={() => set({ documentType: undefined })}>
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                )}
-                {(state.createdFrom || state.createdTo) && (
-                  <Badge tone="accent">
-                    {state.createdFrom ? formatDate(state.createdFrom) : '…'} –{' '}
-                    {state.createdTo ? formatDate(state.createdTo) : '…'}
-                    <button
-                      type="button"
-                      aria-label={t('Remove filter')}
-                      onClick={() => set({ createdFrom: undefined, createdTo: undefined })}
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </Badge>
-                )}
+                <FilterChips
+                  label={t('Document type')}
+                  joiner={t('or')}
+                  items={idSet(state.documentType === 'none' ? undefined : state.documentType).map((d) => ({
+                    key: `d${d}`,
+                    content: meta.documentTypeName(d),
+                    onRemove: () => set({ documentType: toggleId(state.documentType, d) }),
+                  }))}
+                />
+                <FilterChips
+                  label={t('Date')}
+                  joiner=""
+                  items={
+                    state.createdFrom || state.createdTo
+                      ? [
+                          {
+                            key: 'date',
+                            content: `${state.createdFrom ? formatDate(state.createdFrom) : '…'} – ${state.createdTo ? formatDate(state.createdTo) : '…'}`,
+                            onRemove: () => set({ createdFrom: undefined, createdTo: undefined }),
+                          },
+                        ]
+                      : []
+                  }
+                />
                 <button
                   type="button"
                   className="text-xs text-muted hover:text-fg hover:underline"

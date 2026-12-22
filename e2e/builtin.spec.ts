@@ -566,6 +566,42 @@ test('names the libraries in the filter of the document list', async ({ page }) 
   await expect(verein).toBeVisible();
   await expect(verein).toContainText('0');
   await expect(filter.getByText('Familie', { exact: true })).toBeVisible();
+
+  // A chosen library shows as a chip above the list too, which takes it out again.
+  await page.goto('/documents');
+  await verein.click();
+  await expect(page.getByText('1 document match')).toBeVisible();
+  const chips = page.locator('div.mb-3').filter({ has: page.getByRole('button', { name: 'Clear all' }) });
+  await expect(chips.getByText('Verein', { exact: true })).toBeVisible();
+  await chips.getByRole('button', { name: 'Remove filter' }).click();
+  await expect(page).not.toHaveURL(/library=/);
+  await expect(page.getByRole('button', { name: 'Clear all' })).toHaveCount(0);
+});
+
+test('chooses several correspondents in the filter: the others stay to be added', async ({ page }) => {
+  await login(page);
+  for (const correspondent of ['Korrespondenz Eins', 'Korrespondenz Zwei']) {
+    const res = await appRequest(page).post('/api/documents/upload', {
+      multipart: {
+        file: { name: `${correspondent}.pdf`, mimeType: 'application/pdf', buffer: makePdf([[`Korrespondenztest ${correspondent}`]]) },
+        correspondent,
+        skipAnalysis: 'true',
+      },
+    });
+    expect(res.ok(), await res.text()).toBe(true);
+  }
+  await page.goto('/documents?q=Korrespondenztest');
+  await expect(page.getByText('2 documents match')).toBeVisible();
+  const filter = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Correspondent' }) });
+  await filter.getByRole('button', { name: /^Korrespondenz Eins/ }).click();
+  await expect(page.getByText('1 document match')).toBeVisible();
+  // Counted without the chosen correspondent, the other one stays (with its own count) …
+  const zwei = filter.getByRole('button', { name: /^Korrespondenz Zwei/ });
+  await expect(zwei).toContainText('1');
+  // … and adding it shows the documents of both.
+  await zwei.click();
+  await expect(page.getByText('2 documents match')).toBeVisible();
+  await expect(page).toHaveURL(/correspondent=\d+(%2C|,)\d+/);
 });
 
 test('puts the filters on top as dropdowns and keeps that and the tile size (#1113, #1114)', async ({ page }) => {
@@ -594,8 +630,38 @@ test('puts the filters on top as dropdowns and keeps that and the tile size (#11
   await expect(tags.getByRole('button', { name: /^zzz-sort/ })).toHaveAttribute('aria-pressed', 'false');
   await expect(page).not.toHaveURL(/tagsNone=/);
   await tags.getByRole('button', { name: /^zzz-sort/ }).click();
-  await page.keyboard.press('Escape');
   await expect(page.getByText('1 document match')).toBeVisible();
+
+  // Two tags: documents with any of them, or switched over, documents with all of them. With "any",
+  // the other tags are counted without the chosen ones, so they can be added (both documents have mmm-sort).
+  await expect(tags.getByRole('button', { name: /^mmm-sort/ })).toContainText('2');
+  await tags.getByRole('button', { name: /^mmm-sort/ }).click();
+  await expect(page.getByText('2 documents match')).toBeVisible();
+  await tags.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(tags.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/tagsAll=\d+%2C\d+|tagsAll=\d+,\d+/);
+  await expect(page).not.toHaveURL(/[?&]tags=/);
+  await expect(page.getByText('1 document match')).toBeVisible();
+  // With "all", the tags are counted within the choice.
+  await expect(tags.getByRole('button', { name: /^mmm-sort/ })).toContainText('1');
+  await page.keyboard.press('Escape');
+  // The chips above the list say how the tags are joined.
+  await expect(page.getByText('and', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sortiertest zwei' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sortiertest eins' })).toHaveCount(0);
+  await bar.getByRole('button', { name: /^Tags/ }).click();
+  await tags.getByRole('button', { name: 'Any', exact: true }).click();
+  await expect(page).not.toHaveURL(/tagsAll=/);
+  await expect(page.getByText('2 documents match')).toBeVisible();
+  // "Clear tags" takes every tag out of the filter at once, also excluded ones.
+  await tags.getByRole('button', { name: /^zzz-sort/ }).click();
+  await expect(page).toHaveURL(/tagsNone=/);
+  await tags.getByRole('button', { name: 'Clear tags' }).click();
+  await expect(page).not.toHaveURL(/tags(All|None)?=/);
+  await expect(tags.getByRole('button', { name: 'Clear tags' })).toHaveCount(0);
+  await tags.getByRole('button', { name: /^zzz-sort/ }).click();
+  await expect(page.getByText('1 document match')).toBeVisible();
+  await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Grid', exact: true }).click();
   const tile = page.getByRole('article', { name: 'Sortiertest zwei' });
