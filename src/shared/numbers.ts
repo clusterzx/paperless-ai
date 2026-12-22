@@ -3,9 +3,21 @@
  * the browser (custom field inputs).
  */
 
+/**
+ * Arabic-Indic (U+0660-0669) and Persian (U+06F0-06F9) digits, the Arabic decimal (U+066B) and
+ * thousands (U+066C) separators → ASCII. Models answering for Arabic or Persian documents write
+ * numbers and dates this way, and `\d` and `Number()` only know ASCII digits.
+ */
+export function normalizeDigits(input: string): string {
+  return input
+    .replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (c) => String.fromCharCode(48 + (c.charCodeAt(0) & 0xf)))
+    .replace(/\u066B/g, '.')
+    .replace(/\u066C/g, ',');
+}
+
 /** Parse numbers written in German or English notation ("1.234,56", "1,234.56", "12,50 €"). */
 export function parseNumber(input: string): number | null {
-  let t = input.replace(/[^\d,.-]/g, '');
+  let t = normalizeDigits(input).replace(/[^\d,.-]/g, '');
   if (!t || !/\d/.test(t)) return null;
   const lastComma = t.lastIndexOf(',');
   const lastDot = t.lastIndexOf('.');

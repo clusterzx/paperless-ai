@@ -35,6 +35,10 @@ describe('normalizeDate', () => {
     ['5 décembre 2024', '2024-12-05'],
     ['3 enero 2022', '2022-01-03'],
     ['20 ottobre 2021', '2021-10-20'],
+    // models answering for Arabic / Persian documents write the digits in their own script
+    ['٢٠٢٤-٠٣-١٥', '2024-03-15'],
+    ['١٥/٠٣/٢٠٢٤', '2024-03-15'],
+    ['۱۵.۰۳.۲۰۲۴', '2024-03-15'],
     // leap day
     ['2024-02-29', '2024-02-29'],
     ['29.02.2024', '2024-02-29'],

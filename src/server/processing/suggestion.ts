@@ -4,6 +4,7 @@
  * produce, e.g. custom_fields as an index-keyed object.
  */
 import { EVENT_KINDS, type DocumentSuggestion, type EventKind, type SuggestedEvent } from '../../shared/api.js';
+import { normalizeDigits } from '../../shared/numbers.js';
 import { normalizeDate } from './dates.js';
 
 const EMPTY = /^(|null|none|unknown|unbekannt|n\/a|na|-|nicht angegeben|not specified|undefined)$/i;
@@ -74,7 +75,7 @@ const KIND_WORDS: [RegExp, EventKind][] = [
 ];
 
 function cleanTime(v: unknown): string | null {
-  const m = typeof v === 'string' ? /^(\d{1,2})[:.h](\d{2})/.exec(v.trim()) : null;
+  const m = typeof v === 'string' ? /^(\d{1,2})[:.h](\d{2})/.exec(normalizeDigits(v).trim()) : null;
   if (!m || +m[1] > 23 || +m[2] > 59) return null;
   return `${m[1].padStart(2, '0')}:${m[2]}`;
 }
