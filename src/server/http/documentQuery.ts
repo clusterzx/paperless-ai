@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import type { DocumentFilterParams, DocumentRow, DocumentSortKey } from '../../shared/api.js';
-import type { ArchiveDocument, DocumentFilter, FileChecksums } from '../backend/types.js';
+import type { ArchiveDocument, DocumentFacets, DocumentFilter, FileChecksums } from '../backend/types.js';
 import { datePart } from '../processing/dates.js';
 import type { DocumentsRepo } from '../db/repos.js';
 import { badRequest } from './helpers.js';
@@ -92,6 +92,44 @@ export function parseDocumentFilter(p: DocumentFilterParams): DocumentFilter {
 }
 
 export type { FileChecksums };
+
+/** The groups of the filter panel where a choice means "any of these", and the filter keys of each. */
+const ANY_OF: { group: 'tags' | 'correspondents' | 'documentTypes' | 'libraries'; keys: (keyof DocumentFilter)[] }[] = [
+  { group: 'tags', keys: ['tagsAny'] },
+  { group: 'correspondents', keys: ['correspondent', 'correspondents'] },
+  { group: 'documentTypes', keys: ['documentType', 'documentTypes'] },
+  { group: 'libraries', keys: ['libraryIds'] },
+];
+
+/**
+ * Counts for the filter panel (#1165): a group with a choice that means "any of these" (tags in
+ * the "any" mode, correspondents, document types, libraries) is counted without its own choice, with
+ * all other filters. With correspondent A chosen, B keeps its count and can be added; before, it
+ * counted 0 within A's documents and was hidden. Tags that must all be there ("all" mode) are
+ * counted within the choice: that shows which tags narrow the result down further. The total is the
+ * one of the whole filter. One count per group with a choice, at the same time.
+ */
+export async function facetsOf(
+  count: (filter: DocumentFilter) => Promise<DocumentFacets>,
+  filter: DocumentFilter,
+): Promise<DocumentFacets> {
+  const chosen = ANY_OF.filter((g) => g.keys.some((k) => filter[k] !== undefined));
+  const [all, ...without] = await Promise.all([
+    count(filter),
+    ...chosen.map((g) => {
+      const rest = { ...filter };
+      for (const k of g.keys) delete rest[k];
+      return count(rest);
+    }),
+  ]);
+  const out: DocumentFacets = { ...all };
+  chosen.forEach((g, i) => {
+    const counts = without[i][g.group];
+    if (counts) out[g.group] = counts;
+    if (without[i].approximate) out.approximate = true;
+  });
+  return out;
+}
 
 export function toRow(d: ArchiveDocument, states: DocumentsRepo, snippet?: string, sums?: FileChecksums | null): DocumentRow {
   return {

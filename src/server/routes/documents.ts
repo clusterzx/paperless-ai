@@ -16,7 +16,7 @@ import type {
   DocumentUpdateInput,
   UploadResult,
 } from '../../shared/api.js';
-import { documentFilterParams, documentSort, parseDocumentFilter, sha256Hex, toRow, type FileChecksums } from '../http/documentQuery.js';
+import { documentFilterParams, documentSort, facetsOf, parseDocumentFilter, sha256Hex, toRow, type FileChecksums } from '../http/documentQuery.js';
 import { LocalBackend } from '../archive/backend.js';
 import { safeZipName, ZipWriter } from '../util/zip.js';
 import { describeError } from '../util/http.js';
@@ -236,8 +236,18 @@ export const documentRoutes =
 
     app.get(
       '/api/documents/facets',
-      { schema: { description: 'Number of documents per tag, correspondent and type within the filter.', querystring: documentFilterParams } },
-      async (req): Promise<DocumentFacetsResponse> => ctx.backend(req.access!).facets((await applySearchSyntax(ctx, req.access!, parseDocumentFilter(req.query))).filter),
+      {
+        schema: {
+          description:
+            'Number of documents per tag, correspondent, type and library within the filter. A group chosen as "any of these" (tags, correspondents, types, libraries) is counted without its own choice, so that more can be added; tags chosen as "all of these" (tagsAll) are counted within the choice.',
+          querystring: documentFilterParams,
+        },
+      },
+      async (req): Promise<DocumentFacetsResponse> => {
+        const backend = ctx.backend(req.access!);
+        const { filter } = await applySearchSyntax(ctx, req.access!, parseDocumentFilter(req.query));
+        return facetsOf((f) => backend.facets(f), filter);
+      },
     );
 
     app.get('/api/documents/:id', { schema: { params: z.object({ id: z.coerce.number().int().positive() }) } }, async (req): Promise<DocumentDetail> => {
