@@ -259,6 +259,8 @@ describe('Office documents', () => {
   it('keeps HTML and e-mails as PDF too while the converter is on (the text is still their own)', async () => {
     enableOffice();
     const r = await upload('nebenkosten.eml', Buffer.from(MAIL));
+    // The PDF is made after storing (#1161).
+    await local().pagePdfs.idle();
     const doc = await detail(r.documentId!);
     expect(doc.has_archive).toBe(true);
     expect(doc.content).toContain('Die Nachzahlung beträgt 212,40 EUR.');
@@ -273,7 +275,58 @@ describe('Office documents', () => {
     };
     const r2 = await upload('seite.html', Buffer.from('<html><body>Hallo</body></html>'));
     expect(r2.status).toBe('stored');
+    await local().pagePdfs.idle();
     expect((await detail(r2.documentId!)).has_archive).toBe(false);
+    expect(h.ctx.db.prepare('SELECT * FROM lib_pending_pdfs').all()).toEqual([]);
+  });
+
+  it('stores e-mails at once and adds the PDF afterwards, also after a restart (#1161)', async () => {
+    enableOffice();
+    let release!: () => void;
+    const hanging = new Promise<void>((resolve) => (release = resolve));
+    const normal = fake.behave;
+    fake.behave = async (call, ext, format) => {
+      if (ext !== 'html') return normal(call, ext, format);
+      await hanging;
+      throw new Error('LibreOffice stopped (SIGTERM)');
+    };
+    const r = await upload('nebenkosten.eml', Buffer.from(MAIL));
+    expect(r.status).toBe('stored');
+    let doc = await detail(r.documentId!);
+    expect(doc.content).toContain('Die Nachzahlung beträgt 212,40 EUR.');
+    expect(doc.has_archive).toBe(false);
+    // The outline of the text until the PDF is there.
+    const thumb = () => h.inject({ method: 'GET', url: `/api/documents/${r.documentId}/thumb`, headers: { cookie } });
+    const textThumb = (await thumb()).rawPayload;
+    // A file that needs no converter is stored meanwhile.
+    expect((await upload('rechnung.pdf', makePdf([['Rechnung 4711']]), 'application/pdf')).status).toBe('stored');
+
+    // Shut down while LibreOffice works on it: the document stays marked.
+    local().pagePdfs.stop();
+    release();
+    await local().pagePdfs.idle();
+    expect(h.ctx.db.prepare('SELECT document_id, version FROM lib_pending_pdfs').all()).toEqual([
+      { document_id: r.documentId, version: 1 },
+    ]);
+
+    // After the start the PDF is made from the stored original.
+    fake.behave = normal;
+    const { PagePdfs } = await import('../../src/server/archive/pagePdfs.js');
+    const next = new PagePdfs(local());
+    expect(next.resume()).toBe(1);
+    await next.idle();
+    doc = await detail(r.documentId!);
+    expect(doc.has_archive).toBe(true);
+    expect(doc.page_count).toBe(1);
+    expect(fake.calls.at(-1)?.text).toContain('Nebenkostenabrechnung 2024');
+    expect(h.ctx.db.prepare('SELECT * FROM lib_pending_pdfs').all()).toEqual([]);
+    expect(Buffer.compare((await thumb()).rawPayload, textThumb)).not.toBe(0);
+
+    // With the converter switched off meanwhile, nothing waits any more.
+    h.ctx.db.prepare('INSERT INTO lib_pending_pdfs (document_id, version, created_at) VALUES (?, 1, 0)').run(r.documentId);
+    h.ctx.config.update({ archive: { builtin: { office: { enabled: false } } } });
+    expect(new PagePdfs(local()).resume()).toBe(0);
+    expect(h.ctx.db.prepare('SELECT * FROM lib_pending_pdfs').all()).toEqual([]);
   });
 
   it('tries a hanging conversion once more in a fresh process; a file LibreOffice cannot read is refused', async () => {

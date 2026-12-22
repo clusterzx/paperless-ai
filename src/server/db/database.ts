@@ -692,6 +692,20 @@ const MIGRATIONS: Migration[] = [
         );
       `),
   },
+  {
+    version: 32,
+    name: 'Built-in archive: PDFs of e-mails and HTML pages made after storing',
+    up: (db) =>
+      db.exec(`
+        -- Versions whose PDF is still to be made (#1161); kept across a restart
+        CREATE TABLE lib_pending_pdfs (
+          document_id INTEGER NOT NULL REFERENCES lib_documents(id) ON DELETE CASCADE,
+          version INTEGER NOT NULL,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (document_id, version)
+        );
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

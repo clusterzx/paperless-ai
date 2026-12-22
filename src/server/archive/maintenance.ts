@@ -69,6 +69,8 @@ export class ArchiveMaintenance {
     const report: MaintenanceReport = { purged: 0, versionsRemoved: 0, blobsRemoved: 0, orphanFiles: 0, verified: 0, corrupt: [], quickCheck: null, countersRepaired: 0 };
     try {
       report.purged = this.purgeTrash();
+      // PDFs of e-mails that waited for the converter (installed meanwhile) or a restart.
+      this.backend.pagePdfs.resume();
       report.versionsRemoved = this.applyVersionRetention();
       report.blobsRemoved = await this.collectBlobs();
       // Files of attempts still waiting or failed recently (they can be retried) are kept as well.

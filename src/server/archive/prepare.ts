@@ -1,7 +1,8 @@
 /**
  * What the intake learns from a file before it is stored: its text, page count, a title and date
  * where the file has them (HTML title, e-mail subject and date) and – with the Office converter – an
- * archived PDF (Office documents always; HTML pages and e-mails when the converter is on).
+ * archived PDF (Office documents always; HTML pages and e-mails when the converter is on, made after
+ * storing: see pagePdfs.ts).
  */
 import { describeError } from '../util/http.js';
 import { logger } from '../logger.js';
@@ -20,6 +21,8 @@ export interface PreparedFile {
   title?: string;
   /** YYYY-MM-DD */
   created?: string;
+  /** HTML pages and e-mails with the converter on: the page whose PDF is made after storing (#1161). */
+  pdfLater?: string;
 }
 
 export type Converter = Pick<OfficeService, 'ready' | 'toPdf'> & Partial<Pick<OfficeService, 'writerText'>>;
@@ -45,18 +48,16 @@ export async function prepareFile(bytes: Uint8Array, mime: string, office: Conve
   }
   if (kind === 'text' || kind === 'html' || kind === 'mail') {
     const content = await readTextFile(bytes, mime);
-    let archive: Uint8Array | null = null;
-    let pages: number | null = null;
-    // A faithful PDF of HTML pages and e-mails (layout, pictures) – the text is read either way.
-    if (content.page && office?.ready()) {
-      try {
-        archive = await office.toPdf(Buffer.from(content.page, 'utf8'), 'html');
-        pages = (await inspectFile(archive, 'application/pdf')).pages;
-      } catch (err) {
-        log.warn(`No PDF of the ${kind === 'mail' ? 'e-mail' : 'page'} (it is stored with its text): ${describeError(err)}`);
-      }
-    }
-    return { text: content.text, pages, archive, title: content.title, created: content.created };
+    // A faithful PDF of HTML pages and e-mails (layout, pictures) follows after storing: the text is
+    // there without it, so the mail check does not wait for the converter (#1161).
+    return {
+      text: content.text,
+      pages: null,
+      archive: null,
+      title: content.title,
+      created: content.created,
+      pdfLater: content.page && office?.ready() ? content.page : undefined,
+    };
   }
   const info = await inspectFile(bytes, mime);
   return { text: info.text, pages: info.pages, archive: null };
