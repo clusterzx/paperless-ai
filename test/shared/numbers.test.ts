@@ -10,6 +10,15 @@ describe('amounts', () => {
     expect(parseMonetary('')).toEqual({ currency: null, amount: null });
   });
 
+  // Arabic invoice: model answers with Eastern Arabic digits and the Arabic decimal/thousands marks
+  it('reads Arabic-Indic and Persian digits and separators', () => {
+    expect(parseMonetary('١٢٣٫٥٠')).toEqual({ currency: null, amount: 123.5 });
+    expect(parseMonetary('۱۲۳٫۵۰')).toEqual({ currency: null, amount: 123.5 });
+    expect(parseMonetary('١٬٢٥٠٫٧٥ SAR')).toEqual({ currency: 'SAR', amount: 1250.75 });
+    // Western digits with Arabic separators used to collapse to 125075
+    expect(parseMonetary('1٬250٫75')).toEqual({ currency: null, amount: 1250.75 });
+  });
+
   it('finds currency codes only as words of their own', () => {
     expect(currencyIn('USD99')).toBe('USD');
     expect(currencyIn('MwSt 19 %')).toBeNull();

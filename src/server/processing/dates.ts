@@ -2,6 +2,7 @@
  * Date normalisation for AI output. Returns YYYY-MM-DD or null – never a
  * made-up fallback date (the old implementation used 1990-01-01).
  */
+import { normalizeDigits } from '../../shared/numbers.js';
 
 /** Month names → number (no prototype: "constructor" is no month). */
 export const MONTHS: Record<string, number> = Object.assign(Object.create(null) as Record<string, number>, {
@@ -29,7 +30,7 @@ function valid(y: number, m: number, d: number): string | null {
 
 export function normalizeDate(input: unknown): string | null {
   if (typeof input !== 'string') return null;
-  const s = input.trim().toLowerCase();
+  const s = normalizeDigits(input).trim().toLowerCase();
   if (!s || /^(null|none|unknown|n\/a|-|und)$/.test(s)) return null;
 
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s); // ISO, also with time part
