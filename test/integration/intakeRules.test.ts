@@ -4,8 +4,9 @@
  * keep a watch folder away from the data of the instance.
  */
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHarness, makeTempDir, type Harness } from '../helpers/appHarness.js';
 import { makePdf } from '../helpers/pdf.js';
 import type { UploadResult } from '../../src/shared/api.js';
@@ -323,6 +324,72 @@ describe('interrupted intake', () => {
     // The same reference is stored on the next attempt instead of being answered from the dead one.
     const res = await local().ingest(SYSTEM_SCOPE, { data: pdf('after the restart'), filename: 'a.pdf' }, 'mail', { channelRef: 'acc:INBOX:1:5:0', skipAnalysis: true });
     expect(res.status).toBe('stored');
+  });
+});
+
+describe('watch folder: the same file again (#1163)', () => {
+  const docs = () => (h.ctx.db.prepare('SELECT id FROM lib_documents WHERE deleted_at IS NULL ORDER BY id').all() as { id: number }[]).map((d) => d.id);
+  /** The file as a copy keeps it: same name, size and modification time. */
+  const putIn = async (file: string, data: Buffer, mtime: Date) => {
+    // A new file: its change time (ctime) is the time it was put in.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    fs.writeFileSync(file, data);
+    fs.utimesSync(file, mtime, mtime);
+  };
+  const takeAll = async () => {
+    await local().folders.poll();
+    return local().folders.poll();
+  };
+
+  it('stores a file put back after its document was deleted, and answers "duplicate" while it is there', async () => {
+    local().ensureDefaultLibrary();
+    const dir = makeTempDir('pai-again-');
+    h.ctx.config.update({ archive: { builtin: { consumeDir: dir } } });
+    const file = path.join(dir, 'scan.pdf');
+    const scan = pdf('scan of the contract');
+    const mtime = new Date('2026-12-01T10:00:00Z');
+    await putIn(file, scan, mtime);
+    expect(await takeAll()).toBe(1);
+    const [first] = docs();
+    expect(fs.existsSync(file)).toBe(false);
+
+    // Deleted (e.g. to read it again with barcode splitting), then the same copy put back.
+    await local().deleteDocument(SYSTEM_SCOPE, first, { actor: 'user', actorId: adminId });
+    await putIn(file, scan, mtime);
+    expect(await takeAll()).toBe(1);
+    const [second] = docs();
+    expect(second).not.toBe(first);
+    expect(fs.existsSync(file)).toBe(false);
+
+    // Put back while its document is there: not stored twice.
+    await putIn(file, scan, mtime);
+    await takeAll();
+    expect(docs()).toEqual([second]);
+    expect(fs.existsSync(file)).toBe(false);
+    const last = h.ctx.db.prepare("SELECT status, document_id FROM lib_intake WHERE channel = 'folder' ORDER BY id DESC LIMIT 1").get();
+    expect(last).toEqual({ status: 'duplicate', document_id: second });
+  });
+
+  it('does not store a file again that stays in the folder, also when its document is deleted', async () => {
+    local().ensureDefaultLibrary();
+    const dir = makeTempDir('pai-stays-');
+    h.ctx.config.update({ archive: { builtin: { consumeDir: dir } } });
+    const file = path.join(dir, 'scan.pdf');
+    await putIn(file, pdf('scan in a folder that is not writable'), new Date('2026-12-01T10:00:00Z'));
+    // The folder is not writable: the file cannot be removed.
+    const rm = vi.spyOn(fsp, 'rm').mockRejectedValue(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+    try {
+      await takeAll();
+      const [doc] = docs();
+      expect(doc).toBeDefined();
+      expect(fs.existsSync(file)).toBe(true);
+      await local().deleteDocument(SYSTEM_SCOPE, doc, { actor: 'user', actorId: adminId });
+      await local().folders.poll();
+      await local().folders.poll();
+      expect(docs()).toEqual([]);
+    } finally {
+      rm.mockRestore();
+    }
   });
 });
 
