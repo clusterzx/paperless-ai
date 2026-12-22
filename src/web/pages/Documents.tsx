@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import {
   Bookmark,
@@ -87,6 +87,7 @@ import { fieldDraftValue, formatMonetary } from '../components/customFieldInput'
 import { useLiveEvents } from '../lib/live';
 import { useSession } from '../lib/session';
 import { t } from '../lib/i18n';
+import { clickSelect } from '../lib/rangeSelect';
 
 const PAGE = 50;
 
@@ -1007,14 +1008,24 @@ export default function DocumentsPage() {
 
   const allOnScreen = rows.length > 0 && rows.every((r) => selected.has(r.id));
   const toggleAll = () => setSelected(allOnScreen ? new Set() : new Set(rows.map((r) => r.id)));
-  const toggle = (id: number) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      setAllMatching(false);
-      return n;
-    });
+  // Shift+click selects or clears the documents from the last one clicked to this one (#1160).
+  const anchor = useRef<number | null>(null);
+  const toggle = (id: number, range = false) => {
+    const next = clickSelect(
+      selected,
+      rows.map((r) => r.id),
+      anchor.current,
+      id,
+      range,
+    );
+    anchor.current = next.anchor;
+    setAllMatching(false);
+    setSelected(next.selected);
+  };
+  /** Shift+click must not select the text of the page. */
+  const keepTextSelection = (e: ReactMouseEvent) => {
+    if (e.shiftKey) e.preventDefault();
+  };
 
   const activeFilters = Object.keys(params).filter((k) => k !== 'sort' && k !== 'q').length;
   const admin = session?.user?.role === 'admin';
@@ -1294,7 +1305,9 @@ export default function DocumentsPage() {
                       type="button"
                       className="absolute top-2 left-2 z-20 rounded bg-surface/90 p-0.5"
                       aria-label={t('Select')}
-                      onClick={() => toggle(d.id)}
+                      title={t('Select (Shift+click: all from the last one)')}
+                      onMouseDown={keepTextSelection}
+                      onClick={(e) => toggle(d.id, e.shiftKey)}
                     >
                       {selected.has(d.id) ? (
                         <CheckSquare className="size-4 text-accent" />
@@ -1423,7 +1436,13 @@ export default function DocumentsPage() {
                       )}
                     >
                       <td className="px-3 py-2.5">
-                        <button type="button" aria-label={t('Select')} onClick={() => toggle(d.id)}>
+                        <button
+                          type="button"
+                          aria-label={t('Select')}
+                          title={t('Select (Shift+click: all from the last one)')}
+                          onMouseDown={keepTextSelection}
+                          onClick={(e) => toggle(d.id, e.shiftKey)}
+                        >
                           {selected.has(d.id) ? (
                             <CheckSquare className="size-4 text-accent" />
                           ) : (

@@ -766,6 +766,28 @@ test('downloads the selected documents as one ZIP file', async ({ page }) => {
   expect(zip.readUInt16LE(end + 10)).toBe(2);
 });
 
+test('selects a range with Shift+click, in the list and in the tiles (#1160)', async ({ page }) => {
+  await login(page);
+  for (const view of ['table', 'grid']) {
+    await page.goto(`/documents?view=${view}`);
+    const select = page.getByRole('button', { name: 'Select', exact: true });
+    await expect(select.nth(3)).toBeVisible();
+    await select.nth(0).click();
+    await select.nth(3).click({ modifiers: ['Shift'] });
+    await expect(page.getByText('4 selected')).toBeVisible();
+    // A second Shift+click on the end of the range clears it.
+    await select.nth(3).click({ modifiers: ['Shift'] });
+    await expect(page.getByRole('button', { name: 'Clear selection' })).toBeHidden();
+    // Upwards from the last plain click.
+    await select.nth(3).click();
+    await select.nth(1).click({ modifiers: ['Shift'] });
+    await expect(page.getByText('3 selected')).toBeVisible();
+    // Shift+click does not select the text of the page.
+    expect(await page.evaluate('String(getSelection())')).toBe('');
+    await page.getByRole('button', { name: 'Clear selection' }).click();
+  }
+});
+
 test('keeps a folder view of the archive with a template', async ({ page }) => {
   await login(page);
   await page.goto('/settings?tab=archive');

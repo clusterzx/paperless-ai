@@ -249,6 +249,7 @@ const de: Record<string, string> = {
   'Try fewer filters or another search.': 'Versuch es mit weniger Filtern oder einer anderen Suche.',
   'Upload your first documents in the inbox.': 'Lade deine ersten Dokumente im Posteingang hoch.',
   Select: 'Auswählen',
+  'Select (Shift+click: all from the last one)': 'Auswählen (Umschalt+Klick: alle ab dem zuletzt angeklickten)',
   'Select none': 'Keine auswählen',
   'Select all': 'Alle auswählen',
   Type: 'Typ',
