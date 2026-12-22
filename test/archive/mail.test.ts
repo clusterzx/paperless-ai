@@ -901,4 +901,61 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
     });
     expect(bad.statusCode).toBe(400);
   });
+
+  it('imports the messages again into a mailbox added anew after its library was deleted (#1159)', async () => {
+    const newLibrary = async (name: string) =>
+      ((await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name } })).json() as { id: number }).id;
+    const family = await newLibrary('Family');
+    imap.add(
+      message({
+        from: 'kita@example.com',
+        subject: 'Elternbrief',
+        attachments: [{ name: 'kita.pdf', data: makePdf([['Elternbrief der Kita']]), type: 'application/pdf' }],
+      }),
+    );
+    const first = await createAccount(family, { after: 'leave' });
+    expect(await check(first.id)).toMatchObject({ stored: 1, errors: [] });
+    // The documents deleted for good, then the library.
+    h.ctx.db.prepare('DELETE FROM lib_documents WHERE library_id = ?').run(family);
+    expect((await h.inject({ method: 'DELETE', url: `/api/libraries/${family}`, headers: { cookie } })).statusCode).toBe(200);
+
+    // The same mailbox in a new library: a new account id, so the messages are not taken as stored.
+    const school = await newLibrary('School');
+    const second = await createAccount(school, { after: 'leave' });
+    expect(second.id).toBeGreaterThan(first.id);
+    expect(await check(second.id)).toMatchObject({ stored: 1, errors: [] });
+    expect(h.ctx.db.prepare("SELECT original_filename AS file, library_id AS lib FROM lib_documents WHERE source = 'mail'").all()).toEqual([
+      { file: 'kita.pdf', lib: school },
+    ]);
+  });
+
+  it('stores nothing in a library deleted while its mail check runs (#1159)', async () => {
+    const family = (
+      (await h.inject({ method: 'POST', url: '/api/libraries', headers: { cookie }, payload: { name: 'Family' } })).json() as {
+        id: number;
+      }
+    ).id;
+    imap.add(
+      message({
+        from: 'kita@example.com',
+        subject: 'Elternbrief',
+        attachments: [{ name: 'kita.pdf', data: makePdf([['Elternbrief der Kita']]), type: 'application/pdf' }],
+      }),
+    );
+    const account = await createAccount(family, { after: 'leave' });
+    // The library goes while the attachment is being stored.
+    const blobs = local().blobs;
+    const put = blobs.putBytes.bind(blobs);
+    vi.spyOn(blobs, 'putBytes').mockImplementationOnce(async (data) => {
+      h.ctx.repos.libraries.markDeleted(family);
+      return put(data);
+    });
+    const res = await check(account.id);
+    expect(res.stored).toBe(0);
+    expect(res.errors.join()).toMatch(/library was deleted meanwhile.*left in the mailbox/);
+    expect(h.ctx.db.prepare('SELECT COUNT(*) AS c FROM lib_documents WHERE library_id = ?').get(family)).toEqual({ c: 0 });
+    expect(h.ctx.db.prepare("SELECT status, error FROM lib_intake WHERE channel = 'mail'").all()).toEqual([
+      { status: 'rejected', error: 'The library was deleted meanwhile, the file was not stored' },
+    ]);
+  });
 });

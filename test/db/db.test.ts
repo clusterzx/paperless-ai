@@ -99,7 +99,7 @@ describe('migrations', () => {
     const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as { version: number }[]).map(
       (r) => r.version,
     );
-    expect(versions).toEqual(Array.from({ length: 32 }, (_, i) => i + 1));
+    expect(versions).toEqual(Array.from({ length: 33 }, (_, i) => i + 1));
     const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type IN ('table')`).all() as { name: string }[]).map(
       (t) => t.name,
     );
@@ -130,7 +130,7 @@ describe('migrations', () => {
     const db = memoryDb();
     migrate(db);
     migrate(db);
-    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(32);
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(33);
   });
 
   it('accepts "leave" as what happens to processed e-mails (and nothing unknown)', () => {
@@ -165,6 +165,59 @@ describe('migrations', () => {
     migrate(db);
     expect(db.prepare('SELECT * FROM intake_mail_accounts').get()).toEqual(before);
     expect(() => db.prepare("UPDATE intake_mail_accounts SET after = 'leave' WHERE id = 5").run()).not.toThrow();
+  });
+
+  it('never gives a new e-mail account the id of a deleted one, also not after the update (#1159)', () => {
+    const db = memoryDb();
+    // The table as before migration 33 (ids used again), with accounts 1 and 3; 5 was deleted, its messages are known.
+    db.exec(`DROP TABLE intake_mail_accounts;
+      CREATE TABLE intake_mail_accounts (id INTEGER PRIMARY KEY, library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE, name TEXT NOT NULL, host TEXT NOT NULL,
+        port INTEGER NOT NULL DEFAULT 993, security TEXT NOT NULL DEFAULT 'tls' CHECK (security IN ('tls', 'starttls', 'none')), username TEXT NOT NULL, password_enc TEXT NOT NULL,
+        folders TEXT NOT NULL DEFAULT '["INBOX"]', rules TEXT NOT NULL DEFAULT '[]', after TEXT NOT NULL DEFAULT 'seen' CHECK (after IN ('seen', 'move', 'delete', 'leave')), after_folder TEXT,
+        state TEXT NOT NULL DEFAULT '{}', last_error TEXT, last_checked_at INTEGER, enabled INTEGER NOT NULL DEFAULT 1, skip_existing INTEGER NOT NULL DEFAULT 0,
+        auth TEXT NOT NULL DEFAULT 'password', oauth_enc TEXT, after_label TEXT);
+      DELETE FROM schema_migrations WHERE version = 33;`);
+    db.prepare("INSERT INTO libraries (name, created_at) VALUES ('L', 0)").run();
+    const add = (id?: number) =>
+      Number(
+        db
+          .prepare(
+            "INSERT INTO intake_mail_accounts (id, library_id, name, host, username, password_enc, after, after_label, state) VALUES (?, 1, 'M', 'h', 'u', 'x', 'leave', 'Archiv', '{\"INBOX\":{\"lastUid\":12}}')",
+          )
+          .run(id ?? null).lastInsertRowid,
+      );
+    add(1);
+    add(3);
+    const intake = db.prepare(
+      "INSERT INTO lib_intake (channel, channel_ref, filename, status, created_at) VALUES (?, ?, 'a.pdf', 'stored', 0)",
+    );
+    intake.run('mail', '5:INBOX:7:12:0');
+    intake.run('mail', '2:INBOX:7:3:mail');
+    intake.run('upload', '99:not-a-mail');
+    // Before: the next account would be 4, and one after deleting 3 would be 3 again.
+    migrate(db);
+    expect(db.prepare('SELECT id, after, after_label, state FROM intake_mail_accounts ORDER BY id').all()).toEqual([
+      { id: 1, after: 'leave', after_label: 'Archiv', state: '{"INBOX":{"lastUid":12}}' },
+      { id: 3, after: 'leave', after_label: 'Archiv', state: '{"INBOX":{"lastUid":12}}' },
+    ]);
+    expect(add()).toBe(6);
+    db.prepare('DELETE FROM intake_mail_accounts WHERE id = 6').run();
+    expect(add()).toBe(7);
+
+    // Without any known message the sequence starts after the accounts.
+    const fresh = memoryDb();
+    fresh.prepare("INSERT INTO libraries (name, created_at) VALUES ('L', 0)").run();
+    const addFresh = () =>
+      Number(
+        fresh
+          .prepare(
+            "INSERT INTO intake_mail_accounts (library_id, name, host, username, password_enc) VALUES (1, 'M', 'h', 'u', 'x')",
+          )
+          .run().lastInsertRowid,
+      );
+    expect(addFresh()).toBe(1);
+    fresh.prepare('DELETE FROM intake_mail_accounts WHERE id = 1').run();
+    expect(addFresh()).toBe(2);
   });
 
   it('gives API keys that could write the delete and metadata permissions split off from it', () => {

@@ -503,6 +503,11 @@ export class IngestService {
     const created = hints.created ? normalizeDate(hints.created) : (info.created ?? null);
 
     const id = this.db.transaction(() => {
+      // The library may have been deleted while the file was read, e.g. by a mail check running then (#1159).
+      const library = this.db.prepare('SELECT deleted_at FROM libraries WHERE id = ?').get(libraryId) as
+        { deleted_at: number | null } | undefined;
+      if (!library || library.deleted_at)
+        throw new ArchiveError('The library was deleted meanwhile, the file was not stored', 409, 'library_deleted');
       this.db
         .prepare('INSERT OR IGNORE INTO blobs (sha256, size, mime_type, created_at) VALUES (?, ?, ?, ?)')
         .run(blob.sha256, blob.size, mime, Date.now());
