@@ -5,7 +5,7 @@ import { get, qs } from '../lib/api';
 import { useAsync, useDebounced } from '../lib/hooks';
 import { cn, formatDate } from '../lib/format';
 import type { MetadataLookup } from '../lib/metadata';
-import { Alert, Input, Pagination, Skeleton } from './ui';
+import { Alert, Pagination, SearchInput, Skeleton } from './ui';
 import { t } from '../lib/i18n';
 
 type Doc = DocumentSummary & { status?: string | null };
@@ -33,12 +33,16 @@ export function DocumentPicker({
     <div className="flex h-full min-h-0 flex-col">
       <div className="relative mb-3">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
-        <Input
+        <SearchInput
           className="pl-9"
           placeholder={t('Search title and content…')}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
+            setPage(1);
+          }}
+          onClear={() => {
+            setQuery('');
             setPage(1);
           }}
         />

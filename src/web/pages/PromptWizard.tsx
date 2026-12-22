@@ -39,6 +39,7 @@ import {
   Input,
   NumberInput,
   PageHeader,
+  SearchInput,
   Skeleton,
   Switch,
   TagInput,
@@ -176,7 +177,13 @@ function TestPanel({ state, prompt }: { state: WizardState; prompt: string }) {
       <p className="text-sm text-muted">{t('Try the new prompt on a few documents. Nothing is saved or changed.')}</p>
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" />
-        <Input className="pl-9" placeholder={t('Search documents…')} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <SearchInput
+          className="pl-9"
+          placeholder={t('Search documents…')}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onClear={() => setQuery('')}
+        />
       </div>
       <div className="flex flex-wrap gap-2">
         {docs.loading && !docs.data && <Skeleton className="h-8 w-full" />}

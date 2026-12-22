@@ -31,6 +31,7 @@ import {
   IconButton,
   Input,
   Modal,
+  SearchInput,
   Segmented,
   Select,
   SlideOver,
@@ -239,11 +240,13 @@ function SearchResults({ filters }: { filters: Filters }) {
         }}
         className="flex gap-2"
       >
-        <Input
+        <SearchInput
           autoFocus
+          boxClassName="flex-1"
           placeholder={t('Search documents by meaning or keywords…')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onClear={() => setQuery('')}
         />
         <Button type="submit" variant="primary" loading={busy} icon={<Search className="size-4" />}>
           {t('Search')}

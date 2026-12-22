@@ -50,6 +50,7 @@ const de: Record<string, string> = {
   'Search… e.g. tag:steuer from:adac created:2024': 'Suchen … z. B. tag:steuer from:adac created:2024',
   'Search documents': 'Dokumente durchsuchen',
   'Search help': 'Hilfe zur Suche',
+  'Clear search': 'Suche leeren',
   'Search syntax': 'Suchsyntax',
   'Words search title and text. Combine them with filters below; {minus} leaves out ({example1}, {example2}), quotes keep words together. Parts of names are enough.':
     'Wörter durchsuchen Titel und Text. Kombiniere sie mit den Filtern unten; {minus} schließt aus ({example1}, {example2}), Anführungszeichen halten Wörter zusammen. Teile von Namen genügen.',

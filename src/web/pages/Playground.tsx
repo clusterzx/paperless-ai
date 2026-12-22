@@ -10,8 +10,8 @@ import {
   Button,
   Card,
   EmptyState,
-  Input,
   PageHeader,
+  SearchInput,
   Skeleton,
   Textarea,
   useConfirm,
@@ -321,12 +321,14 @@ export default function PlaygroundPage() {
           description={t('Select the documents to test with')}
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <Input
-                className="h-8 w-full py-1 text-xs sm:w-48"
+              <SearchInput
+                boxClassName="w-full sm:w-48"
+                className="h-8 py-1 text-xs"
                 placeholder={t('Search…')}
                 aria-label={t('Search documents')}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onClear={() => setQuery('')}
               />
               <Button
                 size="sm"

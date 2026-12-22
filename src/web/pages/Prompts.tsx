@@ -28,6 +28,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  SearchInput,
   Select,
   Skeleton,
   Textarea,
@@ -244,12 +245,14 @@ export default function PromptsPage({ embedded = false, onConfigChanged }: { emb
             <div className="ml-auto flex items-center gap-2">
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
-                <Input
-                  className="h-8 w-48 py-1 pl-8 text-xs"
+                <SearchInput
+                  boxClassName="w-48"
+                  className="h-8 py-1 pl-8 text-xs"
                   placeholder={t('Search name, text, model…')}
                   aria-label={t('Search prompts')}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
+                  onClear={() => setQuery('')}
                 />
               </div>
               <Select

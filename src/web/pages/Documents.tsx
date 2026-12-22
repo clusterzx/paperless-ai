@@ -20,6 +20,7 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  RotateCcw,
   ScanText,
   Search,
   Play,
@@ -57,6 +58,7 @@ import {
   LinkButton,
   Modal,
   PageHeader,
+  SearchInput,
   Select,
   SlideOver,
   Skeleton,
@@ -317,11 +319,13 @@ function FacetList({
     <section>
       {!bare && <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{title}</h3>}
       {items.length > (bare ? 8 : 12) && (
-        <Input
+        <SearchInput
           value={find}
           onChange={(e) => setFind(e.target.value)}
+          onClear={() => setFind('')}
           placeholder={t('Find…')}
-          className="mb-1.5 h-8 text-sm"
+          boxClassName="mb-1.5"
+          className="h-8 text-sm"
           aria-label={t('Find {title}', { title })}
         />
       )}
@@ -871,6 +875,11 @@ export default function DocumentsPage() {
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q]);
+  /** Every filter and the search out; the view (list or tiles) stays. */
+  const resetAll = () => {
+    setText('');
+    navigate(`/documents${searchFromState({ view: state.view })}`, { replace: true });
+  };
 
   const params = useMemo(() => apiParams(state), [state]);
   /** The search has words to rank by (not only tag:, created: …). */
@@ -1071,6 +1080,9 @@ export default function DocumentsPage() {
             >
               {t('Save view')}
             </Button>
+            <Button variant="ghost" icon={<RotateCcw className="size-4" />} onClick={resetAll} disabled={!activeFilters && !text}>
+              {t('Reset filters')}
+            </Button>
           </>
         }
       />
@@ -1253,11 +1265,7 @@ export default function DocumentsPage() {
                     </button>
                   </Badge>
                 )}
-                <button
-                  type="button"
-                  className="text-xs text-muted hover:text-fg hover:underline"
-                  onClick={() => navigate(`/documents${searchFromState({ view: state.view })}`, { replace: true })}
-                >
+                <button type="button" className="text-xs text-muted hover:text-fg hover:underline" onClick={resetAll}>
                   {t('Clear all')}
                 </button>
               </div>
