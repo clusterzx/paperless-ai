@@ -28,4 +28,4 @@
 - [Local models](local-models.md) – Ollama, vLLM, llama.cpp, LM Studio
 - [Self-signed certificates](certificates.md)
 - [API](api.md)
-- [Development](development.md) – also: translations of the web interface (English, German)
+- [Development](development.md) – also: translations of the web interface (English, German, French)

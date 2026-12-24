@@ -1,6 +1,6 @@
 /**
  * Checks the translations of the web interface: every literal text given to t() / tr() in the
- * given files (default: all of src/web) must be in the German dictionary, with the same placeholders.
+ * given files (default: all of src/web) must be in every dictionary (German, French), with the same placeholders.
  *
  *   npx tsx scripts/i18n-check.ts [files…]
  */
@@ -43,9 +43,10 @@ export function checkFiles(files: string[], dict: Record<string, string>): I18nP
   const problems: I18nProblem[] = [];
   for (const file of files) {
     for (const text of extractTexts(fs.readFileSync(file, 'utf8'))) {
-      const de = dict[text];
-      if (de === undefined) problems.push({ file, text, problem: 'missing' });
-      else if (placeholders(de).join() !== placeholders(text).join()) problems.push({ file, text, problem: 'placeholders' });
+      const translation = dict[text];
+      if (translation === undefined) problems.push({ file, text, problem: 'missing' });
+      else if (placeholders(translation).join() !== placeholders(text).join())
+        problems.push({ file, text, problem: 'placeholders' });
     }
   }
   return problems;
@@ -53,10 +54,11 @@ export function checkFiles(files: string[], dict: Record<string, string>): I18nP
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const { de } = await import('../src/web/i18n/de/index.js');
+  const { fr } = await import('../src/web/i18n/fr/index.js');
   const files = process.argv.slice(2).length ? process.argv.slice(2) : webFiles();
-  const problems = checkFiles(files, de);
+  const problems = Object.entries({ de, fr }).flatMap(([lang, dict]) => checkFiles(files, dict).map((p) => ({ lang, ...p })));
   for (const p of problems)
-    console.log(`${p.problem === 'missing' ? 'MISSING     ' : 'PLACEHOLDERS'} ${p.file}: ${JSON.stringify(p.text)}`);
+    console.log(`${p.lang} ${p.problem === 'missing' ? 'MISSING     ' : 'PLACEHOLDERS'} ${p.file}: ${JSON.stringify(p.text)}`);
   const texts = new Set(files.flatMap((f) => extractTexts(fs.readFileSync(f, 'utf8'))));
   console.log(`${texts.size} texts in ${files.length} file(s), ${problems.length} problem(s)`);
   process.exit(problems.length ? 1 : 0);
