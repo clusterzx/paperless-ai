@@ -46,7 +46,7 @@ interface FileRow {
   size: number;
 }
 
-/** File system safe name (keeps letters of all languages). */
+/** File system safe name (keeps letters of all languages). No dots or spaces at the end: Windows and OneDrive refuse them. */
 export function safeName(s: string, max = 120): string {
   const cleaned = [...s]
     .map((ch) => (ch.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(ch) ? ' ' : ch))
@@ -56,7 +56,9 @@ export function safeName(s: string, max = 120): string {
     .replace(/^\.+/, '')
     .slice(0, max)
     .trim();
-  return cleaned || 'untitled';
+  let end = cleaned.length;
+  while (end > 0 && (cleaned[end - 1] === '.' || cleaned[end - 1] === ' ')) end--;
+  return cleaned.slice(0, end) || 'untitled';
 }
 
 /**
