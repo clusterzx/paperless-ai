@@ -1,53 +1,61 @@
 /**
- * Languages of the web interface: English (the texts in the code) and German.
+ * Languages of the web interface: English (the texts in the code), German and French.
  *
- * The English text is the key: `t('Save changes')` gives the German text when the interface is
- * German and the dictionary has it, else the English one – a missing translation never breaks
+ * The English text is the key: `t('Save changes')` gives the text of the dictionary of the
+ * interface's language when it has it, else the English one – a missing translation never breaks
  * anything. Placeholders: `t('{n} document(s)', { n })`; with elements: `tr('Connected as {name}', { name: <b>…</b> })`.
  *
  * The language is fixed when the page loads (browser language, or the choice in the account menu,
  * kept in this browser) – changing it reloads the page. So `t()` also works in constants at module level.
- * Always pass a literal text to `t()`: test/web/i18n.test.ts finds them and checks the dictionary.
+ * Always pass a literal text to `t()`: test/web/i18n.test.ts finds them and checks the dictionaries.
  *
- * A word with two meanings in German gets a context after "|": `t('Select|field type')` shows
- * "Select" in English and has a German text of its own.
+ * A word with two meanings in another language gets a context after "|": `t('Select|field type')`
+ * shows "Select" in English and has a text of its own in the dictionaries.
  */
 import { Fragment, type ReactNode } from 'react';
 import { de } from '../i18n/de/index.js';
+import { fr } from '../i18n/fr/index.js';
 
-export type Lang = 'en' | 'de';
+export type Lang = 'en' | 'de' | 'fr';
 export const LANGUAGES: { id: Lang; label: string }[] = [
   { id: 'en', label: 'English' },
   { id: 'de', label: 'Deutsch' },
+  { id: 'fr', label: 'Français' },
 ];
+/** The dictionary of a language and its locale for Intl; English needs neither. */
+const TRANSLATIONS: Partial<Record<Lang, { dict: Record<string, string>; locale: string }>> = {
+  de: { dict: de, locale: 'de-DE' },
+  fr: { dict: fr, locale: 'fr-FR' },
+};
 const STORAGE_KEY = 'pai-lang';
+
+const known = (code: string | null | undefined): Lang | undefined => LANGUAGES.find((l) => l.id === code)?.id;
 
 function detect(): Lang {
   try {
-    const stored = globalThis.localStorage?.getItem(STORAGE_KEY);
-    if (stored === 'en' || stored === 'de') return stored;
+    const stored = known(globalThis.localStorage?.getItem(STORAGE_KEY));
+    if (stored) return stored;
   } catch {
     // no storage (private window): the browser language
   }
   const nav = globalThis.navigator;
   for (const l of nav?.languages?.length ? nav.languages : [nav?.language ?? 'en']) {
-    const code = String(l).slice(0, 2).toLowerCase();
-    if (code === 'de') return 'de';
-    if (code === 'en') return 'en';
+    const found = known(String(l).slice(0, 2).toLowerCase());
+    if (found) return found;
   }
   return 'en';
 }
 
 /** The language of this page load. */
 export const lang: Lang = detect();
-/** For Intl (dates, numbers): German when the interface is German, else the browser's own. */
-export const locale: string | undefined = lang === 'de' ? 'de-DE' : undefined;
-const dict: Record<string, string> = lang === 'de' ? de : {};
+/** For Intl (dates, numbers): the locale of a translated interface, else the browser's own. */
+export const locale: string | undefined = TRANSLATIONS[lang]?.locale;
+const dict: Record<string, string> = TRANSLATIONS[lang]?.dict ?? {};
 if (typeof document !== 'undefined') document.documentElement.lang = lang;
 
 type Vars = Record<string, string | number | null | undefined>;
 
-/** The text of a key: German from the dictionary, else the English text (without a "|context"). */
+/** The text of a key: from the dictionary, else the English text (without a "|context"). */
 function lookup(text: string): string {
   const found = dict[text];
   if (found !== undefined) return found;

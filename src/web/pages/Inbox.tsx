@@ -31,7 +31,7 @@ interface LibraryOption {
   role: string | null;
 }
 
-/** "12 of 200 stored · 3 being sent · 185 waiting" – every German text starts with "{n} " as well (the filter below). */
+/** "12 of 200 stored · 3 being sent · 185 waiting" – every translation starts with "{n} " as well (the filter below). */
 function sessionSummary(items: UploadItem[]): string {
   const count = (f: (i: UploadItem) => boolean) => items.filter(f).length;
   const parts = [

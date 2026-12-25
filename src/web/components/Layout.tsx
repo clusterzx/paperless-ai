@@ -162,7 +162,7 @@ function AccentPicker() {
 function LanguagePicker() {
   return (
     <div
-      className="grid grid-cols-2 gap-1 rounded-lg bg-surface p-0.5 ring-1 ring-border"
+      className="grid grid-cols-3 gap-1 rounded-lg bg-surface p-0.5 ring-1 ring-border"
       role="radiogroup"
       aria-label={t('Language')}
     >
