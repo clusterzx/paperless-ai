@@ -352,6 +352,9 @@ const de: Record<string, string> = {
     'Bewerte Prompts nach einem Testlauf und bewahre die guten auf – pro Einsatzzweck und Modell.',
   'best: {model}': 'am besten: {model}',
   Load: 'Laden',
+  'Text, or #12, #34…': 'Text oder #12, #34 …',
+  'Words of title and text, or document ids: 12 or #12, 34, 56':
+    'Wörter aus Titel und Text oder Dokument-IDs: 12 oder #12, 34, 56',
   'Select the documents to test with': 'Wähle die Dokumente für den Test aus',
   'Search…': 'Suchen …',
   'Search documents': 'Dokumente durchsuchen',

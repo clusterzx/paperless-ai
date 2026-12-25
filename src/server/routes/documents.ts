@@ -16,7 +16,7 @@ import type {
   DocumentUpdateInput,
   UploadResult,
 } from '../../shared/api.js';
-import { documentFilterParams, documentSort, facetsOf, parseDocumentFilter, sha256Hex, toRow, type FileChecksums } from '../http/documentQuery.js';
+import { documentFilterParams, documentSort, facetsOf, parseDocumentFilter, sha256Hex, toRow, typedDocumentIds, type FileChecksums } from '../http/documentQuery.js';
 import { LocalBackend } from '../archive/backend.js';
 import { safeZipName, ZipWriter } from '../util/zip.js';
 import { describeError } from '../util/http.js';
@@ -490,8 +490,16 @@ export const documentRoutes =
       '/api/playground/documents',
       { schema: { querystring: z.object({ limit: z.coerce.number().int().min(1).max(48).default(16), query: z.string().max(200).optional() }) } },
       async (req) => {
-        const res = await ctx.backend(req.access!).searchDocuments({ pageSize: req.query.limit, query: req.query.query });
-        return res.results.map(summary);
+        const { limit, query } = req.query;
+        const backend = ctx.backend(req.access!);
+        // Document ids (#1169): one id comes first, then what the text search finds; several are the
+        // documents to test with, in the order typed.
+        const ids = typedDocumentIds(query ?? '')?.slice(0, limit);
+        const byId = ids ? (await backend.queryDocuments({ filter: { ids }, limit: ids.length })).results : [];
+        const found = (ids ?? []).flatMap((id) => byId.find((d) => d.id === id) ?? []);
+        if (ids && ids.length > 1) return found.map(summary);
+        const res = await backend.searchDocuments({ pageSize: limit, query });
+        return [...found, ...res.results.filter((d) => !found.some((f) => f.id === d.id))].slice(0, limit).map(summary);
       },
     );
 

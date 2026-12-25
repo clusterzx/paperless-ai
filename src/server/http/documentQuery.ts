@@ -93,6 +93,22 @@ export function parseDocumentFilter(p: DocumentFilterParams): DocumentFilter {
 
 export type { FileChecksums };
 
+/** Largest document id looked up from a typed number (the ids of Paperless-ngx are 32-bit integers). */
+const MAX_TYPED_ID = 2_147_483_647;
+
+/**
+ * The ids of a search that is nothing but document ids, "1234", "#1234" or "12, #34, 56", in the
+ * order typed; null for any other search (#1169).
+ */
+export function typedDocumentIds(query: string): number[] | null {
+  const parts = query.split(',').map((p) => p.trim());
+  // A comma at the end: the next id is still to be typed.
+  if (parts.length > 1 && !parts.at(-1)) parts.pop();
+  if (!parts.every((p) => /^#?\d{1,10}$/.test(p))) return null;
+  const ids = parts.map((p) => Number(p.replace('#', ''))).filter((n) => n > 0 && n <= MAX_TYPED_ID);
+  return ids.length ? [...new Set(ids)] : null;
+}
+
 /** The groups of the filter panel where a choice means "any of these", and the filter keys of each. */
 const ANY_OF: { group: 'tags' | 'correspondents' | 'documentTypes' | 'libraries'; keys: (keyof DocumentFilter)[] }[] = [
   { group: 'tags', keys: ['tagsAny'] },
