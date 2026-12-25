@@ -212,6 +212,7 @@ export function BackupSection({
         <div className="space-y-5">
           <Switch
             label={t('Back up on a schedule')}
+            description={t('A backup missed while Paperless-AI was off is made after the start.')}
             checked={b.enabled}
             locked={locked[path('enabled')]}
             onChange={(v) => set(path('enabled'), v)}

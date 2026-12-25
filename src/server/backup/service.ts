@@ -1,6 +1,7 @@
 /**
  * Scheduled and manual backups (#1076): one at a time, the newest `keep` files stay; a failure is
- * reported to the administrators (in the app, by e-mail when SMTP is set up) and to a webhook.
+ * reported to the administrators (in the app, by e-mail when SMTP is set up) and to a webhook. A
+ * scheduled backup missed while Paperless-AI was off is made up for after the start (#1172).
  */
 import { Cron } from 'croner';
 import type { AppConfig } from '../config/schema.js';
@@ -28,8 +29,24 @@ export function backupCron(b: AppConfig['backup']): string {
   return `${m} ${h} * * ${b.schedule === 'weekly' ? b.weekday : '*'}`;
 }
 
+/** A missed backup starts this long after the start of the server, when the rest has settled. */
+const CATCH_UP_DELAY_MS = 5 * 60_000;
+
+/** The first time of the schedule after `since` that has passed already, or null. */
+export function missedBackup(cron: string, since: Date, now = new Date()): Date | null {
+  const due = new Cron(cron, { paused: true }).nextRun(since);
+  return due && due < now ? due : null;
+}
+
+/** Which schedule is in use, and since when: what was due before is not missed. */
+interface KnownSchedule {
+  cron: string;
+  since: string;
+}
+
 export class BackupService {
   private cron: Cron | null = null;
+  private catchUp: { timer: NodeJS.Timeout; at: Date } | null = null;
   private running: Promise<BackupResult> | null = null;
   private progress: { done: number; total: number } | null = null;
   private stopped = true;
@@ -37,12 +54,18 @@ export class BackupService {
     if (JSON.stringify(next.backup) !== JSON.stringify(prev.backup)) this.schedule();
   };
 
-  constructor(private readonly ctx: AppContext) {}
+  constructor(
+    private readonly ctx: AppContext,
+    private readonly catchUpDelayMs = CATCH_UP_DELAY_MS,
+  ) {}
 
   start(): void {
     this.stopped = false;
     this.ctx.config.on('change', this.onChange);
+    // Before schedule(): it notes the schedule of now, the missed one may be of the settings before.
+    const missed = this.missed();
     this.schedule();
+    if (missed) this.scheduleCatchUp(missed);
   }
 
   stop(): void {
@@ -50,16 +73,62 @@ export class BackupService {
     this.ctx.config.off('change', this.onChange);
     this.cron?.stop();
     this.cron = null;
+    this.cancelCatchUp();
   }
 
   private schedule(): void {
     this.cron?.stop();
     this.cron = null;
+    if (this.stopped) return;
     const b = this.ctx.cfg.backup;
-    if (this.stopped || !b.enabled) return;
-    this.cron = new Cron(backupCron(b), { protect: true }, () => {
+    const kv = this.ctx.repos.kv;
+    if (!b.enabled) {
+      this.cancelCatchUp();
+      kv.delete('backup.schedule');
+      return;
+    }
+    const cron = backupCron(b);
+    if (kv.get<KnownSchedule>('backup.schedule')?.cron !== cron)
+      kv.set('backup.schedule', { cron, since: new Date().toISOString() } satisfies KnownSchedule);
+    this.cron = new Cron(cron, { protect: true }, () => {
       void this.run('schedule').catch(() => undefined);
     });
+  }
+
+  private get lastSuccess(): Date | null {
+    const at = this.ctx.repos.kv.get<{ at: string }>('backup.last')?.at;
+    return at ? new Date(at) : null;
+  }
+
+  /** The scheduled backup that was due since the last successful one (or since the schedule is in use). */
+  private missed(): Date | null {
+    const b = this.ctx.cfg.backup;
+    if (!b.enabled) return null;
+    // Not known yet on the first start with this version: then only a last backup tells.
+    const known = this.ctx.repos.kv.get<KnownSchedule>('backup.schedule');
+    const since = [this.lastSuccess, known ? new Date(known.since) : null].filter((d) => d !== null);
+    if (!since.length) return null;
+    return missedBackup(known?.cron ?? backupCron(b), new Date(Math.max(...since.map(Number))));
+  }
+
+  /** One backup a few minutes after the start, however many were missed; the schedule goes on as usual. */
+  private scheduleCatchUp(missed: Date): void {
+    const started = new Date();
+    const at = new Date(started.getTime() + this.catchUpDelayMs);
+    log.info(`The backup of ${missed.toISOString()} was missed: it is made at ${at.toISOString()}`);
+    const timer = setTimeout(() => {
+      this.catchUp = null;
+      // Made meanwhile, by hand or by the schedule: nothing to make up for.
+      if (this.running || (this.lastSuccess && this.lastSuccess >= started)) return;
+      void this.run('catch-up').catch(() => undefined);
+    }, this.catchUpDelayMs);
+    timer.unref();
+    this.catchUp = { timer, at };
+  }
+
+  private cancelCatchUp(): void {
+    if (this.catchUp) clearTimeout(this.catchUp.timer);
+    this.catchUp = null;
   }
 
   async status(): Promise<BackupStatusInfo> {
@@ -70,7 +139,7 @@ export class BackupService {
       location: backupLocation(dir, this.ctx.dataDir),
       running: Boolean(this.running),
       progress: this.progress,
-      nextRunAt: this.cron?.nextRun()?.toISOString() ?? null,
+      nextRunAt: this.nextRun()?.toISOString() ?? null,
       lastSuccess: this.ctx.repos.kv.get<BackupResult & { at: string }>('backup.last') ?? null,
       lastError: this.ctx.repos.kv.get<{ at: string; message: string }>('backup.error') ?? null,
       // With the reasons they stay for under the settings as they are now (#1121).
@@ -82,8 +151,14 @@ export class BackupService {
     };
   }
 
+  /** The next backup: of the schedule, or the one made up for if that is sooner. */
+  private nextRun(): Date | null {
+    const next = this.cron?.nextRun() ?? null;
+    return this.catchUp && (!next || this.catchUp.at < next) ? this.catchUp.at : next;
+  }
+
   /** Make a backup now; a second request while one runs is refused. */
-  run(trigger: 'schedule' | 'manual' | 'cli'): Promise<BackupResult> {
+  run(trigger: 'schedule' | 'catch-up' | 'manual' | 'cli'): Promise<BackupResult> {
     if (this.running) return Promise.reject(new BackupRunningError('A backup is already running'));
     this.running = this.doRun(trigger).finally(() => {
       this.running = null;

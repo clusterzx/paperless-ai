@@ -22,7 +22,7 @@ One file per backup, named `paperless-ai-backup-<date>-<time>.tar` (or `.tar.enc
 *Settings → Backup* (administrators):
 
 - **Back up now** makes a backup at once; the card shows the last one, the next one and the files in the folder. Each file has a download button, e.g. to keep a backup on your computer before an update, also without a mounted folder. Downloading needs a signed-in administrator (no API key) and is noted in the audit log.
-- **Back up on a schedule:** daily or weekly at a time (server time, `TZ`).
+- **Back up on a schedule:** daily or weekly at a time (server time, `TZ`). If Paperless-AI was off at that time, e.g. on a computer that is not always on, one backup is made 5 minutes after the next start, however many were missed; the schedule goes on as usual. A backup made by hand in between counts. It is tried once per start, and a failure is reported like any other.
 - **Folder:** default `data/backups/archive` inside the data volume. Better a folder on another disk or a mounted share, so a backup survives the loss of the data volume:
 
   ```yaml
