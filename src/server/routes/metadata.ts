@@ -318,6 +318,9 @@ export const metadataRoutes =
       inNavigation: z.boolean().default(false),
       libraryId: z.number().int().positive().nullable().optional(),
     });
+    // Only what is sent changes. Without the defaults of a new view: .partial() alone fills them in, so
+    // a rename took the view out of the sidebar and emptied its columns (#1171).
+    const viewPatch = viewBody.extend({ columns: viewBody.shape.columns.unwrap(), inNavigation: viewBody.shape.inNavigation.unwrap() }).partial();
     const ownView = (viewId: number, userId: number) => {
       const v = ctx.repos.savedViews.get(viewId);
       if (!v || v.user_id !== userId) throw notFound('View not found');
@@ -338,7 +341,7 @@ export const metadataRoutes =
       return viewDto(ctx.repos.savedViews.get(viewId)!, userId);
     });
 
-    app.patch('/api/saved-views/:id', { schema: { params: id, body: viewBody.partial() } }, async (req): Promise<SavedView> => {
+    app.patch('/api/saved-views/:id', { schema: { params: id, body: viewPatch } }, async (req): Promise<SavedView> => {
       const userId = userIdOf(req.access!) ?? -1;
       const v = ownView(req.params.id, userId);
       if (req.body.libraryId && req.body.libraryId !== v.library_id && !canRead(req.access!, req.body.libraryId)) throw notFound('Library not found');

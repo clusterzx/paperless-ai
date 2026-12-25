@@ -726,6 +726,59 @@ test('filters by any or all tags, adds a second correspondent, shows every filte
   await expect(chips.locator('span', { hasText: /^Verein$/ })).toBeVisible();
 });
 
+test('renames, hides and deletes a saved view (#1171)', async ({ page }) => {
+  await login(page);
+  await page.goto('/documents?view=table&q=Filtertest');
+  await expect(page.getByText('3 documents match')).toBeVisible();
+  page.once('dialog', (d) => void d.accept('Meine Filter'));
+  await page.getByRole('button', { name: 'Save view' }).click();
+  const sidebar = page.getByRole('navigation', { name: 'Main' });
+  const main = page.locator('main');
+  await expect(sidebar.getByRole('link', { name: 'Meine Filter' })).toBeVisible();
+
+  // Renamed in the sidebar: there and above the list.
+  await sidebar.getByRole('link', { name: 'Meine Filter' }).hover();
+  await sidebar.getByRole('button', { name: 'Edit the view Meine Filter' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit view' });
+  await dialog.getByLabel('Name').fill('Filterprobe');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(sidebar.getByRole('link', { name: 'Filterprobe' })).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Filterprobe', exact: true })).toBeVisible();
+  await expect(page.getByText('Meine Filter')).toHaveCount(0);
+
+  // Out of the sidebar, still above the list, from where it is deleted.
+  await main.getByRole('button', { name: 'Edit the view Filterprobe' }).click();
+  await dialog.getByRole('switch', { name: 'Show in the sidebar' }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(sidebar.getByRole('link', { name: 'Filterprobe' })).toHaveCount(0);
+  await main.getByRole('button', { name: 'Filterprobe', exact: true }).click();
+  await expect(page).toHaveURL(/q=Filtertest/);
+  await main.getByRole('button', { name: 'Edit the view Filterprobe' }).click();
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  const confirm = page.getByRole('dialog', { name: 'Delete the view “Filterprobe”?' });
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await confirm.getByRole('button', { name: 'Delete' }).click();
+  await expect(main.getByRole('button', { name: 'Filterprobe', exact: true })).toHaveCount(0);
+  await expect(page.getByText('3 documents match')).toBeVisible();
+});
+
+test('finds documents by their ids in the playground (#1169)', async ({ page }) => {
+  await login(page);
+  const list = (await (await page.request.get('/api/documents?q=Filtertest&sort=title')).json()) as { results: { id: number; title: string }[] };
+  const [drei, eins] = list.results;
+  await page.goto('/playground');
+  const search = page.getByRole('textbox', { name: 'Search documents' });
+  await search.fill(`${eins.id}, #${drei.id}`);
+  await expect(page.getByText(eins.title, { exact: true })).toBeVisible();
+  await expect(page.getByText(drei.title, { exact: true })).toBeVisible();
+  await expect(page.getByText('Filtertest zwei', { exact: true })).toHaveCount(0);
+  await search.fill(`#${eins.id}`);
+  await expect(page.getByText(drei.title, { exact: true })).toHaveCount(0);
+  await expect(page.getByText(eins.title, { exact: true })).toBeVisible();
+});
+
 test('folds the sidebar to its icons and keeps that', async ({ page }) => {
   await login(page);
   await page.goto('/documents');

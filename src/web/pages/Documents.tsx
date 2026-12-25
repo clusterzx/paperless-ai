@@ -89,6 +89,7 @@ import { t } from '../lib/i18n';
 import { clickSelect } from '../lib/rangeSelect';
 import { includedTags as includedTagsOf, nextTagFilter, tagModeOf, withTagMode, type TagMode } from '../lib/tagFilter';
 import { FilterChips } from '../components/filterChips';
+import { EditViewButton, SAVED_VIEWS_CHANGED, savedViewsChanged } from '../components/SavedViewEditor';
 
 const PAGE = 50;
 
@@ -1009,6 +1010,12 @@ export default function DocumentsPage() {
   });
 
   const views = useMemoAsync(() => get<SavedView[]>('/api/saved-views'), []);
+  // Saved here, or renamed and deleted in the sidebar.
+  const { reload: reloadViews } = views;
+  useEffect(() => {
+    window.addEventListener(SAVED_VIEWS_CHANGED, reloadViews);
+    return () => window.removeEventListener(SAVED_VIEWS_CHANGED, reloadViews);
+  }, [reloadViews]);
   const saveView = async () => {
     const name = window.prompt(t('Name of the view'));
     if (!name?.trim()) return;
@@ -1019,8 +1026,7 @@ export default function DocumentsPage() {
         inNavigation: true,
       });
       toast.success(t('View saved – it is in the navigation now'));
-      views.reload();
-      window.dispatchEvent(new Event('saved-views-changed'));
+      savedViewsChanged();
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -1117,14 +1123,19 @@ export default function DocumentsPage() {
       {views.data && views.data.length > 0 && (
         <div className="-mt-2 mb-4 flex flex-wrap gap-2">
           {views.data.map((v) => (
-            <button
+            <span
               key={v.id}
-              type="button"
-              className="rounded-full border border-border px-3 py-1 text-sm text-muted transition hover:border-accent hover:text-fg"
-              onClick={() => navigate(`/documents${searchFromState(v.filter)}`)}
+              className="inline-flex items-center rounded-full border border-border text-sm text-muted transition hover:border-accent hover:text-fg"
             >
-              {v.name}
-            </button>
+              <button
+                type="button"
+                className={cn('rounded-full py-1 pl-3', v.own ? 'pr-1.5' : 'pr-3')}
+                onClick={() => navigate(`/documents${searchFromState(v.filter)}`)}
+              >
+                {v.name}
+              </button>
+              <EditViewButton view={v} className="mr-1 rounded-full" />
+            </span>
           ))}
         </div>
       )}
@@ -1692,5 +1703,6 @@ function useMemoAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, nonce]);
-  return { data, reload: () => setNonce((n) => n + 1) };
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  return { data, reload };
 }

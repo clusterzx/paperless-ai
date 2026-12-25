@@ -197,6 +197,13 @@ describe('saved views', () => {
     expect(await get<SavedView[]>('/api/saved-views')).toHaveLength(1);
     await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { name: 'Renamed' } });
     expect((await get<SavedView[]>('/api/saved-views'))[0].name).toBe('Renamed');
+    // Only the name changed: it stays in the sidebar, with its filter and columns (#1171).
+    await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { columns: ['title', 'created'] } });
+    await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { name: 'Renamed again' } });
+    expect((await get<SavedView[]>('/api/saved-views'))[0]).toMatchObject({ name: 'Renamed again', inNavigation: true, columns: ['title', 'created'], filter: v.filter });
+    await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { inNavigation: false } });
+    expect((await get<SavedView[]>('/api/saved-views'))[0]).toMatchObject({ name: 'Renamed again', inNavigation: false });
+    expect((await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { name: ' ' } })).statusCode).toBe(400);
     expect((await h.inject({ method: 'DELETE', url: `/api/saved-views/${v.id}`, headers: { cookie } })).statusCode).toBe(200);
   });
 });
