@@ -50,8 +50,16 @@ describe('tokenize / queryTerms', () => {
     expect(queryTerms(many, 5)).toHaveLength(5);
   });
 
-  it('removes apostrophes', () => {
-    expect(queryTerms("O'Brien's policy")).toEqual(['obriens', 'policy']);
+  it('splits words at apostrophes like the FTS index', () => {
+    expect(queryTerms("O'Brien's policy")).toEqual(['brien', 'policy']);
+    expect(queryTerms("Facture d'électricité")).toEqual(['facture', 'électricité']);
+    expect(queryTerms('Avis d’imposition')).toEqual(['avis', 'imposition']);
+    expect(queryTerms("Qu'est-ce que l'assurance habitation")).toEqual(['est-ce', 'assurance', 'habitation']);
+    expect(queryTerms("Bolletta dell'acqua")).toEqual(['bolletta', 'dell', 'acqua']);
+  });
+
+  it('leaves no fragments of English contractions', () => {
+    expect(queryTerms("What's the rent we're paying? You've got it, we'll see, I'm sure")).toEqual(['rent', 'paying', 'got', 'see', 'sure']);
   });
 });
 
