@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { makePdf } from '../test/helpers/pdf.js';
 import { makeBarcodePdf } from '../test/helpers/barcodes.js';
 import { de as germanTexts } from '../src/web/i18n/de/index.js';
+import { fr as frenchTexts } from '../src/web/i18n/fr/index.js';
 
 /** Requests as the pages of the app send them: with the header the server wants for changes (CSRF, app.ts). */
 function appRequest(page: Page) {
@@ -1253,44 +1254,50 @@ test('makes a backup now and lists it under Settings → Backup', async ({ page 
   expect(download.suggestedFilename()).toBe(status.lastSuccess.file);
 });
 
-test('speaks German to a German browser and switches the language in the account menu', async ({ browser }) => {
-  const de = (text: string) => germanTexts[text] ?? text;
-  const greeting = (texts: string[]) => new RegExp(`^(${texts.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
-  const context = await browser.newContext({ locale: 'de-DE' });
-  await context.addInitScript(() => localStorage.setItem('pai-support-snoozed-until', String(Date.now() + 86_400_000)));
-  const page = await context.newPage();
-  await page.goto('/login');
-  await expect(page.locator('html')).toHaveAttribute('lang', 'de');
-  const home = page.getByRole('heading', {
-    level: 1,
-    name: greeting(['Good night', 'Good morning', 'Good afternoon', 'Good evening'].map(de)),
-  });
-  // As login(): the sign-in rate limit can answer "retry in N seconds" after the other tests.
-  for (let attempt = 0; attempt < 3 && page.url().endsWith('/login'); attempt++) {
-    await page.fill('#username', USER);
-    await page.fill('#password', PASSWORD);
-    await page.getByRole('button', { name: de('Sign in'), exact: true }).click();
-    const limited = page.getByRole('alert').filter({ hasText: /Rate limit exceeded/ });
-    await expect(home.or(limited)).toBeVisible();
-    if (await home.isVisible()) break;
-    const seconds = Number(/retry in (\d+)/.exec((await limited.textContent()) ?? '')?.[1] ?? 30);
-    await page.waitForTimeout((seconds + 1) * 1000);
-  }
-  await expect(home).toBeVisible();
-  expect(de('Sign in')).not.toBe('Sign in');
-  await expect(
-    page
-      .getByRole('navigation', { name: de('Main') })
-      .getByRole('link', { name: new RegExp(de('Documents')) })
-      .first(),
-  ).toBeVisible();
+for (const { name, locale, texts } of [
+  { name: 'German', locale: 'de-DE', texts: germanTexts },
+  { name: 'French', locale: 'fr-FR', texts: frenchTexts },
+]) {
+  test(`speaks ${name} to a ${name} browser and switches the language in the account menu`, async ({ browser }) => {
+    const own = (text: string) => texts[text] ?? text;
+    const greeting = (greetings: string[]) =>
+      new RegExp(`^(${greetings.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
+    const context = await browser.newContext({ locale });
+    await context.addInitScript(() => localStorage.setItem('pai-support-snoozed-until', String(Date.now() + 86_400_000)));
+    const page = await context.newPage();
+    await page.goto('/login');
+    await expect(page.locator('html')).toHaveAttribute('lang', locale.slice(0, 2));
+    const home = page.getByRole('heading', {
+      level: 1,
+      name: greeting(['Good night', 'Good morning', 'Good afternoon', 'Good evening'].map(own)),
+    });
+    // As login(): the sign-in rate limit can answer "retry in N seconds" after the other tests.
+    for (let attempt = 0; attempt < 3 && page.url().endsWith('/login'); attempt++) {
+      await page.fill('#username', USER);
+      await page.fill('#password', PASSWORD);
+      await page.getByRole('button', { name: own('Sign in'), exact: true }).click();
+      const limited = page.getByRole('alert').filter({ hasText: /Rate limit exceeded/ });
+      await expect(home.or(limited)).toBeVisible();
+      if (await home.isVisible()) break;
+      const seconds = Number(/retry in (\d+)/.exec((await limited.textContent()) ?? '')?.[1] ?? 30);
+      await page.waitForTimeout((seconds + 1) * 1000);
+    }
+    await expect(home).toBeVisible();
+    expect(own('Sign in')).not.toBe('Sign in');
+    await expect(
+      page
+        .getByRole('navigation', { name: own('Main') })
+        .getByRole('link', { name: new RegExp(own('Documents')) })
+        .first(),
+    ).toBeVisible();
 
-  // The account menu switches to English – kept in this browser.
-  await page.getByRole('button', { name: new RegExp(de('Account & appearance')) }).click();
-  await page.getByRole('radio', { name: 'English' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening|night)/ })).toBeVisible();
-  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-  await page.reload();
-  await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening|night)/ })).toBeVisible();
-  await context.close();
-});
+    // The account menu switches to English – kept in this browser.
+    await page.getByRole('button', { name: new RegExp(own('Account & appearance')) }).click();
+    await page.getByRole('radio', { name: 'English' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening|night)/ })).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening|night)/ })).toBeVisible();
+    await context.close();
+  });
+}

@@ -21,7 +21,7 @@ npm run build && npm start
 
 ## Translations
 
-The web interface is English and German. It follows the language of the browser; the account menu (bottom left → *Language*) switches it for this browser. Dates and numbers follow the language.
+The web interface is English, German and French. It follows the language of the browser; the account menu (bottom left → *Language*) switches it for this browser. Dates and numbers follow the language.
 
 Texts are translated with `t()` from `src/web/lib/i18n.tsx` – the English text is the key, so the code stays readable and a missing translation shows the English text:
 
@@ -31,9 +31,9 @@ toast.success(t('{n} document(s) stored', { n }));
 tr('Connected as {name}', { name: <strong>{user}</strong> })   // with elements
 ```
 
-The German texts are in `src/web/i18n/de/` (one file per part of the interface; `common.ts` holds the glossary). `npx tsx scripts/i18n-check.ts [files…]` lists texts without a translation or with other placeholders; `test/web/i18n.test.ts` checks the whole interface (and that the dictionary holds no unused texts). Pass literal texts to `t()` – the check finds them in the source. Messages from the server (errors, logs) stay English.
+The German texts are in `src/web/i18n/de/`, the French ones in `src/web/i18n/fr/` (one file per part of the interface; `common.ts` holds the glossary). `npx tsx scripts/i18n-check.ts [files…]` lists texts without a translation or with other placeholders; `test/web/i18n.test.ts` checks the whole interface (and that the dictionaries hold no unused texts). Pass literal texts to `t()` – the check finds them in the source. Messages from the server (errors, logs) stay English.
 
-A new language: a folder next to `de/` with the same files, an entry in `LANGUAGES` and in `detect()` in `i18n.tsx`.
+A new language: a folder next to `de/` with the same files, an entry in `LANGUAGES` and in `TRANSLATIONS` in `i18n.tsx`, and one in `scripts/i18n-check.ts` and `test/web/i18n.test.ts`.
 
 ## Contributing
 
