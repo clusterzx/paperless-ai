@@ -43,7 +43,7 @@ import { cn } from '../lib/format';
 import { lang, LANGUAGES, setLanguage, t } from '../lib/i18n';
 import { hasUnsavedChanges, useInterval, useLocalStorage } from '../lib/hooks';
 import { ACCENTS, clearUserData, useAccent, useContrast, useSession, useTheme, type ThemePref } from '../lib/session';
-import { Logo, Wordmark } from './Brand';
+import { IndependentNote, Logo, Wordmark } from './Brand';
 import { settingsTabs } from '../lib/settingsTabs';
 import { SupportModal, useSupportReminder } from './SupportReminder';
 import { CommandPalette, type Command } from './CommandPalette';
@@ -283,6 +283,7 @@ function UserMenu({
                 <LogOut className="size-4" /> {t('Sign out')}
               </button>
             </div>
+            <IndependentNote className="mt-1.5 border-t border-border px-2.5 pt-2.5 pb-1.5" />
           </div>
         </>
       )}

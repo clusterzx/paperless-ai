@@ -7,6 +7,9 @@
 
 **Paperless-AI** analyzes your documents and fills in title, tags, correspondent, document type, date and custom fields – and lets you **ask questions about your whole archive** in natural language, with answers that cite their sources. It works as an extension of [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) (2.x and 3.x) or **on its own** with the built-in archive.
 
+> [!NOTE]
+> **Independent project.** Paperless-AI is not affiliated with, endorsed by or maintained by the [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) project, and its built-in archive is not a version or successor of Paperless-ngx. Please send questions and bug reports about Paperless-AI [here](https://github.com/clusterzx/paperless-ai/issues), not to the Paperless-ngx team.
+
 AI providers: OpenAI, Anthropic (Claude), **Ollama (fully local)**, Azure OpenAI and every OpenAI-compatible API (DeepSeek, OpenRouter, LiteLLM, vLLM, LM Studio, Gemini, …).
 
 > 💡 “When did I sign my rental agreement?” · “What was the amount of the last electricity bill?” · “Which documents mention my health insurance?”

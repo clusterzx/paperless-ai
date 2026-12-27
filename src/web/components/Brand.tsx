@@ -1,4 +1,5 @@
 import { cn } from '../lib/format';
+import { t } from '../lib/i18n';
 
 /** The Paperless-AI logo. */
 export function Logo({ className }: { className?: string }) {
@@ -16,5 +17,14 @@ export function Wordmark({ className, version }: { className?: string; version?:
         )}
       </div>
     </div>
+  );
+}
+
+/** This is no project of Paperless-ngx: on the sign-in and setup pages and in the account menu. */
+export function IndependentNote({ className }: { className?: string }) {
+  return (
+    <p className={cn('text-xs text-muted', className)}>
+      {t('Paperless-AI is an independent project, not affiliated with Paperless-ngx.')}
+    </p>
   );
 }

@@ -1,5 +1,7 @@
 /** German texts – see src/web/lib/i18n.tsx. Key: the English text in the code. */
 const de: Record<string, string> = {
+  'Paperless-AI is an independent project, not affiliated with Paperless-ngx.':
+    'Paperless-AI ist ein unabhängiges Projekt und steht in keiner Verbindung zu Paperless-ngx.',
   'More information': 'Mehr Informationen',
   // lib/labels.ts
   stored: 'gespeichert',
