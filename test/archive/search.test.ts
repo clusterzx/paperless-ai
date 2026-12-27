@@ -56,6 +56,22 @@ describe('full text ranking of frequent terms', () => {
   });
 });
 
+describe('words with an apostrophe', () => {
+  it('are found with either apostrophe and with or without the short word before it', async () => {
+    const lib = local().ensureDefaultLibrary();
+    const bill = await add(lib, ["Facture d'électricité", 'Période de janvier à mars 2024', 'Montant total : 84,20 EUR']);
+    await add(lib, ['Facture de gaz', 'Période de janvier à mars 2024', 'Montant total : 51,70 EUR']);
+    const find = async (filter: { query?: string; notQuery?: string }) =>
+      (await local().queryDocuments(SYSTEM_SCOPE, { filter })).results.map((d) => d.id);
+    for (const query of ["Facture d'électricité", 'Facture d’électricité', 'Facture électricité']) {
+      expect(await find({ query })).toEqual([bill]);
+    }
+    expect(await find({ query: 'Facture', notQuery: "d'électricité" })).not.toContain(bill);
+    const { snippets } = await local().queryDocuments(SYSTEM_SCOPE, { filter: { query: "d'électricité" } });
+    expect(snippets![bill]).toContain('<mark>électricité</mark>');
+  });
+});
+
 describe('tag filters and counts', () => {
   it('give the same results whichever way the tag is looked up', async () => {
     const lib = local().ensureDefaultLibrary();
