@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import { ArrowLeft, ArrowRight, ShieldCheck, Sparkles, Wand2 } from 'lucide-react';
 import type { LoginTwoFactorRequired } from '@shared/api';
-import { Logo, Wordmark } from '../components/Brand';
+import { IndependentNote, Logo, Wordmark } from '../components/Brand';
 import { SsoButton } from '../components/singleSignOn';
 import { Alert, Button, Field, Input, useToast } from '../components/ui';
 import { ApiError, errorMessage, post } from '../lib/api';
@@ -96,6 +96,7 @@ export function AuthShell({
             {subtitle && <p className="mt-2 text-[15px] text-muted">{subtitle}</p>}
           </div>
           {children}
+          <IndependentNote className="mt-10" />
         </div>
       </main>
     </div>

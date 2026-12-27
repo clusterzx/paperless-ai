@@ -1267,6 +1267,8 @@ for (const { name, locale, texts } of [
     const page = await context.newPage();
     await page.goto('/login');
     await expect(page.locator('html')).toHaveAttribute('lang', locale.slice(0, 2));
+    const independent = own('Paperless-AI is an independent project, not affiliated with Paperless-ngx.');
+    await expect(page.getByText(independent)).toBeVisible();
     const home = page.getByRole('heading', {
       level: 1,
       name: greeting(['Good night', 'Good morning', 'Good afternoon', 'Good evening'].map(own)),
@@ -1293,6 +1295,7 @@ for (const { name, locale, texts } of [
 
     // The account menu switches to English – kept in this browser.
     await page.getByRole('button', { name: new RegExp(own('Account & appearance')) }).click();
+    await expect(page.getByText(independent)).toBeVisible();
     await page.getByRole('radio', { name: 'English' }).click();
     await expect(page.getByRole('heading', { level: 1, name: /^Good (morning|afternoon|evening|night)/ })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');

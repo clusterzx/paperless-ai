@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="237 236 781 781">
+  <style>g { fill: #6035ed } @media (prefers-color-scheme: dark) { g { fill: #8f7dff } }</style>
+  <!-- The logo for browser tabs: without the folded corner, which blurs at 16 px. -->
+  <g>
+    <path fill-rule="evenodd" d="
+      M341 246 H709 C870 246 998 375 998 551 C998 732 857 866 675 866 H485 C474 866 466 874 466 885 V972
+      C466 992 451 1007 432 1007 H294 C273 1007 257 991 257 970 V330 C257 284 294 246 341 246 Z
+      M470 372 C432 372 410 394 410 432 V772 H690 C780 772 850 690 850 572 C850 452 780 372 680 372 Z"/>
+    <path d="
+      M626 394 C662 515 683 536 804 572 C683 608 662 629 626 750 C590 629 569 608 448 572 C569 536 590 515 626 394 Z"/>
+  </g>
+</svg>

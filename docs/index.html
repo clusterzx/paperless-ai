@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Paperless-AI – your documents, organised and answerable</title>
   <meta name="description" content="Paperless-AI fills in titles, tags, correspondents, dates and custom fields, reads bad scans with local OCR and answers questions about your whole archive – as an extension of Paperless-ngx or on its own.">
-  <link rel="icon" href="favicon.ico">
+  <link rel="icon" href="favicon.ico" sizes="48x48">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
   <style>
     /* Geist and Geist Mono – the typefaces of the app (SIL Open Font License, fonts/OFL.txt). Served from here, no third party. */
@@ -170,6 +171,7 @@
 
     footer { margin-top: 96px; border-top: 1px solid var(--border); background: var(--sheet); }
     footer .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding-top: 28px; padding-bottom: 40px; color: var(--muted); font-size: 14px; }
+    footer .note { order: 3; flex-basis: 100%; }
     footer nav { display: flex; flex-wrap: wrap; gap: 6px 18px; }
     footer nav a { color: var(--muted); text-decoration: none; }
     footer nav a:hover { color: var(--text); }
@@ -181,7 +183,7 @@
 <body>
   <div class="top">
     <div class="wrap">
-      <a class="brand" href="#"><img src="logo.png" alt="" width="26" height="26">Paperless-AI <span class="ver">v4.5</span></a>
+      <a class="brand" href="#"><img src="logo.svg" alt="" width="26" height="26">Paperless-AI <span class="ver">v4.5</span></a>
       <nav aria-label="Page">
         <a class="opt" href="#modes">Modes</a>
         <a class="opt" href="#tour">Tour</a>
@@ -382,6 +384,7 @@
   <footer>
     <div class="wrap">
       <span>Paperless-AI · MIT license · a hobby project, provided as is</span>
+      <span class="note">Independent project, not affiliated with or endorsed by Paperless-ngx</span>
       <nav aria-label="Project">
         <a href="https://github.com/clusterzx/paperless-ai">GitHub</a>
         <a href="https://github.com/clusterzx/paperless-ai/releases">Releases</a>
