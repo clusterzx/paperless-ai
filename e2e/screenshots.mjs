@@ -5,10 +5,13 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 const errors = [];
 async function run(theme, viewport, suffix, pages) {
   const ctx = await browser.newContext({ viewport, colorScheme: theme });
+  await ctx.addInitScript(() => localStorage.setItem('pai-support-snoozed-until', String(Date.now() + 86_400_000)));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`${suffix}: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(`${suffix} console: ${m.text()}`));
   await page.goto(`${base}/login`);
+  await page.locator('#username').waitFor();
+  await page.waitForTimeout(500);
   await page.screenshot({ path: `${out}/login-${suffix}.png` });
   await page.fill('#username', 'admin');
   await page.fill('#password', 'demo1234');
@@ -24,8 +27,8 @@ async function run(theme, viewport, suffix, pages) {
 }
 const pages = [
   ['dashboard', '/'],
+  ['documents', '/documents?view=table'],
   ['ask', '/ask', async (p) => { await p.getByText('When did I sign my rental agreement?').click(); await p.waitForTimeout(2500); }],
-  ['chat', '/chat?doc=3', async (p) => { await p.getByText('Summarize this document.').click(); await p.waitForTimeout(2000); }],
   ['review', '/review?doc=1', async (p) => { await p.getByRole('button', { name: /Analyze with AI/ }).click(); await p.waitForTimeout(1500); }],
   ['playground', '/playground'],
   ['history', '/history'],
