@@ -4,12 +4,13 @@
  * moved afterwards, and the password is stored encrypted.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ImapFlow } from 'imapflow';
 import { createHarness, type Harness } from '../helpers/appHarness.js';
 import { makePdf } from '../helpers/pdf.js';
 import { FakeOfficeEngine, makeDocx } from '../helpers/office.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import sharp from 'sharp';
-import { isMailDecoration, type MailClient } from '../../src/server/archive/mail.js';
+import { imapClient, isMailDecoration, type MailClient } from '../../src/server/archive/mail.js';
 import type { MailAccountInfo } from '../../src/shared/api.js';
 
 interface FakeMessage {
@@ -142,6 +143,12 @@ function message(opts: {
   parts.push(`--${b}--`, '');
   return parts.join('\r\n');
 }
+
+it('installs an IMAP error listener before connecting', () => {
+  const client = imapClient({ host: 'example.test', port: 993, security: 'tls', username: 'test' });
+  expect(client).toBeInstanceOf(ImapFlow);
+  if (client instanceof ImapFlow) expect(client.listenerCount('error')).toBeGreaterThan(0);
+});
 
 let h: Harness;
 let imap: FakeImap;

@@ -108,8 +108,8 @@ export interface MailLogin {
 
 export type MailClientFactory = (account: MailLogin) => MailClient;
 
-export const imapClient: MailClientFactory = (a) =>
-  new ImapFlow({
+export const imapClient: MailClientFactory = (a) => {
+  const client = new ImapFlow({
     host: a.host,
     port: a.port,
     secure: a.security === 'tls',
@@ -117,7 +117,11 @@ export const imapClient: MailClientFactory = (a) =>
     auth: a.accessToken ? { user: a.username, accessToken: a.accessToken } : { user: a.username, pass: a.password ?? '' },
     logger: false,
     connectionTimeout: 30_000,
-  }) as unknown as MailClient;
+  });
+  // ImapFlow can emit errors outside the awaited commands.
+  client.on('error', (err) => log.warn({ err }, 'IMAP connection error'));
+  return client as unknown as MailClient;
+};
 
 const MAX_PER_RUN = 200;
 /** An access token is renewed when it ends within this time. */
