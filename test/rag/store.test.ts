@@ -49,6 +49,13 @@ describe('RagStore', () => {
     expect(chunk).toMatchObject({ documentId: 1, idx: 1, text: 'Payment due in March.', tags: ['Energy', 'Home'], chunkCount: 2 });
   });
 
+  it('finds words with an apostrophe', () => {
+    const [bill] = store.upsertDocument(meta(1, { title: "Facture d'électricité" }), ['Montant total : 84 EUR']);
+    const [policy] = store.upsertDocument(meta(2, { title: 'Policy' }), ['Insured person: Mary O’Brien']);
+    for (const q of ["d'électricité", 'd’électricité', 'électricité']) expect(search(q).map((h) => h.id)).toEqual([bill]);
+    for (const q of ["O'Brien", "O’Brien's"]) expect(search(q).map((h) => h.id)).toEqual([policy]);
+  });
+
   it('re-indexing replaces chunks and FTS rows (contentless delete)', () => {
     const old = store.upsertDocument(meta(1), ['old content about bananas']);
     expect(search('bananas')).toHaveLength(1);

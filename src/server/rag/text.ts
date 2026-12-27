@@ -23,7 +23,7 @@ nur ob oder ohne sehr sein seine seinem seinen seiner seines selbst sich sie ihn
 soll sollte sondern sonst über um und uns unsere unserem unseren unser unseres unter viel vom von vor während war waren warst was
 weg weil weiter welche welchem welchen welcher welches wenn werde werden wie wieder will wir wird wirst wo wollen wollte würde würden
 zu zum zur zwar zwischen wann welcher wieviel wie viel viele bitte zeige zeig finde gib nenne liste habe hatte wurde wurden gibt
-le la les un une des du de et est en au aux ce ces dans pour pas par sur qui que quoi avec son sa ses mon ma mes il elle nous vous ils
+le la les un une des du de et est en au aux ce ces dans pour pas par sur qui que qu quoi avec son sa ses mon ma mes il elle nous vous ils
 el los las una unos unas del al y o en por para con su sus es son que como
 il lo gli una uno di da in con su per tra fra che è sono
 de het een en van ik je hij zij wij jullie zij is zijn was op aan met voor`
@@ -42,18 +42,15 @@ function trimTrailingMarks(t: string): string {
   return end === t.length ? t : t.slice(0, end);
 }
 
-/** Meaningful search terms of a question (stop words removed, de-duplicated). */
+/**
+ * Meaningful search terms of a question (stop words removed, de-duplicated). Words are split at
+ * apostrophes like in the FTS index: "d'électricité" → "électricité", "O'Brien's" → "brien".
+ */
 export function queryTerms(text: string, max = 24): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of tokenize(text)) {
-    const t = raw.replace(/['’]/g, '');
-    if (t.length < 2 || STOPWORDS.has(t) || seen.has(t)) continue;
-    seen.add(t);
-    out.push(t);
-    if (out.length >= max) break;
-  }
-  return out;
+  const terms = tokenize(text)
+    .flatMap((raw) => raw.replace(/['’](?:ll|re|ve)$/, '').split(/['’]/))
+    .filter((t) => t.length >= 2 && !STOPWORDS.has(t));
+  return [...new Set(terms)].slice(0, max);
 }
 
 // Inflection endings (German/English) removed before prefix search, longest first.
