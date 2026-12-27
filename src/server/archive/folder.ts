@@ -274,7 +274,11 @@ export class FolderWatcher {
     const parts = rel.split(path.sep).slice(0, -1);
     const hints: IngestHints = {
       ...folder.hints,
-      channelRef: `${path.resolve(file)}|${st.size}|${Math.round(st.mtimeMs)}`,
+      // The file, not its content: a file that stays (the folder is not writable) is stored once. A
+      // copy put in again gets a new change time (ctime) even when it keeps size and modification
+      // time, so it is stored again when its document was deleted (#1163); while that document is
+      // there, the check by content answers "duplicate".
+      channelRef: `${path.resolve(file)}|${st.size}|${Math.round(st.mtimeMs)}|${Math.round(st.ctimeMs)}`,
       // For workflow conditions ("folder contains …").
       context: { ...folder.hints.context, folder: path.dirname(path.resolve(file)) },
     };

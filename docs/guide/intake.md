@@ -64,7 +64,7 @@ Address `https://paperless-ai.example.com/dav/inbox/`, any user name, an API key
 
 ## Watch folders
 
-Files put into a watch folder – by a scanner, an SMB/FTP share or by hand – are stored once they stopped changing (two looks, every 10 seconds by default), then deleted or moved to `.done/<date>/`. Refused files go to `.failed/` with a `.error.txt` next to them. Hidden files, `*.tmp`, `*.part` and `~$…` are ignored.
+Files put into a watch folder (by a scanner, an SMB/FTP share or by hand) are stored once they stopped changing (two looks, every 10 seconds by default), then deleted or moved to `.done/<date>/`. Refused files go to `.failed/` with a `.error.txt` next to them. Hidden files, `*.tmp`, `*.part` and `~$…` are ignored. A file that cannot be removed (the folder is not writable) is stored once. The same file put in again is stored again when its document was deleted, and answered as a duplicate while the document is there.
 
 - **Main folder:** *Settings → Archive & connection → Watch folder* (or `PAPERLESS_AI_CONSUME_DIR`), with its *Library* and what *Subfolders* mean: tags (`Taxes/scan.pdf` → tag “Taxes”), the library (`Family/Taxes/scan.pdf` → library “Family”, tag “Taxes”) or nothing.
 - **Folders of a library:** *Libraries → library → Watch folders* (administrators add them – they are paths on the server). They store into their library only; a folder inside another watch folder belongs to the inner one.

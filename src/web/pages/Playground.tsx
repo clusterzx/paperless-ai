@@ -323,7 +323,8 @@ export default function PlaygroundPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Input
                 className="h-8 w-full py-1 text-xs sm:w-48"
-                placeholder={t('Search…')}
+                placeholder={t('Text, or #12, #34…')}
+                title={t('Words of title and text, or document ids: 12 or #12, 34, 56')}
                 aria-label={t('Search documents')}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}

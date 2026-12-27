@@ -45,11 +45,25 @@ describe('document list', () => {
     expect((await h.inject({ method: 'GET', url: '/api/documents?tags=abc', headers: { cookie } })).statusCode).toBe(400);
   });
 
-  it('counts facets within the filter', async () => {
-    const f = await get<{ total: number; tags: { id: number; count: number }[] }>(`/api/documents/facets?tags=${tags.energy}`);
-    expect(f.total).toBe(2);
-    expect(f.tags.find((t) => t.id === tags.invoice)?.count).toBe(2);
-    expect(f.tags.find((t) => t.id === tags.insurance)).toBeUndefined();
+  it('counts facets within the filter, a group chosen as "any of these" without its own choice (#1165)', async () => {
+    type Facets = { total: number; tags: { id: number; count: number }[]; correspondents: { id: number; count: number }[] };
+    const tagCount = (f: Facets, id: number) => f.tags.find((t) => t.id === id)?.count;
+    // Tags chosen as "any of these": Insurance keeps its count and can be added.
+    const any = await get<Facets>(`/api/documents/facets?tags=${tags.energy}`);
+    expect(any.total).toBe(2);
+    expect([tagCount(any, tags.energy), tagCount(any, tags.invoice), tagCount(any, tags.insurance)]).toEqual([2, 2, 1]);
+    // The other groups count within the choice.
+    expect(any.correspondents).toEqual([{ id: h.paperless.correspondentByName('Stadtwerke')!.id, count: 2 }]);
+    // "All of these": within the choice, which shows what narrows it down further.
+    const all = await get<Facets>(`/api/documents/facets?tagsAll=${tags.energy}`);
+    expect(all.total).toBe(2);
+    expect([tagCount(all, tags.energy), tagCount(all, tags.invoice), tagCount(all, tags.insurance)]).toEqual([2, 2, undefined]);
+    // A correspondent chosen: the tags count within its documents, the correspondents without it.
+    const stadtwerke = h.paperless.correspondentByName('Stadtwerke')!.id;
+    const corr = await get<Facets>(`/api/documents/facets?correspondent=${stadtwerke}&tags=${tags.insurance}`);
+    expect(corr.total).toBe(0);
+    expect(tagCount(corr, tags.invoice)).toBe(2);
+    expect(corr.correspondents).toEqual([]);
   });
 });
 
@@ -183,6 +197,13 @@ describe('saved views', () => {
     expect(await get<SavedView[]>('/api/saved-views')).toHaveLength(1);
     await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { name: 'Renamed' } });
     expect((await get<SavedView[]>('/api/saved-views'))[0].name).toBe('Renamed');
+    // Only the name changed: it stays in the sidebar, with its filter and columns (#1171).
+    await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { columns: ['title', 'created'] } });
+    await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { name: 'Renamed again' } });
+    expect((await get<SavedView[]>('/api/saved-views'))[0]).toMatchObject({ name: 'Renamed again', inNavigation: true, columns: ['title', 'created'], filter: v.filter });
+    await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { inNavigation: false } });
+    expect((await get<SavedView[]>('/api/saved-views'))[0]).toMatchObject({ name: 'Renamed again', inNavigation: false });
+    expect((await h.inject({ method: 'PATCH', url: `/api/saved-views/${v.id}`, headers: { cookie }, payload: { name: ' ' } })).statusCode).toBe(400);
     expect((await h.inject({ method: 'DELETE', url: `/api/saved-views/${v.id}`, headers: { cookie } })).statusCode).toBe(200);
   });
 });

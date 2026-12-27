@@ -47,6 +47,7 @@ import { Logo, Wordmark } from './Brand';
 import { settingsTabs } from '../lib/settingsTabs';
 import { SupportModal, useSupportReminder } from './SupportReminder';
 import { CommandPalette, type Command } from './CommandPalette';
+import { EditViewButton, SAVED_VIEWS_CHANGED } from './SavedViewEditor';
 import { Avatar, rovingKeyDown, Switch, useConfirm, useDialog, useToast } from './ui';
 import { useUploads } from '../lib/uploads';
 
@@ -428,8 +429,8 @@ export function Layout({ children }: { children: ReactNode }) {
         () => setViews([]),
       );
     void load();
-    window.addEventListener('saved-views-changed', load);
-    return () => window.removeEventListener('saved-views-changed', load);
+    window.addEventListener(SAVED_VIEWS_CHANGED, load);
+    return () => window.removeEventListener(SAVED_VIEWS_CHANGED, load);
   }, [session?.user, session?.archive]);
   /** Members do not see the administration (settings, prompts, logs). */
   const admin = session?.user?.role === 'admin';
@@ -671,7 +672,18 @@ export function Layout({ children }: { children: ReactNode }) {
         {views.length > 0 && (
           <>
             {heading(t('Views'), rail)}
-            {views.map((v) => renderItem({ href: `/documents${searchFromState(v.filter)}`, label: v.name, icon: <Bookmark /> }, rail))}
+            {views.map((v) => (
+              <div key={v.id} className={cn('group/view relative', !rail && v.own && '[&>a]:pr-9')}>
+                {renderItem({ href: `/documents${searchFromState(v.filter)}`, label: v.name, icon: <Bookmark /> }, rail)}
+                {/* Rename and delete (#1171): on hover or focus, always on touch screens. */}
+                {!rail && (
+                  <EditViewButton
+                    view={v}
+                    className="absolute top-1/2 right-1.5 -translate-y-1/2 opacity-0 group-focus-within/view:opacity-100 group-hover/view:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                  />
+                )}
+              </div>
+            ))}
           </>
         )}
         {automation.some((n) => !n.hidden) && heading(t('AI & automation'), rail)}

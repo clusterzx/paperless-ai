@@ -352,6 +352,9 @@ const fr: Record<string, string> = {
     'Notez les prompts après un test et gardez les bons, par usage et par modèle.',
   'best: {model}': 'le meilleur : {model}',
   Load: 'Charger',
+  'Text, or #12, #34…': 'Texte, ou #12, #34…',
+  'Words of title and text, or document ids: 12 or #12, 34, 56':
+    'Mots du titre et du texte, ou identifiants de documents : 12 ou #12, 34, 56',
   'Select the documents to test with': 'Sélectionnez les documents du test',
   'Search…': 'Rechercher…',
   'Search documents': 'Rechercher des documents',

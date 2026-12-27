@@ -17,6 +17,8 @@ const de: Record<string, string> = {
   encrypted: 'verschlüsselt',
   'Schedule and storage': 'Zeitplan und Ablage',
   'Back up on a schedule': 'Nach Zeitplan sichern',
+  'A backup missed while Paperless-AI was off is made after the start.':
+    'Eine verpasste Sicherung, weil Paperless-AI aus war, wird nach dem Start nachgeholt.',
   'How often': 'Wie oft',
   Daily: 'Täglich',
   Weekly: 'Wöchentlich',
