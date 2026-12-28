@@ -210,8 +210,12 @@ export class BackupService {
       return result;
     } catch (err) {
       const message = describeError(err);
-      this.ctx.repos.kv.set('backup.error', { at: new Date().toISOString(), message });
       log.error(`Backup failed: ${message}`);
+      try {
+        this.ctx.repos.kv.set('backup.error', { at: new Date().toISOString(), message });
+      } catch (e) {
+        log.warn(`Could not record the backup error: ${describeError(e)}`);
+      }
       await this.notify('Backup failed', message, 'backup.failed').catch((e: unknown) => log.warn(`Could not report the failed backup: ${describeError(e)}`));
       throw err;
     }
@@ -219,10 +223,27 @@ export class BackupService {
 
   /** Tell the administrators: in the app, by e-mail (SMTP), and the webhook of the settings. */
   private async notify(title: string, message: string, event: 'backup.failed' | 'backup.damaged'): Promise<void> {
-    const admins = this.ctx.repos.users.list().filter((u) => u.role === 'admin' && !u.disabled_at);
-    for (const a of admins) this.ctx.repos.notifications.add(a.id, { title, body: message, link: '/settings?tab=backup' });
+    let admins: ReturnType<AppContext['repos']['users']['list']> = [];
+    try {
+      admins = this.ctx.repos.users.list().filter((u) => u.role === 'admin' && !u.disabled_at);
+    } catch (err) {
+      log.warn(`Could not list administrators to report "${title}": ${describeError(err)}`);
+    }
+    for (const a of admins) {
+      try {
+        this.ctx.repos.notifications.add(a.id, { title, body: message, link: '/settings?tab=backup' });
+      } catch (err) {
+        log.warn(`Could not store notification for user #${a.id}: ${describeError(err)}`);
+      }
+    }
     const to = admins.map((a) => a.email).filter((e): e is string => Boolean(e));
-    if (to.length && smtpConfigured(this.ctx)) await sendMail(this.ctx, to, `Paperless-AI: ${title}`, `${title}:\n\n${message}`);
+    if (to.length && smtpConfigured(this.ctx)) {
+      try {
+        await sendMail(this.ctx, to, `Paperless-AI: ${title}`, `${title}:\n\n${message}`);
+      } catch (err) {
+        log.warn(`Could not e-mail administrators about "${title}": ${describeError(err)}`);
+      }
+    }
     const url = this.ctx.cfg.backup.webhookUrl;
     if (url) {
       const body = JSON.stringify({ event, at: new Date().toISOString(), message });
