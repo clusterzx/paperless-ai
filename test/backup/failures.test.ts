@@ -11,7 +11,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import { checkDatabase, createBackup, listBackups } from '../../src/server/backup/backup.js';
-import { applyPendingRestore, pendingRestore, reportRestore, RestoreFailedError, stageRestore } from '../../src/server/backup/restore.js';
+import {
+  applyPendingRestore,
+  pendingRestore,
+  reportRestore,
+  RestoreFailedError,
+  stageRestore,
+} from '../../src/server/backup/restore.js';
 import { BackupService } from '../../src/server/backup/service.js';
 import { TarWriter } from '../../src/server/backup/tar.js';
 import { AppContext } from '../../src/server/context.js';
@@ -357,7 +363,12 @@ describe('a backup folder with backups of another state (#1193)', () => {
     expect(new Set(made.map((m) => m.file)).size).toBe(2);
     expect(fs.readdirSync(dir).sort()).toEqual(made.map((m) => m.file).sort());
     for (const m of made) {
-      const staged = await stageRestore({ dataDir: makeTempDir(), file: path.join(dir, m.file), version: a.ctx.version, env: {} });
+      const staged = await stageRestore({
+        dataDir: makeTempDir(),
+        file: path.join(dir, m.file),
+        version: a.ctx.version,
+        env: {},
+      });
       expect(staged.manifest.documents).toBe(m.documents);
     }
   }, 30_000);

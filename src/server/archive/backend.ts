@@ -38,9 +38,10 @@ import {
   type MetadataUpdate,
 } from '../backend/types.js';
 import { cleanName, normalizeName } from '../backend/metadata.js';
-import { ftsHighlight, ftsMatch } from './ftsQuery.js';
+import { ftsHighlight, ftsMatch, ftsWhere } from './ftsQuery.js';
 import { BlobStore } from './blobs.js';
 import { resetFts } from './schema.js';
+import { addWords } from './words.js';
 import { displayValue, fromColumns, parseOptions, toColumns, type FieldColumns } from './fields.js';
 import { customFieldSql } from './customFieldSql.js';
 import { selectOptionObjects } from '../paperless/selectOptions.js';
@@ -578,11 +579,11 @@ export class LocalBackend implements DocumentBackend {
       params.push(...c.params);
     }
     const words = [f.query, f.partQuery].filter(Boolean).join(' ');
-    const match = words ? ftsMatch(words) : null;
+    const match = words ? ftsWhere('d.id', words) : null;
     if (words && !match) conds.push('0');
     if (match) {
-      conds.push('d.id IN (SELECT rowid FROM lib_fts WHERE lib_fts MATCH ?)');
-      params.push(match);
+      conds.push(match.sql);
+      params.push(...match.params);
     }
     // Search syntax: words in one column (all of them), words that leave documents out (any of them).
     for (const [q, column] of [
@@ -590,11 +591,11 @@ export class LocalBackend implements DocumentBackend {
       [f.contentQuery, 'body'],
     ] as const) {
       if (!q) continue;
-      const m = ftsMatch(q, { column });
+      const m = ftsWhere('d.id', q, column);
       if (!m) conds.push('0');
       else {
-        conds.push('d.id IN (SELECT rowid FROM lib_fts WHERE lib_fts MATCH ?)');
-        params.push(m);
+        conds.push(m.sql);
+        params.push(...m.params);
       }
     }
     for (const [q, column] of [
@@ -652,48 +653,7 @@ export class LocalBackend implements DocumentBackend {
     let rows: DocRow[];
     let nextCursor: string | null = null;
     if (relevance) {
-      const match = ftsMatch(q.filter.query!);
-      // The full text condition is the outer loop itself. CROSS JOIN keeps it there: looked up from
-      // the documents instead, the whole search would run again for each of them.
-      const rest = this.whereOf(scope, { ...q.filter, query: undefined });
-      const from = `FROM lib_fts CROSS JOIN lib_documents d ON d.id = lib_fts.rowid WHERE lib_fts MATCH ? AND ${rest.sql}`;
-      // Rank only the best candidates: bm25 over a stop-word-like term that matches most of the
-      // archive costs ~0.7 µs per match. Above `rankCandidates` matches (of the search and all its
-      // filters, #1185) the newest ones are ranked, the others follow after them, newest first.
-      const ranked = (bound: number, offset: number, n: number) =>
-        this.reader.all<DocRow>(
-          `SELECT d.* ${from} AND lib_fts.rowid >= ? ORDER BY bm25(lib_fts, 3.0, 1.0, 2.0), d.id LIMIT ? OFFSET ?`,
-          [match, ...rest.params, bound, n, offset],
-        );
-      const older = (bound: number, offset: number, n: number) =>
-        this.reader.all<DocRow>(
-          `SELECT d.* ${from} AND lib_fts.rowid < ? ORDER BY lib_fts.rowid DESC LIMIT ? OFFSET ?`,
-          [match, ...rest.params, bound, n, offset],
-        );
-      // Cursor of relevance pages: `o:<offset>:<bound>`, `a:<offset>:<bound>` among those after the
-      // ranked ones. The bound is chosen on the first page: all pages use the same ranking.
-      const [phase, cursorOffset, cursorBound] = /^[oa]:/.test(q.cursor ?? '') ? q.cursor!.split(':') : [];
-      let offset = phase ? Number(cursorOffset) || 0 : ((q.page ?? 1) - 1) * limit;
-      const bound = !match
-        ? 0
-        : phase
-          ? Number(cursorBound) || 0
-          : ((
-              await this.reader.get<{ id: number }>(
-                `SELECT d.id ${from} ORDER BY lib_fts.rowid DESC LIMIT 1 OFFSET ?`,
-                [match, ...rest.params, this.rankCandidates - 1],
-              )
-            )?.id ?? 0);
-      rows = match && phase !== 'a' ? await ranked(bound, offset, limit + 1) : [];
-      const best = rows.length;
-      if (match && bound > 0 && best <= limit) {
-        if (phase !== 'a') offset = Math.max(0, offset - this.rankCandidates);
-        rows = [...rows, ...(await older(bound, offset, limit + 1 - best))];
-      }
-      if (rows.length > limit) {
-        rows = rows.slice(0, limit);
-        nextCursor = best > limit ? `o:${offset + limit}:${bound}` : `a:${offset + limit - best}:${bound}`;
-      }
+      ({ rows, nextCursor } = await this.byRelevance(scope, q, limit));
     } else {
       const key = SORT_KEYS[sort === 'relevance' ? '-created' : sort];
       const conds = [w.sql];
@@ -728,6 +688,83 @@ export class LocalBackend implements DocumentBackend {
         )
       : undefined;
     return { results, nextCursor, count, snippets };
+  }
+
+  /**
+   * The matches of a search, best first, in four parts one after the other:
+   *   1. every word is in the title, as a word or inside one; whole words first, then the newest
+   *   2. every word is in the document as a word: by bm25
+   *   3. of more of these than `rankCandidates`, the older ones, newest first (bm25 costs ~0.7 µs
+   *      per match, for a word that is in most of the archive too much)
+   *   4. a word is only inside another one: newest first. bm25 would put these first, because a
+   *      long word is rare.
+   * Every match is in one of them, whatever the filters are (#1185). The cursor is
+   * `r:<part>:<offset>:<bound>`; the bound between 2 and 3 is chosen once, so all pages agree.
+   */
+  private async byRelevance(scope: AccessScope, q: DocumentQuery, limit: number): Promise<{ rows: DocRow[]; nextCursor: string | null }> {
+    const query = q.filter.query!;
+    const match = ftsMatch(query);
+    const any = ftsWhere('d.id', query);
+    const inTitle = ftsWhere('d.id', query, 'title');
+    if (!match || !any || !inTitle) return { rows: [], nextCursor: null };
+    const rest = this.whereOf(scope, { ...q.filter, query: undefined });
+    const titles = (
+      await this.reader.all<{ id: number }>(
+        `SELECT d.id FROM lib_documents d WHERE ${rest.sql} AND ${inTitle.sql}
+         ORDER BY d.id IN (SELECT rowid FROM lib_fts WHERE lib_fts MATCH ?) DESC, d.id DESC`,
+        [...rest.params, ...inTitle.params, ftsMatch(query, { column: 'title' })],
+      )
+    ).map((r) => r.id);
+    const others = `${rest.sql} AND d.id NOT ${IN_IDS}`;
+    // The full text condition is the outer loop itself. CROSS JOIN keeps it there: looked up from
+    // the documents instead, the whole search would run again for each of them.
+    const words = `FROM lib_fts CROSS JOIN lib_documents d ON d.id = lib_fts.rowid WHERE lib_fts MATCH ? AND ${others}`;
+    const wordParams = [match, ...rest.params, json(titles)];
+    const parts = `FROM lib_documents d WHERE ${others} AND ${any.sql} AND d.id NOT IN (SELECT rowid FROM lib_fts WHERE lib_fts MATCH ?)`;
+    const partParams = [...rest.params, json(titles), ...any.params, match];
+
+    const cursor = /^r:([0-3]):(\d+):(\d*)$/.exec(q.cursor ?? '');
+    let bound = cursor?.[3] ? Number(cursor[3]) : null;
+    const boundary = async () =>
+      (bound ??=
+        (
+          await this.reader.get<{ id: number }>(`SELECT d.id ${words} ORDER BY lib_fts.rowid DESC LIMIT 1 OFFSET ?`, [
+            ...wordParams,
+            this.rankCandidates - 1,
+          ])
+        )?.id ?? 0);
+    const from = (sql: string, params: unknown[], order: string) => ({
+      rows: (offset: number, n: number) => this.reader.all<DocRow>(`SELECT d.* ${sql} ORDER BY ${order} LIMIT ? OFFSET ?`, [...params, n, offset]),
+      size: async () => (await this.reader.get<{ c: number }>(`SELECT COUNT(*) AS c ${sql}`, params))?.c ?? 0,
+    });
+    const sections = [
+      () => ({
+        rows: async (offset: number, n: number) => {
+          const ids = titles.slice(offset, offset + n);
+          const found = await this.reader.all<DocRow>(`SELECT d.* FROM lib_documents d WHERE d.id ${IN_IDS}`, [json(ids)]);
+          const byId = new Map(found.map((r) => [r.id, r]));
+          return ids.map((id) => byId.get(id)).filter((r) => r !== undefined);
+        },
+        size: async () => titles.length,
+      }),
+      async () => from(`${words} AND lib_fts.rowid >= ?`, [...wordParams, await boundary()], 'bm25(lib_fts, 3.0, 1.0, 2.0), d.id'),
+      async () => ((await boundary()) > 0 ? from(`${words} AND lib_fts.rowid < ?`, [...wordParams, await boundary()], 'lib_fts.rowid DESC') : null),
+      () => (any.parts ? from(parts, partParams, 'd.id DESC') : null),
+    ];
+
+    const rows: DocRow[] = [];
+    let offset = cursor ? Number(cursor[2]) : ((q.page ?? 1) - 1) * limit;
+    for (let i = cursor ? Number(cursor[1]) : 0; i < sections.length; i++) {
+      const section = await sections[i]();
+      if (!section) continue;
+      const missing = limit - rows.length;
+      // One more than needed: whether there is a next page, and where it begins.
+      const found = await section.rows(offset, missing + 1);
+      rows.push(...found.slice(0, missing));
+      if (found.length > missing) return { rows, nextCursor: `r:${i}:${offset + missing}:${bound ?? ''}` };
+      offset = found.length || !offset ? 0 : Math.max(0, offset - (await section.size()));
+    }
+    return { rows, nextCursor: null };
   }
 
   /** Short passages around the first match, with <mark> highlights (the FTS table keeps no text). */
@@ -891,6 +928,7 @@ export class LocalBackend implements DocumentBackend {
     this.db
       .prepare('INSERT INTO lib_fts (rowid, title, body, meta) VALUES (?, ?, ?, ?)')
       .run(id, r.title, text.slice(0, 2_000_000), meta);
+    addWords(this.db, `${r.title}\n${text.slice(0, 2_000_000)}\n${meta}`);
   }
 
   /** Append a change log entry. */

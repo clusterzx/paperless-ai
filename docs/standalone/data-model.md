@@ -214,6 +214,10 @@ CREATE VIRTUAL TABLE lib_fts USING fts5(
   tokenize = 'unicode61 remove_diacritics 2',
   prefix = '3 4'
 );
+
+-- Every longer word of lib_fts once, to find parts of words; lib_fts_terms shows the words of lib_fts.
+CREATE TABLE lib_words (word TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE VIRTUAL TABLE lib_fts_terms USING fts5vocab(lib_fts, 'row');
 ```
 
 ### 3.4 Metadata

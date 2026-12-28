@@ -10,6 +10,7 @@ import type { KvRepo } from '../db/repos.js';
 import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
 import { checkCounters, rebuildCounters } from './counters.js';
+import { addWords, MISSING_WORDS, removeWords, UNUSED_WORDS } from './words.js';
 
 const log = logger.child({ module: 'archive' });
 
@@ -136,6 +137,24 @@ export class ArchiveMaintenance {
       log.warn(`${report.countersRepaired} document counters differed from a recount - rebuilt`);
       rebuildCounters(this.db);
     }
+    await this.tidyWords();
+  }
+
+  /** The list of words of the search: those of deleted documents go, missing ones are added. */
+  async tidyWords(): Promise<number> {
+    const read = async (sql: string) => (await this.backend.reader.all<{ word: string }>(sql)).map((r) => r.word);
+    const missing = await read(MISSING_WORDS);
+    for (let i = 0; i < missing.length; i += 500) {
+      addWords(this.db, missing.slice(i, i + 500).join(' '));
+      await new Promise((r) => setImmediate(r));
+    }
+    const unused = await read(UNUSED_WORDS);
+    let removed = 0;
+    for (let i = 0; i < unused.length; i += 500) {
+      removed += removeWords(this.db, unused.slice(i, i + 500));
+      await new Promise((r) => setImmediate(r));
+    }
+    return removed;
   }
 
   /** Documents longer in the trash than their library keeps them. */

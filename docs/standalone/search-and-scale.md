@@ -99,9 +99,13 @@ Two indexes with different jobs:
   that starts with it (0.7 s for "post*" in the fixture, < 50 ms with the index; +46 % FTS size).
 * Companion mode: the document list search stays on the Paperless-ngx search API
   (`searchDocuments`), as today. Ask your archive uses `rag_fts`.
-* German compound words ("Krankenversicherungsbeitrag") are covered by prefix search and the
-  existing stemmer. A trigram index (FTS5 `trigram` tokenizer, ~3× larger) is an option for real
-  substring search, and is decided after testing with real archives.
+* German compound words ("Stromrechnung") are found by a part of them with a list of all longer words
+  of the index (`lib_words`, `archive/words.ts`): the words with the part are looked up in the list,
+  then each of them in the index. Joined by OR in one condition they were far too slow (16,000 words
+  in 100,000 documents: 16 s, one by one 0.3 s). The list is ~2 % of the database; a trigram index
+  would be ~3x as large as the full text index. With 50,000 documents and 242,000 words the list of
+  results for "rechnung" takes 44 ms (29 ms without parts), the filling at the update 0.6 s.
+* Order by relevance: all words in the title, then all of them as words by bm25, then parts of words.
 
 ## 5. Worker threads
 
