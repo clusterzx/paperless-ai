@@ -56,6 +56,42 @@ test('setup wizard sets up the built-in archive', async ({ page, request }) => {
   await page.getByRole('button', { name: 'Restore from a backup instead' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Restore from a backup' })).toBeVisible();
   await expect(page.getByText('No backups in this folder.')).toBeVisible();
+  // A backup with a damaged file is restored all the same, and the page names the document (#1180).
+  await page.route('**/api/setup/backups', (route) =>
+    route.fulfill({
+      json: {
+        dir: '/backups',
+        backups: [{ name: 'paperless-ai-backup-20261228-030000.tar', bytes: 1000, createdAt: '2026-12-28T03:00:00.000Z', encrypted: false }],
+        pending: false,
+        uploadLimit: 1000,
+      },
+    }),
+  );
+  await page.route('**/api/setup/restore', (route) =>
+    route.fulfill({
+      json: {
+        createdAt: '2026-12-28T03:00:00.000Z',
+        version: '4.13.0',
+        mode: 'builtin',
+        documents: 41,
+        files: 59,
+        damaged: 1,
+        affected: [{ id: 7, title: 'Mietvertrag' }],
+        environment: [],
+        restart: 'manual',
+      },
+    }),
+  );
+  await page.reload();
+  await page.getByRole('button', { name: 'Restore from a backup instead' }).click();
+  await expect(page.getByRole('radio')).toBeChecked();
+  await page.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(page.getByText('1 file(s) are damaged or missing in this backup')).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ hasText: '#7 Mietvertrag' })).toBeVisible();
+  await page.unroute('**/api/setup/backups');
+  await page.unroute('**/api/setup/restore');
+  await page.reload();
+  await page.getByRole('button', { name: 'Restore from a backup instead' }).click();
   await page.getByRole('button', { name: 'Set up anew instead' }).click();
   await page.getByLabel('Username').fill(USER);
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -1252,6 +1288,42 @@ test('makes a backup now and lists it under Settings → Backup', async ({ page 
     files.getByRole('link', { name: /^Download paperless-ai-backup-/ }).first().click(),
   ]);
   expect(download.suggestedFilename()).toBe(status.lastSuccess.file);
+});
+
+test('says which documents have damaged files, and why an older backup stays (#1180)', async ({ page }) => {
+  await login(page);
+  const status = await (await page.request.get('/api/backup')).json();
+  const file = (name: string, keptFor: string[]) => ({ name, bytes: 1000, createdAt: '2026-12-20T03:00:00.000Z', encrypted: false, keptFor });
+  await page.route('**/api/backup', (route) =>
+    route.fulfill({
+      json: {
+        ...status,
+        lastSuccess: { ...status.lastSuccess, damaged: 1, missing: 1, affected: [3, 7] },
+        backups: [
+          file('paperless-ai-backup-20261227-030000.tar', ['newest', 'daily']),
+          file('paperless-ai-backup-20261220-030000.tar', ['intact']),
+        ],
+      },
+    }),
+  );
+  await page.goto('/settings?tab=backup');
+  await expect(page.getByText('2 file(s) of the archive are damaged or missing')).toBeVisible();
+  await expect(page.getByRole('link', { name: '#7' })).toHaveAttribute('href', '/documents/7');
+  await expect(page.getByRole('listitem').filter({ hasText: '20261220' })).toContainText('last without damaged files');
+});
+
+test('opens the guides of the installed version from the account menu and the command palette (#1182)', async ({ page }) => {
+  await login(page);
+  const { version } = await (await page.request.get('/api/session')).json();
+  const guides = `https://github.com/clusterzx/paperless-ai/blob/v${version}/docs/guide/README.md`;
+  await page.getByRole('button', { name: /Account & appearance/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Account and appearance' }).getByRole('link', { name: 'Help' })).toHaveAttribute('href', guides);
+  await page.keyboard.press('Escape');
+  await page.evaluate('window.open = (url) => { document.title = String(url); return null; }');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog').getByRole('combobox').fill('handbook');
+  await page.getByRole('option', { name: 'Help' }).click();
+  await expect.poll(() => page.title()).toBe(guides);
 });
 
 for (const { name, locale, texts } of [

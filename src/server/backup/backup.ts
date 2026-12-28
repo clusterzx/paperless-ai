@@ -23,6 +23,7 @@ import type { AppContext } from '../context.js';
 import type { BackupKeptFor } from '../../shared/api.js';
 import { LocalBackend } from '../archive/backend.js';
 import { BlobStore } from '../archive/blobs.js';
+import { noteCorruptBlobs } from '../archive/maintenance.js';
 import { logger } from '../logger.js';
 import { encryptStream } from './crypto.js';
 import { TarWriter } from './tar.js';
@@ -46,6 +47,8 @@ export interface BackupManifest {
   files: number;
   /** Files the database knows that were not in the store (a damaged archive). */
   missing: string[];
+  /** Files that no longer matched their checksum: they are in the backup as they were (#1180). */
+  damaged?: string[];
   includesIndex: boolean;
   /** SHA-256 of config.json, paperless-ai.db and index.db. */
   checksums: Record<string, string>;
@@ -59,8 +62,32 @@ export interface BackupResult {
   documents: number | null;
   files: number;
   missing: number;
+  damaged: number;
+  /** Documents (ids, the first ones) whose files are missing or damaged. */
+  affected: number[];
   encrypted: boolean;
   ms: number;
+}
+
+/** The documents these files belong to (not those in the trash). */
+export function documentsOf(db: Database.Database, shas: string[]): { id: number; title: string }[] {
+  if (!shas.length) return [];
+  const find = db.prepare(
+    `SELECT DISTINCT d.id, d.title FROM lib_document_files f JOIN lib_documents d ON d.id = f.document_id
+     WHERE f.blob_sha256 = ? AND d.deleted_at IS NULL`,
+  );
+  const found = new Map<number, string>();
+  for (const sha of shas) for (const d of find.all(sha) as { id: number; title: string }[]) found.set(d.id, d.title);
+  return [...found].map(([id, title]) => ({ id, title })).sort((a, b) => a.id - b.id);
+}
+
+/** "documents #3, #7 …" for messages: only the ids, the titles may be of a private library. */
+export function documentList(ids: number[], max = 10): string {
+  if (!ids.length) return '';
+  return `document${ids.length > 1 ? 's' : ''} ${ids
+    .slice(0, max)
+    .map((id) => `#${id}`)
+    .join(', ')}${ids.length > max ? ' …' : ''}`;
 }
 
 /** The folder of the backup files. */
@@ -94,6 +121,33 @@ async function addFile(tar: TarWriter, name: string, file: string, checksums: Re
   // pipeline, not pipe: a read error (EMFILE, EIO) must reach the tar writer, not escape as an uncaught 'error'.
   const source: Readable = pipeStreams(fs.createReadStream(file), hashing((sha) => (checksums[name] = sha)), () => undefined);
   await tar.addStream(name, st.size, source, st.mtimeMs);
+}
+
+/**
+ * The content of a stored file, and its SHA-256 at the end. What the disk cannot read any more (EIO)
+ * is filled with zeros: the file is damaged then, but the backup of all others goes on.
+ */
+async function* readBlob(file: string, size: number, onDone: (sha256: string) => void): AsyncGenerator<Buffer> {
+  const hash = createHash('sha256');
+  let read = 0;
+  try {
+    for await (const chunk of fs.createReadStream(file) as AsyncIterable<Buffer>) {
+      hash.update(chunk);
+      read += chunk.length;
+      yield chunk;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EIO') throw err;
+    while (read < size) {
+      const zeros = Buffer.alloc(Math.min(size - read, 1 << 20));
+      hash.update(zeros);
+      read += zeros.length;
+      yield zeros;
+    }
+    onDone('');
+    return;
+  }
+  onDone(hash.digest('hex'));
 }
 
 async function fsyncFile(file: string): Promise<void> {
@@ -164,6 +218,7 @@ export async function createBackup(
     const tar = new TarWriter(tarStream);
     const checksums: Record<string, string> = {};
     const missing: string[] = [];
+    const damaged: string[] = [];
     try {
       const format: BackupFormat = {
         format: BACKUP_FORMAT,
@@ -183,12 +238,12 @@ export async function createBackup(
         const file = store!.pathOf(sha);
         const st = await fsp.stat(file).catch(() => null);
         if (!st) missing.push(sha);
-        // Blobs are named by their checksum: the restore checks each one.
+        // Blobs are named by their checksum: checked here, and by the restore again.
         else
           await tar.addStream(
             `files/${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}`,
             st.size,
-            fs.createReadStream(file),
+            readBlob(file, st.size, (actual) => actual !== sha && damaged.push(sha)),
             st.mtimeMs,
           );
         opts.onProgress?.(++done, shas.length);
@@ -197,6 +252,7 @@ export async function createBackup(
         documents,
         files: shas.length - missing.length,
         missing,
+        damaged,
         includesIndex: Boolean(index),
         checksums,
         environment: [...new Set(Object.values(ctx.config.lockedPaths))].sort(),
@@ -217,6 +273,9 @@ export async function createBackup(
     await dirHandle?.sync().catch(() => undefined);
     await dirHandle?.close();
     if (missing.length) log.warn(`Backup ${name}: ${missing.length} file(s) of the archive are missing in the store`);
+    if (damaged.length) log.warn(`Backup ${name}: ${damaged.length} file(s) of the archive are damaged`);
+    // Shown under Settings → Archive & connection, and checked first by the hourly maintenance.
+    noteCorruptBlobs(ctx.repos.kv, [...damaged, ...missing]);
     const bytes = (await fsp.stat(target)).size;
     return {
       file: name,
@@ -224,6 +283,10 @@ export async function createBackup(
       documents,
       files: shas.length - missing.length,
       missing: missing.length,
+      damaged: damaged.length,
+      affected: documentsOf(ctx.db, [...damaged, ...missing])
+        .slice(0, 20)
+        .map((d) => d.id),
       encrypted,
       ms: Date.now() - started,
     };
@@ -344,7 +407,7 @@ function isoWeek(d: Date): string {
 }
 
 /** The period a backup belongs to, by its local time (as in its name). */
-const PERIODS: [Exclude<BackupKeptFor, 'newest'>, (d: Date) => string][] = [
+const PERIODS: [keyof Retention, (d: Date) => string][] = [
   ['daily', (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`],
   ['weekly', isoWeek],
   ['monthly', (d) => `${d.getFullYear()}-${d.getMonth()}`],
@@ -356,8 +419,13 @@ const PERIODS: [Exclude<BackupKeptFor, 'newest'>, (d: Date) => string][] = [
  * backup of each of the last n periods that have one. A period without a backup (the computer was
  * off on that day or in that week) is skipped, not counted, so the next older backup stands in for
  * it. One file can count for several periods; the newest backup always stays. The rest is deleted.
+ * `flawed`: backups with damaged or missing files (#1180). While the newest is one, the last without stays.
  */
-export function retention(backups: BackupFileInfo[], keep: Retention): Map<string, BackupKeptFor[]> {
+export function retention(
+  backups: BackupFileInfo[],
+  keep: Retention,
+  flawed: ReadonlySet<string> = new Set(),
+): Map<string, BackupKeptFor[]> {
   const newestFirst = [...backups].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.name.localeCompare(a.name));
   const kept = new Map<string, BackupKeptFor[]>();
   const add = (name: string, why: BackupKeptFor) => kept.set(name, [...(kept.get(name) ?? []), why]);
@@ -375,14 +443,16 @@ export function retention(backups: BackupFileInfo[], keep: Retention): Map<strin
       count++;
     }
   }
+  const intact = newestFirst.find((b) => !flawed.has(b.name));
+  if (intact && intact !== newestFirst[0]) add(intact.name, 'intact');
   return kept;
 }
 
 /** Delete the backups the retention does not keep; also half-written files of crashed runs. */
-export async function pruneBackups(dir: string, keep: Retention): Promise<string[]> {
+export async function pruneBackups(dir: string, keep: Retention, flawed?: ReadonlySet<string>): Promise<string[]> {
   const removed: string[] = [];
   const backups = await listBackups(dir);
-  const kept = retention(backups, keep);
+  const kept = retention(backups, keep, flawed);
   for (const b of backups) {
     if (kept.has(b.name)) continue;
     await fsp.rm(path.join(dir, b.name), { force: true });

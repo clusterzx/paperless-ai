@@ -2,8 +2,8 @@
  * A minimal tar (ustar) writer and reader for backups: regular files only, names below 100
  * characters, sizes above 8 GiB in the base-256 form of GNU tar. Readable by any tar program.
  */
-import type { Readable, Writable } from 'node:stream';
 import { once } from 'node:events';
+import type { Writable } from 'node:stream';
 
 const BLOCK = 512;
 const MAX_OCTAL_SIZE = 0o77777777777;
@@ -57,7 +57,7 @@ export class TarWriter {
   }
 
   /** Add a file from a stream of exactly `size` bytes. */
-  async addStream(name: string, size: number, source: Readable, mtimeMs = Date.now()): Promise<void> {
+  async addStream(name: string, size: number, source: AsyncIterable<unknown>, mtimeMs = Date.now()): Promise<void> {
     await write(this.out, header(name, size, mtimeMs));
     let written = 0;
     for await (const chunk of source) {

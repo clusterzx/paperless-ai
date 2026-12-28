@@ -2,6 +2,7 @@
  * Settings → Backup (#1076): the backups of this instance, "Back up now", and when and where they
  * are made. Restoring is part of the setup of a fresh installation.
  */
+import { Link } from 'wouter';
 import { useEffect, useState } from 'react';
 import { DatabaseBackup, Download, Lock } from 'lucide-react';
 import type { BackupKeptFor, BackupStatus } from '@shared/api';
@@ -56,6 +57,7 @@ function KeptFor({ reasons }: { reasons?: BackupKeptFor[] }) {
   if (!reasons) return null;
   const label: Record<BackupKeptFor, string> = {
     newest: t('newest'),
+    intact: t('last without damaged files'),
     daily: t('daily'),
     weekly: t('weekly'),
     monthly: t('monthly'),
@@ -140,6 +142,28 @@ export function BackupSection({
                 {s.lastError.message}
               </Alert>
             )}
+            {s.lastSuccess && (s.lastSuccess.damaged ?? 0) + s.lastSuccess.missing > 0 && (
+              <Alert
+                tone="warn"
+                title={t('{n} file(s) of the archive are damaged or missing', { n: (s.lastSuccess.damaged ?? 0) + s.lastSuccess.missing })}
+              >
+                <p>
+                  {t(
+                    'The last backup holds everything else. Upload the original files again, or take them from an older backup. The last backup without damaged files is kept until then.',
+                  )}
+                </p>
+                {(s.lastSuccess.affected ?? []).length > 0 && (
+                  <p className="mt-1.5 flex flex-wrap gap-x-2">
+                    {t('Documents')}:
+                    {s.lastSuccess.affected!.map((id) => (
+                      <Link key={id} href={`/documents/${id}`} className="font-medium underline">
+                        #{id}
+                      </Link>
+                    ))}
+                  </p>
+                )}
+              </Alert>
+            )}
             {s.running && (
               <Alert tone="info">
                 {s.progress?.total
@@ -160,9 +184,6 @@ export function BackupSection({
                       size: bytes(s.lastSuccess.bytes),
                     })
                   : t('none yet')}
-                {s.lastSuccess?.missing ? (
-                  <span className="text-warn"> · {t('{n} files of the archive were missing', { n: s.lastSuccess.missing })}</span>
-                ) : null}
               </dd>
               <dt className="text-muted">{t('Next backup')}</dt>
               <dd>{s.nextRunAt ? formatDate(s.nextRunAt) : t('not scheduled')}</dd>

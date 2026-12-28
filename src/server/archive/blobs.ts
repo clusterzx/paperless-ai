@@ -4,10 +4,11 @@
  *   <root>/blobs/ab/cd/<sha256>   files (read-only)
  *   <root>/thumbs/<doc>-v<n>.webp thumbnails (derived, can be regenerated)
  *   <root>/tmp/                   files being written (same file system → atomic rename)
+ *   <root>/unknown/<day>/<sha256> files no database row knows, kept for a while (#1181)
  *
  * Write protocol (docs/standalone/data-model.md §4): write to tmp while hashing → fsync → rename
  * into place (or drop the copy when the blob exists) → the caller records it in the database in one
- * transaction. Files without database rows are collected by gc().
+ * transaction. Files without database rows are put aside by gc() and deleted 30 days later.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -28,18 +29,50 @@ export interface StoredBlob {
 }
 
 const MARKER = '.paperless-ai-store';
+/** How long files the database does not know are kept. */
+const KEEP_UNKNOWN_DAYS = 30;
+const BLOB_NAME = /^[0-9a-f]{64}$/;
+
+/** The SHA-256 of a file, or null when it cannot be read. */
+export async function sha256Of(file: string): Promise<string | null> {
+  const hash = createHash('sha256');
+  try {
+    await pipeline(fs.createReadStream(file), hash);
+    return hash.digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write an intact copy over a damaged file of the store. In place, not by renaming: the folder view
+ * may hold a hardlink to this file and is repaired with it.
+ */
+export async function overwriteDamaged(from: string, target: string): Promise<void> {
+  const mode = (await fsp.stat(target)).mode & 0o777;
+  await fsp.chmod(target, 0o640);
+  try {
+    await fsp.copyFile(from, target);
+  } finally {
+    await fsp.chmod(target, mode).catch(() => undefined);
+  }
+}
 
 export class BlobStore {
   readonly blobsDir: string;
   readonly thumbsDir: string;
   readonly tmpDir: string;
+  readonly unknownDir: string;
 
   private holds = 0;
+  /** Said once that most files are unknown (see gc). */
+  private saidForeign = false;
 
   constructor(readonly root: string) {
     this.blobsDir = path.join(root, 'blobs');
     this.thumbsDir = path.join(root, 'thumbs');
     this.tmpDir = path.join(root, 'tmp');
+    this.unknownDir = path.join(root, 'unknown');
     for (const d of [this.blobsDir, this.thumbsDir, this.tmpDir]) fs.mkdirSync(d, { recursive: true });
     // A marker with a store id protects against a wrong or empty mount being used as the store.
     const marker = path.join(root, MARKER);
@@ -56,7 +89,7 @@ export class BlobStore {
   }
 
   pathOf(sha256: string): string {
-    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new ArchiveError('Invalid blob id', 400);
+    if (!BLOB_NAME.test(sha256)) throw new ArchiveError('Invalid blob id', 400);
     return path.join(this.blobsDir, sha256.slice(0, 2), sha256.slice(2, 4), sha256);
   }
 
@@ -100,15 +133,23 @@ export class BlobStore {
 
   private async commit(tmp: string, sha256: string, size: number): Promise<StoredBlob> {
     const target = this.pathOf(sha256);
-    if (fs.existsSync(target)) {
+    const existed = fs.existsSync(target);
+    // A stored file that is damaged is replaced by the good one that arrives (#1180).
+    if (existed && (await this.verify(sha256))) {
       await fsp.rm(tmp, { force: true });
-      return { sha256, size, existed: true };
+      return { sha256, size, existed };
+    }
+    if (existed) {
+      await overwriteDamaged(tmp, target);
+      await fsp.rm(tmp, { force: true });
+      log.info(`The damaged file ${sha256} was replaced by an intact copy`);
+      return { sha256, size, existed };
     }
     await fsp.mkdir(path.dirname(target), { recursive: true });
     await fsp.rename(tmp, target);
     await fsp.chmod(target, 0o440).catch(() => undefined);
     await this.fsyncDir(path.dirname(target));
-    return { sha256, size, existed: false };
+    return { sha256, size, existed };
   }
 
   private async fsyncFile(file: string): Promise<void> {
@@ -145,13 +186,7 @@ export class BlobStore {
 
   /** Recompute the hash of a blob. */
   async verify(sha256: string): Promise<boolean> {
-    const hash = createHash('sha256');
-    try {
-      await pipeline(fs.createReadStream(this.pathOf(sha256)), hash);
-      return hash.digest('hex') === sha256;
-    } catch {
-      return false;
-    }
+    return (await sha256Of(this.pathOf(sha256))) === sha256;
   }
 
   /**
@@ -201,7 +236,7 @@ export class BlobStore {
     for (const a of await fsp.readdir(this.blobsDir).catch(() => [] as string[])) {
       for (const b of await fsp.readdir(path.join(this.blobsDir, a)).catch(() => [] as string[])) {
         for (const name of await fsp.readdir(path.join(this.blobsDir, a, b)).catch(() => [] as string[])) {
-          if (!/^[0-9a-f]{64}$/.test(name)) continue;
+          if (!BLOB_NAME.test(name)) continue;
           const st = await fsp.stat(path.join(this.blobsDir, a, b, name)).catch(() => null);
           if (st) yield { sha256: name, mtimeMs: st.mtimeMs };
         }
@@ -210,18 +245,44 @@ export class BlobStore {
   }
 
   /**
-   * Remove files that no database row knows (crash between rename and commit) and are older than
-   * `minAgeMs`, and stale temp files. `known` answers whether a blob is recorded.
+   * Clean up files that no database row knows and that are older than `minAgeMs`, and stale temp files.
+   * `known` answers whether a blob is recorded.
+   *
+   * Such a file may be a leftover (a crash between rename and commit), but also the document of
+   * someone: added after the backup that was put back, or by another instance with the same folder
+   * (#1181). So it is put aside for 30 days (`takeBack` returns it, `purgeUnknown` deletes it), and
+   * when most files are unknown, all stay where they are: this database is not the one of this store.
+   * `remove`: delete them at once (files of a discarded import).
    */
-  async gc(known: (sha256: string) => boolean, minAgeMs = 3_600_000): Promise<{ orphans: number; tmp: number }> {
+  async gc(
+    known: (sha256: string) => boolean,
+    minAgeMs = 3_600_000,
+    opts: { remove?: boolean } = {},
+  ): Promise<{ orphans: number; tmp: number }> {
     let orphans = 0;
     let tmp = 0;
     if (this.held) return { orphans, tmp };
     const now = Date.now();
+    const unknown: string[] = [];
+    let total = 0;
     for await (const b of this.listBlobs()) {
-      if (now - b.mtimeMs < minAgeMs || known(b.sha256)) continue;
-      await this.remove(b.sha256);
-      orphans++;
+      total++;
+      if (now - b.mtimeMs >= minAgeMs && !known(b.sha256)) unknown.push(b.sha256);
+    }
+    if (!opts.remove && unknown.length * 2 > total) {
+      if (!this.saidForeign)
+        log.warn(
+          `${unknown.length} of ${total} file(s) in ${this.root} are not known to this database and stay there. Does another instance use the same folder, or was an old backup put back?`,
+        );
+      this.saidForeign = true;
+    } else {
+      for (const sha of unknown) {
+        // Asked again right before: it may have been uploaded (and recorded) since the listing.
+        if (this.held || known(sha)) continue;
+        if (opts.remove) await this.remove(sha);
+        else if (!(await this.putAside(sha, new Date(now)))) continue;
+        orphans++;
+      }
     }
     for (const name of await fsp.readdir(this.tmpDir).catch(() => [] as string[])) {
       const file = path.join(this.tmpDir, name);
@@ -231,8 +292,67 @@ export class BlobStore {
         tmp++;
       }
     }
-    if (orphans || tmp) log.info(`Blob store cleaned up: ${orphans} orphaned file(s), ${tmp} stale temp file(s)`);
+    if (orphans && !opts.remove)
+      log.info(`${orphans} file(s) not known to the database put aside for ${KEEP_UNKNOWN_DAYS} days (${this.unknownDir})`);
+    if ((orphans && opts.remove) || tmp)
+      log.info(`Blob store cleaned up: ${opts.remove ? orphans : 0} orphaned file(s), ${tmp} stale temp file(s)`);
     return { orphans, tmp };
+  }
+
+  private async putAside(sha256: string, day: Date): Promise<boolean> {
+    const p = (n: number) => String(n).padStart(2, '0');
+    const dir = path.join(this.unknownDir, `${day.getFullYear()}-${p(day.getMonth() + 1)}-${p(day.getDate())}`);
+    try {
+      await fsp.mkdir(dir, { recursive: true });
+      await fsp.rename(this.pathOf(sha256), path.join(dir, sha256));
+      return true;
+    } catch (err) {
+      log.warn(`Could not put the unknown file ${sha256} aside, it stays: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /** The files put aside, by the day they were. */
+  private unknownDays(): { dir: string; since: Date; files: string[] }[] {
+    if (!fs.existsSync(this.unknownDir)) return [];
+    return fs.readdirSync(this.unknownDir).flatMap((name) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(name);
+      const dir = path.join(this.unknownDir, name);
+      if (!m || !fs.statSync(dir).isDirectory()) return [];
+      return [{ dir, since: new Date(+m[1], +m[2] - 1, +m[3]), files: fs.readdirSync(dir).filter((f) => BLOB_NAME.test(f)) }];
+    });
+  }
+
+  /**
+   * Files put aside that the database knows (again) go back into the store: the previous database was
+   * put back after a restore, or the other instance of the same folder starts. Returns how many.
+   */
+  takeBack(known: (sha256: string) => boolean): number {
+    let back = 0;
+    for (const { dir, files } of this.unknownDays()) {
+      for (const sha of files) {
+        if (!known(sha)) continue;
+        const target = this.pathOf(sha);
+        if (fs.existsSync(target)) continue;
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.renameSync(path.join(dir, sha), target);
+        back++;
+      }
+    }
+    if (back) log.info(`${back} file(s) put aside before are known to the database again and back in the store`);
+    return back;
+  }
+
+  /** Delete what was put aside more than 30 days ago. */
+  async purgeUnknown(now = Date.now()): Promise<number> {
+    let purged = 0;
+    for (const { dir, since, files } of this.unknownDays()) {
+      if (now - since.getTime() < (KEEP_UNKNOWN_DAYS + 1) * 86_400_000) continue;
+      await fsp.rm(dir, { recursive: true, force: true });
+      purged += files.length;
+    }
+    if (purged) log.info(`${purged} file(s) not known to the database deleted after ${KEEP_UNKNOWN_DAYS} days`);
+    return purged;
   }
 
   /** Bytes used by the blobs (approximate, walks the store). */

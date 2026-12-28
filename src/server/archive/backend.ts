@@ -174,6 +174,9 @@ export class LocalBackend implements DocumentBackend {
     this.office = new OfficeService(ctx, { watchConfig: !opts.passive });
     this.pagePdfs = new PagePdfs(this);
     if (opts.passive) return;
+    // Files put aside while another database was in place (a backup put back, #1181).
+    const knownBlob = ctx.db.prepare('SELECT 1 FROM blobs WHERE sha256 = ?');
+    this.blobs.takeBack((sha) => Boolean(knownBlob.get(sha)));
     this.folderView.start();
     this.ingestService.recoverInterrupted();
     this.pagePdfs.resume();

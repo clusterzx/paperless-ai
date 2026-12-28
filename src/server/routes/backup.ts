@@ -78,7 +78,9 @@ export const backupRoutes =
       version: staged.format.version,
       mode: staged.format.mode,
       documents: staged.manifest.documents,
-      files: staged.manifest.files,
+      files: staged.manifest.files - staged.damaged.length,
+      damaged: staged.damaged.length + staged.manifest.missing.length,
+      affected: staged.affected.slice(0, 100),
       environment: staged.manifest.environment,
       // In place after the restart: now, or by whoever runs the server.
       restart: requestRestart() ? 'now' : 'manual',

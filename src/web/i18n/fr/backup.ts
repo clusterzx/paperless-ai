@@ -10,7 +10,14 @@ const fr: Record<string, string> = {
   'Last backup': 'Dernière sauvegarde',
   '{date}: {documents} documents, {size}': '{date} : {documents} documents, {size}',
   'none yet': 'aucune pour l’instant',
-  '{n} files of the archive were missing': '{n} fichiers de l’archive étaient absents',
+  '{n} file(s) of the archive are damaged or missing': '{n} fichier(s) de l’archive endommagé(s) ou manquant(s)',
+  'The last backup holds everything else. Upload the original files again, or take them from an older backup. The last backup without damaged files is kept until then.':
+    'La dernière sauvegarde contient tout le reste. Envoyez à nouveau les fichiers d’origine ou reprenez-les dans une sauvegarde plus ancienne. D’ici là, la dernière sauvegarde sans fichier endommagé est gardée.',
+  '{n} file(s) are damaged or missing in this backup': '{n} fichier(s) endommagé(s) ou manquant(s) dans cette sauvegarde',
+  'Everything else is restored. Upload the original files of these documents again, or take them from another backup:':
+    'Tout le reste est restauré. Envoyez à nouveau les fichiers d’origine de ces documents ou reprenez-les dans une autre sauvegarde :',
+  'Done.': 'Terminé.',
+  'On to the sign-in': 'Aller à la connexion',
   'Next backup': 'Prochaine sauvegarde',
   'not scheduled': 'non planifiée',
   'Backup files': 'Fichiers de sauvegarde',
@@ -73,6 +80,7 @@ const fr: Record<string, string> = {
     'Redémarrez Paperless-AI (par ex. docker restart paperless-ai) pour mettre la sauvegarde en place.',
   'Download {name}': 'Télécharger {name}',
   newest: 'la plus récente',
+  'last without damaged files': 'la dernière sans fichier endommagé',
   daily: 'quotidienne',
   weekly: 'hebdomadaire',
   monthly: 'mensuelle',

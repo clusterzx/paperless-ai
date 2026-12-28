@@ -843,7 +843,7 @@ export class MigrationService {
     const archive = this.archive();
     for (const id of removed) await archive.blobs.removeThumbs(id);
     // In the archive in use uploads may be under way: their files are not in `blobs` yet.
-    await archive.blobs.gc((sha) => Boolean(db.prepare('SELECT 1 FROM blobs WHERE sha256 = ?').get(sha)), this.ctx.archiveMode() === 'builtin' ? undefined : 0);
+    await archive.blobs.gc((sha) => Boolean(db.prepare('SELECT 1 FROM blobs WHERE sha256 = ?').get(sha)), this.ctx.archiveMode() === 'builtin' ? undefined : 0, { remove: true });
     this.ctx.repos.kv.delete(STATE_KEY);
     this.snapshot = null;
     this.assignments.clear();

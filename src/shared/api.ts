@@ -1106,8 +1106,11 @@ export interface DocumentNote {
 }
 
 /** A backup file in the backup folder (#1076). */
-/** Why a backup file stays (#1121): the newest one, or the newest of a day, week, month or year. */
-export type BackupKeptFor = 'newest' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+/**
+ * Why a backup file stays (#1121): the newest one, the newest of a day, week, month or year, or the
+ * last one without damaged files (#1180).
+ */
+export type BackupKeptFor = 'newest' | 'intact' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export interface BackupFileInfo {
   name: string;
@@ -1137,6 +1140,9 @@ export interface BackupStatus {
     documents: number | null;
     files: number;
     missing: number;
+    /** Files that no longer match their checksum, and the documents (ids) of these and the missing ones. */
+    damaged?: number;
+    affected?: number[];
     encrypted: boolean;
     ms: number;
   } | null;
@@ -1159,6 +1165,9 @@ export interface RestoreResult {
   mode: ArchiveMode;
   documents: number | null;
   files: number;
+  /** Files damaged or missing in the backup, and their documents. */
+  damaged: number;
+  affected: { id: number; title: string }[];
   /** Settings that came from environment variables on the old instance: set them here as well. */
   environment: string[];
   /** "now": this server restarts by itself; "manual": restart it (e.g. docker restart). */

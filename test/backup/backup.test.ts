@@ -10,9 +10,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TarWriter, readTar } from '../../src/server/backup/tar.js';
 import { BackupPasswordError, decryptStream, encryptStream } from '../../src/server/backup/crypto.js';
 import { backupLocation, createBackup, listBackups, pruneBackups, retention } from '../../src/server/backup/backup.js';
-import { applyPendingRestore, pendingRestore, stageRestore } from '../../src/server/backup/restore.js';
+import { applyPendingRestore, pendingRestore, reportRestore, stageRestore } from '../../src/server/backup/restore.js';
 import { AppContext } from '../../src/server/context.js';
+import { BackupService } from '../../src/server/backup/service.js';
 import { LocalBackend } from '../../src/server/archive/backend.js';
+import { BlobStore } from '../../src/server/archive/blobs.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import { createHarness, makeTempDir, type Harness } from '../helpers/appHarness.js';
 import { makePdf } from '../helpers/pdf.js';
@@ -107,6 +109,9 @@ describe('backup and restore', () => {
     return d;
   };
 
+  /** A folder of its own for the files: the settings in the backup name the one of the old instance. */
+  const ownStore = (dataDir: string) => ({ PAPERLESS_AI_STORAGE_DIR: path.join(dataDir, 'library') });
+
   async function archiveWithDocuments() {
     h = await createHarness({ archive: 'builtin' });
     const local = h.ctx.archive() as LocalBackend;
@@ -148,14 +153,15 @@ describe('backup and restore', () => {
       const staged = await stageRestore({ dataDir: fresh, file, password, version: h!.ctx.version });
       expect(staged.manifest).toMatchObject({ documents: 2, files: 2, missing: [] });
       expect(pendingRestore(fresh)).not.toBeNull();
-      await applyPendingRestore(fresh, {});
+      await applyPendingRestore(fresh, ownStore(fresh));
       expect(pendingRestore(fresh)).toBeNull();
 
-      const ctx = new AppContext({ dataDir: fresh, env: {} });
+      const ctx = new AppContext({ dataDir: fresh, env: ownStore(fresh) });
       try {
         expect(ctx.cfg.processing.systemPrompt).toBe('Mein eigener Prompt');
         expect(ctx.cfg.archive.mode).toBe('builtin');
         const restored = ctx.archive() as LocalBackend;
+        expect(restored.blobs.root).toBe(path.join(fresh, 'library'));
         const docs = await restored.queryDocuments(SYSTEM_SCOPE, { filter: {}, limit: 10 });
         expect(docs.results.map((d) => d.title).sort()).toEqual(['Mietvertrag', 'Stromrechnung']);
         const file1 = await restored.download(SYSTEM_SCOPE, ids[0], { original: true });
@@ -210,6 +216,227 @@ describe('backup and restore', () => {
     await local.blobs.remove(other.sha);
     expect(local.blobs.has(other.sha)).toBe(true);
     release();
+  });
+
+  const notes = (ctx: AppContext, userId: number) =>
+    ctx.db.prepare('SELECT title, body FROM notifications WHERE user_id = ? ORDER BY id DESC').all(userId) as { title: string; body: string }[];
+
+  /** Change two bytes of the stored file of a document, as a disk error would. */
+  function damage(local: LocalBackend, id: number): { sha: string; file: string } {
+    const { sha } = local.ctx.db.prepare('SELECT blob_sha256 AS sha FROM lib_document_files WHERE document_id = ?').get(id) as { sha: string };
+    const file = local.blobs.pathOf(sha);
+    const data = fs.readFileSync(file);
+    data[50] ^= 0xff;
+    data[51] ^= 0xff;
+    fs.chmodSync(file, 0o640);
+    fs.writeFileSync(file, data);
+    fs.chmodSync(file, 0o440);
+    return { sha, file };
+  }
+
+  it('finds a damaged file, and restores all others from such a backup (#1180)', async () => {
+    const { local, ids } = await archiveWithDocuments();
+    const original = Buffer.from((await local.download(SYSTEM_SCOPE, ids[1], { original: true })).data);
+    const { sha } = damage(local, ids[1]);
+    const dir = temp();
+    const result = await createBackup(h!.ctx, { dir });
+    expect(result).toMatchObject({ documents: 2, files: 2, missing: 0, damaged: 1, affected: [ids[1]] });
+    expect(h!.ctx.repos.kv.get('archive.corrupt_blobs')).toEqual([sha]);
+
+    const fresh = temp();
+    const staged = await stageRestore({ dataDir: fresh, file: path.join(dir, result.file), version: h!.ctx.version });
+    expect(staged).toMatchObject({ damaged: [sha], affected: [{ id: ids[1], title: 'Mietvertrag' }] });
+    await applyPendingRestore(fresh, ownStore(fresh));
+    const ctx = new AppContext({ dataDir: fresh, env: ownStore(fresh) });
+    try {
+      const restored = ctx.archive() as LocalBackend;
+      expect((await restored.queryDocuments(SYSTEM_SCOPE, { filter: {}, limit: 10 })).results).toHaveLength(2);
+      expect((await restored.download(SYSTEM_SCOPE, ids[0], { original: true })).data.byteLength).toBeGreaterThan(0);
+      // The damaged copy does not pass for the document, but is there to look at.
+      expect(restored.blobs.has(sha)).toBe(false);
+      const aside = fs.readdirSync(path.join(fresh, 'restore')).find((n) => n.startsWith('damaged-'))!;
+      expect(fs.readdirSync(path.join(fresh, 'restore', aside))).toEqual([sha]);
+
+      const admin = ctx.repos.users.create('admin', 'x', 'admin');
+      reportRestore(ctx, staged);
+      const [note] = notes(ctx, admin);
+      expect(note.body).toContain(`document #${ids[1]}`);
+      expect(note.body).not.toContain('Mietvertrag');
+      expect(ctx.repos.kv.get('archive.corrupt_blobs')).toEqual([sha]);
+
+      // Uploading the original again gives the document its file back.
+      await restored.ingest(SYSTEM_SCOPE, { data: original, filename: 'Mietvertrag.pdf' }, 'api', { skipAnalysis: true }).catch(() => undefined);
+      expect(await restored.blobs.verify(sha)).toBe(true);
+      expect((await restored.queryDocuments(SYSTEM_SCOPE, { filter: {}, limit: 10 })).results).toHaveLength(2);
+      expect((await restored.maintenance.verifySome()).corrupt).toEqual([]);
+      expect(ctx.repos.kv.get('archive.corrupt_blobs')).toBeUndefined();
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('restores the rest of a backup whose file was damaged later, but not one with a damaged database', async () => {
+    await archiveWithDocuments();
+    const dir = temp();
+    const result = await createBackup(h!.ctx, { dir });
+    expect(result).toMatchObject({ damaged: 0, affected: [] });
+    const file = path.join(dir, result.file);
+    const bytes = fs.readFileSync(file);
+    // The content of a file of the archive starts 512 bytes after its name.
+    bytes[bytes.indexOf('files/') + 512 + 60] ^= 0xff;
+    fs.writeFileSync(file, bytes);
+    const staged = await stageRestore({ dataDir: temp(), file, version: h!.ctx.version });
+    expect(staged.damaged).toHaveLength(1);
+    expect(staged.affected).toHaveLength(1);
+    bytes[bytes.indexOf('paperless-ai.db') + 512 + 5000] ^= 0xff;
+    fs.writeFileSync(file, bytes);
+    await expect(stageRestore({ dataDir: temp(), file, version: h!.ctx.version })).rejects.toThrow(/paperless-ai.db does not match/);
+  });
+
+  it('goes on when the disk cannot read a file, and fails for other read errors', async () => {
+    const { local, ids } = await archiveWithDocuments();
+    const { sha } = h!.ctx.db.prepare('SELECT blob_sha256 AS sha FROM lib_document_files WHERE document_id = ?').get(ids[0]) as { sha: string };
+    const real = fs.createReadStream;
+    let code = 'EIO';
+    const spy = vi.spyOn(fs, 'createReadStream').mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+      if (String(file) === local.blobs.pathOf(sha)) {
+        let sent = false;
+        return new Readable({
+          read() {
+            if (sent) this.destroy(Object.assign(new Error(`${code}: read`), { code }));
+            else this.push(Buffer.alloc(10, 1));
+            sent = true;
+          },
+        });
+      }
+      return (real as (...a: unknown[]) => fs.ReadStream)(file, ...rest);
+    }) as typeof fs.createReadStream);
+    try {
+      const dir = temp();
+      const result = await createBackup(h!.ctx, { dir });
+      expect(result).toMatchObject({ files: 2, damaged: 1, affected: [ids[0]] });
+      const staged = await stageRestore({ dataDir: temp(), file: path.join(dir, result.file), version: h!.ctx.version });
+      expect(staged.damaged).toEqual([sha]);
+      code = 'EMFILE';
+      await expect(createBackup(h!.ctx, { dir: temp() })).rejects.toThrow(/EMFILE/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('repairs a damaged file of this instance from the backup, also in the folder view', async () => {
+    const { local, ids } = await archiveWithDocuments();
+    const dir = temp();
+    const { file } = await createBackup(h!.ctx, { dir });
+    const { sha, file: stored } = damage(local, ids[0]);
+    const link = path.join(temp(), 'link.pdf');
+    fs.linkSync(stored, link);
+    const mode = fs.statSync(stored).mode;
+    const version = h!.ctx.version;
+    const staged = await stageRestore({ dataDir: h!.ctx.dataDir, file: path.join(dir, file), version, env: {} });
+    expect(staged).toMatchObject({ damaged: [], repair: [sha] });
+    h!.ctx.close();
+    await applyPendingRestore(h!.ctx.dataDir, {});
+    expect(await local.blobs.verify(sha)).toBe(true);
+    expect(fs.readFileSync(link).equals(fs.readFileSync(stored))).toBe(true);
+    expect(fs.statSync(stored).mode).toBe(mode);
+  });
+
+  it('tells the administrators about damaged files, and keeps the last backup without them', async () => {
+    const { local, ids } = await archiveWithDocuments();
+    const ctx = h!.ctx;
+    const dir = temp();
+    ctx.config.update({ backup: { dir, keep: 1 } });
+    const admin = ctx.repos.users.create('chef', 'x', 'admin');
+    const user = ctx.repos.users.create('kind', 'x', 'member');
+    const service = new BackupService(ctx);
+    const good = await service.run('manual');
+    expect(notes(ctx, admin)).toHaveLength(0);
+    const contents = Buffer.from((await local.download(SYSTEM_SCOPE, ids[0], { original: true })).data);
+    const { file } = damage(local, ids[0]);
+    await service.run('manual');
+    const last = await service.run('manual');
+    const status = await service.status();
+    expect(status.lastSuccess).toMatchObject({ damaged: 1, affected: [ids[0]] });
+    expect(status.lastError).toBeNull();
+    expect(status.backups.map((b) => [b.name, b.keptFor])).toEqual([
+      [last.file, ['newest', 'daily']],
+      [good.file, ['intact']],
+    ]);
+    const told = notes(ctx, admin);
+    expect(told).toHaveLength(2);
+    expect(told[0].title).toBe('Backup with damaged files');
+    expect(told[0].body).toContain(`document #${ids[0]}`);
+    expect(notes(ctx, user)).toHaveLength(0);
+
+    // Repaired: the next backup is intact again, and the old one may go.
+    fs.chmodSync(file, 0o640);
+    fs.writeFileSync(file, contents);
+    const repaired = await service.run('manual');
+    expect(repaired.damaged).toBe(0);
+    expect((await service.status()).backups.map((b) => b.name)).toEqual([repaired.file]);
+  }, 20_000);
+
+  it('keeps the files of newer documents after going back to an older backup (#1181)', async () => {
+    const data = temp();
+    fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ archive: { mode: 'builtin' } }));
+    const open = () => {
+      const ctx = new AppContext({ dataDir: data, env: {} });
+      return { ctx, local: ctx.archive() as LocalBackend };
+    };
+    const add = async (local: LocalBackend, title: string) => {
+      const { documentId } = await local.ingest(SYSTEM_SCOPE, { data: makePdf([[title]]), filename: `${title}.pdf` }, 'api', { title, skipAnalysis: true });
+      const { sha } = local.ctx.db.prepare('SELECT blob_sha256 AS sha FROM lib_document_files WHERE document_id = ?').get(documentId) as { sha: string };
+      const old = new Date(Date.now() - 2 * 3_600_000);
+      fs.utimesSync(local.blobs.pathOf(sha), old, old);
+      return sha;
+    };
+    const stop = async ({ ctx, local }: ReturnType<typeof open>) => {
+      await local.close();
+      ctx.close();
+    };
+    let now = open();
+    const { version } = now.ctx;
+    await add(now.local, 'A');
+    const dir = temp();
+    const { file } = await createBackup(now.ctx, { dir });
+    const b = await add(now.local, 'B');
+    await stop(now);
+
+    await stageRestore({ dataDir: data, file: path.join(dir, file), version, env: {} });
+    await applyPendingRestore(data, {});
+    now = open();
+    expect((await now.local.maintenance.run()).orphanFiles).toBe(1);
+    // Not in the archive any more, but put aside; a month later it is deleted.
+    expect(now.local.blobs.has(b)).toBe(false);
+    const days = () => fs.readdirSync(now.local.blobs.unknownDir);
+    expect(fs.readdirSync(path.join(now.local.blobs.unknownDir, days()[0]))).toEqual([b]);
+    expect(await now.local.blobs.purgeUnknown(Date.now() + 29 * 86_400_000)).toBe(0);
+    await stop(now);
+
+    // It was the wrong backup: the previous database is put back, and document B is complete again.
+    const restore = path.join(data, 'restore');
+    const replaced = path.join(restore, fs.readdirSync(restore).find((n) => n.startsWith('replaced-'))!);
+    for (const name of fs.readdirSync(data)) if (/^paperless-ai\.db/.test(name)) fs.rmSync(path.join(data, name));
+    for (const name of fs.readdirSync(replaced)) if (/^paperless-ai\.db/.test(name)) fs.copyFileSync(path.join(replaced, name), path.join(data, name));
+    now = open();
+    expect(await now.local.blobs.verify(b)).toBe(true);
+    expect((await now.local.maintenance.run()).orphanFiles).toBe(0);
+    await stop(now);
+  });
+
+  it('leaves the files alone when another instance uses the same folder, and deletes unknown ones after 30 days', async () => {
+    const { local, ids } = await archiveWithDocuments();
+    const shas = ids.map((id) => (h!.ctx.db.prepare('SELECT blob_sha256 AS sha FROM lib_document_files WHERE document_id = ?').get(id) as { sha: string }).sha);
+    // A second, empty instance on the same folder.
+    expect((await new BlobStore(local.blobs.root).gc(() => false, 0)).orphans).toBe(0);
+    expect(shas.every((s) => local.blobs.has(s))).toBe(true);
+    // One unknown file among known ones.
+    expect((await local.blobs.gc((s) => s !== shas[0], 0)).orphans).toBe(1);
+    expect(local.blobs.has(shas[0])).toBe(false);
+    expect(await local.blobs.purgeUnknown(Date.now() + 32 * 86_400_000)).toBe(1);
+    expect(fs.readdirSync(local.blobs.unknownDir)).toEqual([]);
+    expect(local.blobs.takeBack(() => true)).toBe(0);
   });
 
   it('fails the backup, instead of crashing the process, when the database copy cannot be read', async () => {
@@ -277,6 +504,17 @@ describe('keeping backups per day, week, month and year (#1121)', () => {
     // One file counts for several periods: 21 files instead of 7 + 4 + 12 + 2.
     expect(kept.size).toBe(21);
     expect(kept.get(at(2026, 12, 14).name)).toEqual(['newest', 'daily', 'weekly', 'monthly', 'yearly']);
+  });
+
+  it('keeps the last backup without damaged files while newer ones have some (#1180)', () => {
+    const backups = [14, 13, 12, 11].map((d) => at(2026, 12, d));
+    const keep = { daily: 2, weekly: 0, monthly: 0, yearly: 0 };
+    const kept = (flawed: number[]) => [...retention(backups, keep, new Set(flawed.map((i) => backups[i].name))).keys()].map(day);
+    expect(kept([0, 1])).toEqual(['20261214', '20261213', '20261212']);
+    expect(retention(backups, keep, new Set([backups[0].name])).get(backups[1].name)).toEqual(['daily', 'intact']);
+    // The newest has none, or all have some: nothing more stays.
+    expect(kept([1, 2])).toEqual(['20261214', '20261213']);
+    expect(kept([0, 1, 2, 3])).toEqual(['20261214', '20261213']);
   });
 
   it('skips periods without a backup instead of counting them', () => {
