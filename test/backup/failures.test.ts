@@ -10,8 +10,8 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
-import { checkDatabase, createBackup } from '../../src/server/backup/backup.js';
-import { applyPendingRestore, pendingRestore, RestoreFailedError, stageRestore } from '../../src/server/backup/restore.js';
+import { checkDatabase, createBackup, listBackups } from '../../src/server/backup/backup.js';
+import { applyPendingRestore, pendingRestore, reportRestore, RestoreFailedError, stageRestore } from '../../src/server/backup/restore.js';
 import { BackupService } from '../../src/server/backup/service.js';
 import { TarWriter } from '../../src/server/backup/tar.js';
 import { AppContext } from '../../src/server/context.js';
@@ -310,4 +310,55 @@ describe('a restore that is interrupted', () => {
       .filter((e) => e.isFile());
     expect(left.every((e) => /^[0-9a-f]{64}$/.test(e.name) && fs.statSync(path.join(e.parentPath, e.name)).size > 4)).toBe(true);
   });
+});
+
+describe('a backup folder with backups of another state (#1193)', () => {
+  it('keeps the backups that are newer than the restored one', async () => {
+    const { data, env } = await onDisk(['Invoice']);
+    const dir = makeTempDir();
+    let ctx = open(data, { ...env, BACKUP_DIR: dir });
+    const older = await createBackup(ctx, { dir });
+    await add(ctx, ['Contract']);
+    const newer = await createBackup(ctx, { dir });
+    expect([older.documents, newer.documents]).toEqual([1, 2]);
+    await (ctx.archive() as LocalBackend).close();
+    ctx.close();
+
+    await stageRestore({ dataDir: data, file: path.join(dir, older.file), version: ctx.version, env: {} });
+    const staged = await applyPendingRestore(data, {});
+    ctx = open(data, { ...env, BACKUP_DIR: dir });
+    reportRestore(ctx, staged!);
+    expect(titlesOf(ctx)).toEqual(['Invoice']);
+    // The backup made up for after the start holds the old state, and is the newest of the day.
+    const service = new BackupService(ctx);
+    const later = await service.run('catch-up');
+    expect(later.documents).toBe(1);
+    const { backups } = await service.status();
+    // The restored one is an older backup of the same day: it goes as before.
+    expect(backups.map((b) => [b.name, b.keptFor])).toEqual([
+      [later.file, ['newest', 'daily']],
+      [newer.file, ['restored']],
+    ]);
+    // Backups made since then are kept as set, not all of them.
+    const last = await service.run('manual');
+    expect((await listBackups(dir)).map((b) => b.name)).toEqual([last.file, newer.file]);
+    // A month later the settings count again for all of them.
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 31 * 24 * 3_600_000);
+    expect((await service.status()).backups.map((b) => b.keptFor)).toEqual([['newest', 'daily'], []]);
+    vi.restoreAllMocks();
+    await (ctx.archive() as LocalBackend).close();
+  }, 30_000);
+
+  it('gives two instances files of their own when both start in the same second', async () => {
+    const [a, b] = [await archive(['Invoice']), await archive(['Contract', 'Letter'])];
+    const dir = makeTempDir();
+    const made = await Promise.all([a, b].map((h) => createBackup(h.ctx, { dir })));
+    expect(new Set(made.map((m) => m.file)).size).toBe(2);
+    expect(fs.readdirSync(dir).sort()).toEqual(made.map((m) => m.file).sort());
+    for (const m of made) {
+      const staged = await stageRestore({ dataDir: makeTempDir(), file: path.join(dir, m.file), version: a.ctx.version, env: {} });
+      expect(staged.manifest.documents).toBe(m.documents);
+    }
+  }, 30_000);
 });

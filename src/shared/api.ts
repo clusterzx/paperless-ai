@@ -1108,9 +1108,9 @@ export interface DocumentNote {
 /** A backup file in the backup folder (#1076). */
 /**
  * Why a backup file stays (#1121): the newest one, the newest of a day, week, month or year, or the
- * last one without damaged files (#1180).
+ * last one without damaged files (#1180), or one that is newer than the restored backup (#1193).
  */
-export type BackupKeptFor = 'newest' | 'intact' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type BackupKeptFor = 'newest' | 'intact' | 'restored' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export interface BackupFileInfo {
   name: string;

@@ -79,6 +79,7 @@ const de: Record<string, string> = {
   'Download {name}': '{name} herunterladen',
   newest: 'neuestes',
   'last without damaged files': 'letztes ohne beschädigte Dateien',
+  'newer than the restored one': 'neuer als das eingespielte',
   daily: 'täglich',
   weekly: 'wöchentlich',
   monthly: 'monatlich',

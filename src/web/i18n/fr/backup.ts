@@ -81,6 +81,7 @@ const fr: Record<string, string> = {
   'Download {name}': 'Télécharger {name}',
   newest: 'la plus récente',
   'last without damaged files': 'la dernière sans fichier endommagé',
+  'newer than the restored one': 'plus récente que celle restaurée',
   daily: 'quotidienne',
   weekly: 'hebdomadaire',
   monthly: 'mensuelle',
