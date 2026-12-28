@@ -122,6 +122,17 @@ describe('backup and restore', () => {
     return { local, ids };
   }
 
+  const shaOf = (id: number) =>
+    (h!.ctx.db.prepare('SELECT blob_sha256 AS sha FROM lib_document_files WHERE document_id = ?').get(id) as { sha: string }).sha;
+
+  /** Change a byte of a stored file, as a disk error would. */
+  function damage(file: string): void {
+    const bytes = fs.readFileSync(file);
+    bytes[100] ^= 0xff;
+    fs.chmodSync(file, 0o640);
+    fs.writeFileSync(file, bytes);
+  }
+
   for (const password of ['', 'Familie 2026!']) {
     it(`restores documents, files and settings into a fresh instance${password ? ' (encrypted)' : ''}`, async () => {
       const { local, ids } = await archiveWithDocuments();
@@ -210,6 +221,65 @@ describe('backup and restore', () => {
     await local.blobs.remove(other.sha);
     expect(local.blobs.has(other.sha)).toBe(true);
     release();
+  });
+
+  for (const password of ['', 'Familie 2026!']) {
+    it(`notes a damaged file and restores everything else${password ? ' (encrypted)' : ''}`, async () => {
+      const { local, ids } = await archiveWithDocuments();
+      const [good, bad] = ids.map(shaOf);
+      damage(local.blobs.pathOf(bad));
+      const original = await local.download(SYSTEM_SCOPE, ids[0], { original: true });
+      const dir = temp();
+      const result = await createBackup(h!.ctx, { dir, password });
+      expect(result).toMatchObject({ documents: 2, files: 2, missing: 0, damaged: [bad] });
+
+      const fresh = temp();
+      const staged = await stageRestore({ dataDir: fresh, file: path.join(dir, result.file), password, version: h!.ctx.version });
+      expect(staged.manifest).toMatchObject({ files: 2, missing: [], damaged: [bad] });
+      expect(staged.damaged).toEqual([{ sha256: bad, titles: ['Mietvertrag'] }]);
+      // A store of its own: the settings of the backup name the one of the old instance.
+      const env = { PAPERLESS_AI_STORAGE_DIR: path.join(fresh, 'library') };
+      await applyPendingRestore(fresh, env);
+
+      const ctx = new AppContext({ dataDir: fresh, env });
+      try {
+        const restored = ctx.archive() as LocalBackend;
+        const docs = await restored.queryDocuments(SYSTEM_SCOPE, { filter: {}, limit: 10 });
+        expect(docs.results.map((d) => d.title).sort()).toEqual(['Mietvertrag', 'Stromrechnung']);
+        const file = await restored.download(SYSTEM_SCOPE, ids[0], { original: true });
+        expect(Buffer.from(file.data).equals(Buffer.from(original.data))).toBe(true);
+        // The damaged copy does not get into the new store.
+        expect([restored.blobs.has(good), restored.blobs.has(bad)]).toEqual([true, false]);
+      } finally {
+        ctx.close();
+      }
+    });
+  }
+
+  it('restores a backup in which a file was damaged later, but not one in which a file is missing', async () => {
+    const { ids } = await archiveWithDocuments();
+    const bad = shaOf(ids[1]);
+    const dir = temp();
+    const { file } = await createBackup(h!.ctx, { dir });
+    const entries: [string, Buffer][] = [];
+    await readTar(fs.createReadStream(path.join(dir, file)), async (e, content) => {
+      entries.push([e.name, await collect(content)]);
+    });
+    // As backups made before damaged files were noted: nothing about them in the description.
+    const description = entries.find(([name]) => name === 'manifest.json')!;
+    const { damaged: _, ...old } = JSON.parse(description[1].toString()) as Record<string, unknown>;
+    description[1] = Buffer.from(JSON.stringify(old));
+    const blob = entries.find(([name]) => name.endsWith(bad))!;
+    blob[1][100] ^= 0xff;
+    const changed = path.join(dir, 'changed.tar');
+    fs.writeFileSync(changed, await tarOf(entries));
+    const fresh = temp();
+    const staged = await stageRestore({ dataDir: fresh, file: changed, version: h!.ctx.version });
+    expect(staged.damaged).toEqual([{ sha256: bad, titles: ['Mietvertrag'] }]);
+
+    fs.writeFileSync(changed, await tarOf(entries.filter((e) => e !== blob)));
+    await expect(stageRestore({ dataDir: fresh, file: changed, version: h!.ctx.version })).rejects.toThrow(/incomplete/);
+    expect(pendingRestore(fresh)).toBeNull();
   });
 
   it('fails the backup, instead of crashing the process, when the database copy cannot be read', async () => {

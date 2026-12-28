@@ -11,6 +11,7 @@ const de: Record<string, string> = {
   '{date}: {documents} documents, {size}': '{date}: {documents} Dokumente, {size}',
   'none yet': 'noch keins',
   '{n} files of the archive were missing': '{n} Dateien des Archivs fehlten',
+  '{n} files of the archive were damaged': '{n} Dateien des Archivs waren beschädigt',
   'Next backup': 'Nächstes Backup',
   'not scheduled': 'nicht geplant',
   'Backup files': 'Backup-Dateien',
@@ -60,6 +61,9 @@ const de: Record<string, string> = {
   'Password of the backup': 'Passwort des Backups',
   'Set up anew instead': 'Stattdessen neu einrichten',
   'Backup checked': 'Backup geprüft',
+  'Damaged files are left out': 'Beschädigte Dateien werden ausgelassen',
+  'Everything else is restored. These files do not match their checksum; an older backup may still have them:':
+    'Alles andere wird wiederhergestellt. Diese Dateien stimmen nicht mit ihrer Prüfsumme überein; ein älteres Backup enthält sie vielleicht noch:',
   'Backup of {date}': 'Backup vom {date}',
   '{documents} documents and {files} files, Paperless-AI {version}.': '{documents} Dokumente und {files} Dateien, Paperless-AI {version}.',
   'Set these environment variables again': 'Diese Umgebungsvariablen wieder setzen',

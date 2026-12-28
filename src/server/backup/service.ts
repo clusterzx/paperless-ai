@@ -190,6 +190,10 @@ export class BackupService {
       log.info(
         `Backup ${result.file} written: ${result.documents ?? 0} document(s), ${result.files} file(s), ${(result.bytes / 1024 / 1024).toFixed(1)} MB in ${(result.ms / 1000).toFixed(1)} s${removed.length ? `; ${removed.length} older backup(s) deleted` : ''}`,
       );
+      if (result.damaged.length)
+        await this.notifyDamaged(result).catch((e: unknown) =>
+          log.warn(`Could not report the damaged files: ${describeError(e)}`),
+        );
       return result;
     } catch (err) {
       const message = describeError(err);
@@ -200,16 +204,26 @@ export class BackupService {
     }
   }
 
+  private notifyFailure(message: string): Promise<void> {
+    return this.notify('backup.failed', 'Backup failed', message, `The backup failed:\n\n${message}`);
+  }
+
+  /** The backup is made, but older ones with the undamaged files are deleted in time. */
+  private notifyDamaged({ file, damaged }: BackupResult): Promise<void> {
+    const names = `${damaged.slice(0, 5).join(', ')}${damaged.length > 5 ? ' …' : ''}`;
+    const message = `${damaged.length} file(s) of the archive do not match their checksum: ${names}. A restore of ${file} leaves them out. Older backups may still have undamaged copies: keep one of them before it is deleted.`;
+    return this.notify('backup.damaged', 'Damaged files in the archive', message, message);
+  }
+
   /** Tell the administrators: in the app, by e-mail (SMTP), and the webhook of the settings. */
-  private async notifyFailure(message: string): Promise<void> {
-    const title = 'Backup failed';
+  private async notify(event: string, title: string, message: string, mail: string): Promise<void> {
     const admins = this.ctx.repos.users.list().filter((u) => u.role === 'admin' && !u.disabled_at);
     for (const a of admins) this.ctx.repos.notifications.add(a.id, { title, body: message, link: '/settings?tab=backup' });
     const to = admins.map((a) => a.email).filter((e): e is string => Boolean(e));
-    if (to.length && smtpConfigured(this.ctx)) await sendMail(this.ctx, to, `Paperless-AI: ${title}`, `The backup failed:\n\n${message}`);
+    if (to.length && smtpConfigured(this.ctx)) await sendMail(this.ctx, to, `Paperless-AI: ${title}`, mail);
     const url = this.ctx.cfg.backup.webhookUrl;
     if (url) {
-      const body = JSON.stringify({ event: 'backup.failed', at: new Date().toISOString(), message });
+      const body = JSON.stringify({ event, at: new Date().toISOString(), message });
       await withRetries(`Backup webhook ${new URL(url).host}`, async () => {
         const res = await fetch(url, {
           method: 'POST',

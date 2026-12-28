@@ -39,7 +39,7 @@ One file per backup, named `paperless-ai-backup-<date>-<time>.tar` (or `.tar.enc
 - **Backups kept**, per period: *Daily*, *Weekly*, *Monthly* and *Yearly* keep the newest backup of each of the last days, weeks, months and years that have a backup (default 7 / 0 / 0 / 0). A period without a backup, e.g. a week the computer was off, is skipped and does not count, so an older backup stands in for it. One file counts for several periods (the newest backup of a month is also the one of its week and day), and the newest backup always stays. With daily backups, 7 / 4 / 12 / 2 keeps about two years of history in about 20 files. The others are deleted after a successful backup; several backups of one day leave the newest of that day. The list shows why each file stays (*newest*, *daily*, *weekly* …) and the total size, and the settings an estimate of the space from the size of the last backup. Only files named like a backup are ever touched.
 - **Password** (optional): encrypts the backup (AES-256-GCM, key from the password with scrypt). **Without the password a backup cannot be restored**: keep it outside Paperless-AI, e.g. in a password manager. Without a password, anyone who has a backup file can read your documents and the keys of this instance.
 - **Include the search index** (default off): the backup gets larger; after a restore *Ask your archive* works at once instead of embedding the archive again.
-- **Webhook when a backup fails** (optional): a `POST` with `{"event": "backup.failed", "at": "…", "message": "…"}`, e.g. to [ntfy](https://ntfy.sh) or Home Assistant. Administrators are also told in the app and, when an [e-mail server](configuration.md) is set up, by e-mail.
+- **Webhook when a backup fails** (optional): a `POST` with `{"event": "backup.failed", "at": "…", "message": "…"}`, e.g. to [ntfy](https://ntfy.sh) or Home Assistant. When a backup is made but contains damaged files, the event is `backup.damaged`. Administrators are also told in the app and, when an [e-mail server](configuration.md) is set up, by e-mail.
 
 On the command line (uses the settings of the backup page):
 
@@ -48,6 +48,8 @@ docker compose exec paperless-ai node dist/server/cli.js backup
 ```
 
 A file the database knows but the archive no longer has is noted in the backup (*… files of the archive were missing*) instead of failing it.
+
+The backup also compares every file with its checksum. Files that no longer match, e.g. after a disk error, are noted (*… files of the archive were damaged*), and administrators are told as when a backup fails. Older backups may still have undamaged copies: keep one of them before it is deleted. In the `.tar` file a stored file is `files/ab/cd/<checksum>`; in the storage folder it is `blobs/ab/cd/<checksum>`.
 
 ### On a NAS or in Nextcloud
 
@@ -95,7 +97,7 @@ To restore on a new server, mount the same folder there: the setup lists its bac
 
 ## Restoring
 
-A backup is checked completely before anything changes: format, version, the checksum of every part and of every file, and the password. A damaged or incomplete file, a wrong password or a backup of a newer Paperless-AI version is refused. A backup of an older version is fine: its database is brought up to date at the start.
+A backup is checked completely before anything changes: format, version, the checksum of every part and of every file, and the password. An incomplete backup, one whose database or settings are damaged, a wrong password or a backup of a newer Paperless-AI version is refused. If only stored files of the archive are damaged, they are left out and listed, and everything else is restored. A backup of an older version is fine: its database is brought up to date at the start.
 
 ### In the setup of a fresh installation
 
@@ -134,4 +136,4 @@ The password comes from `BACKUP_PASSWORD` or from a file (`--password-file /run/
 | `BACKUP_KEEP` (or `BACKUP_KEEP_DAILY`), `BACKUP_KEEP_WEEKLY`, `BACKUP_KEEP_MONTHLY`, `BACKUP_KEEP_YEARLY` | backups kept per day, week, month and year (default `7`, `0`, `0`, `0`) |
 | `BACKUP_PASSWORD` | encrypts the backups; also the password for `cli.js restore` |
 | `BACKUP_INCLUDE_INDEX` | include the search index of *Ask your archive* (default off) |
-| `BACKUP_WEBHOOK_URL` | called when a backup fails |
+| `BACKUP_WEBHOOK_URL` | called when a backup fails or contains damaged files |

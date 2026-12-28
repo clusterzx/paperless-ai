@@ -145,6 +145,49 @@ describe('backups over the API', () => {
       server.close();
     }
   });
+
+  it('reports damaged files to the administrators and the webhook, and names them when restoring', async () => {
+    const hooks: unknown[] = [];
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        hooks.push(JSON.parse(raw));
+        res.end('ok');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const dir = temp();
+      const { h, cookie } = await archive(dir, { webhookUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook` });
+      const { sha } = h.ctx.db.prepare('SELECT blob_sha256 AS sha FROM lib_document_files').get() as { sha: string };
+      const stored = (h.ctx.archive() as LocalBackend).blobs.pathOf(sha);
+      const bytes = fs.readFileSync(stored);
+      bytes[100] ^= 0xff;
+      fs.chmodSync(stored, 0o640);
+      fs.writeFileSync(stored, bytes);
+
+      const s = await backupNow(h, cookie);
+      expect(s.lastError).toBeNull();
+      expect(s.lastSuccess).toMatchObject({ files: 1, missing: 0, damaged: [sha] });
+      expect(hooks).toEqual([{ event: 'backup.damaged', at: expect.any(String), message: expect.stringContaining(sha) }]);
+      const admin = h.ctx.repos.users.byUsername('admin')!.id;
+      expect(h.ctx.repos.notifications.list(admin)[0]).toMatchObject({
+        title: 'Damaged files in the archive',
+        body: expect.stringContaining(sha),
+        link: '/settings?tab=backup',
+      });
+
+      const fresh = withSetupCode(await createHarness({ configured: false }));
+      harnesses.push(fresh);
+      fresh.ctx.config.update({ backup: { dir } });
+      const res = await fresh.inject({ method: 'POST', url: '/api/setup/restore', payload: { name: s.lastSuccess!.file } });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json() as RestoreResult).toMatchObject({ documents: 1, files: 0, damaged: [{ sha256: sha, titles: ['Strom'] }] });
+    } finally {
+      server.close();
+    }
+  });
 });
 
 describe('restoring in the setup', () => {

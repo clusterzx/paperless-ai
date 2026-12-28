@@ -11,6 +11,7 @@ const fr: Record<string, string> = {
   '{date}: {documents} documents, {size}': '{date} : {documents} documents, {size}',
   'none yet': 'aucune pour l’instant',
   '{n} files of the archive were missing': '{n} fichiers de l’archive étaient absents',
+  '{n} files of the archive were damaged': '{n} fichiers de l’archive étaient endommagés',
   'Next backup': 'Prochaine sauvegarde',
   'not scheduled': 'non planifiée',
   'Backup files': 'Fichiers de sauvegarde',
@@ -61,6 +62,9 @@ const fr: Record<string, string> = {
   'Password of the backup': 'Mot de passe de la sauvegarde',
   'Set up anew instead': 'Faire plutôt une nouvelle installation',
   'Backup checked': 'Sauvegarde vérifiée',
+  'Damaged files are left out': 'Les fichiers endommagés sont ignorés',
+  'Everything else is restored. These files do not match their checksum; an older backup may still have them:':
+    'Tout le reste est restauré. Ces fichiers ne correspondent pas à leur somme de contrôle ; une sauvegarde plus ancienne les contient peut-être encore :',
   'Backup of {date}': 'Sauvegarde du {date}',
   '{documents} documents and {files} files, Paperless-AI {version}.':
     '{documents} documents et {files} fichiers, Paperless-AI {version}.',

@@ -46,6 +46,8 @@ export interface BackupManifest {
   files: number;
   /** Files the database knows that were not in the store (a damaged archive). */
   missing: string[];
+  /** Files in the backup whose content does not match their checksum (not noted by older versions). */
+  damaged?: string[];
   includesIndex: boolean;
   /** SHA-256 of config.json, paperless-ai.db and index.db. */
   checksums: Record<string, string>;
@@ -59,6 +61,8 @@ export interface BackupResult {
   documents: number | null;
   files: number;
   missing: number;
+  /** Checksums of the files that were already damaged in the store. */
+  damaged: string[];
   encrypted: boolean;
   ms: number;
 }
@@ -164,6 +168,7 @@ export async function createBackup(
     const tar = new TarWriter(tarStream);
     const checksums: Record<string, string> = {};
     const missing: string[] = [];
+    const damaged: string[] = [];
     try {
       const format: BackupFormat = {
         format: BACKUP_FORMAT,
@@ -183,20 +188,24 @@ export async function createBackup(
         const file = store!.pathOf(sha);
         const st = await fsp.stat(file).catch(() => null);
         if (!st) missing.push(sha);
-        // Blobs are named by their checksum: the restore checks each one.
-        else
-          await tar.addStream(
-            `files/${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}`,
-            st.size,
+        else {
+          // Blobs are named by their checksum: a damaged one is noted here and left out by the restore.
+          let actual = '';
+          const source: Readable = pipeStreams(
             fs.createReadStream(file),
-            st.mtimeMs,
+            hashing((h) => (actual = h)),
+            () => undefined,
           );
+          await tar.addStream(`files/${sha.slice(0, 2)}/${sha.slice(2, 4)}/${sha}`, st.size, source, st.mtimeMs);
+          if (actual !== sha) damaged.push(sha);
+        }
         opts.onProgress?.(++done, shas.length);
       }
       const manifest: BackupManifest = {
         documents,
         files: shas.length - missing.length,
         missing,
+        damaged,
         includesIndex: Boolean(index),
         checksums,
         environment: [...new Set(Object.values(ctx.config.lockedPaths))].sort(),
@@ -217,6 +226,7 @@ export async function createBackup(
     await dirHandle?.sync().catch(() => undefined);
     await dirHandle?.close();
     if (missing.length) log.warn(`Backup ${name}: ${missing.length} file(s) of the archive are missing in the store`);
+    if (damaged.length) log.warn(`Backup ${name}: ${damaged.length} file(s) of the archive are damaged in the store`);
     const bytes = (await fsp.stat(target)).size;
     return {
       file: name,
@@ -224,6 +234,7 @@ export async function createBackup(
       documents,
       files: shas.length - missing.length,
       missing: missing.length,
+      damaged,
       encrypted,
       ms: Date.now() - started,
     };

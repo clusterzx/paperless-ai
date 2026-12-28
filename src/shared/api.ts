@@ -1137,6 +1137,8 @@ export interface BackupStatus {
     documents: number | null;
     files: number;
     missing: number;
+    /** Checksums of the files that were damaged in the archive; not noted by older versions. */
+    damaged?: string[];
     encrypted: boolean;
     ms: number;
   } | null;
@@ -1159,6 +1161,8 @@ export interface RestoreResult {
   mode: ArchiveMode;
   documents: number | null;
   files: number;
+  /** Files that do not match their checksum, with the titles of their documents: left out. */
+  damaged: { sha256: string; titles: string[] }[];
   /** Settings that came from environment variables on the old instance: set them here as well. */
   environment: string[];
   /** "now": this server restarts by itself; "manual": restart it (e.g. docker restart). */

@@ -163,6 +163,12 @@ export function BackupSection({
                 {s.lastSuccess?.missing ? (
                   <span className="text-warn"> · {t('{n} files of the archive were missing', { n: s.lastSuccess.missing })}</span>
                 ) : null}
+                {s.lastSuccess?.damaged?.length ? (
+                  <span className="text-warn">
+                    {' '}
+                    · {t('{n} files of the archive were damaged', { n: s.lastSuccess.damaged.length })}
+                  </span>
+                ) : null}
               </dd>
               <dt className="text-muted">{t('Next backup')}</dt>
               <dd>{s.nextRunAt ? formatDate(s.nextRunAt) : t('not scheduled')}</dd>

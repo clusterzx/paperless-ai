@@ -37,7 +37,7 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
       .catch((err) => setError(errorMessage(err)));
   }, []);
 
-  // After the restart the instance answers again: on to the sign-in.
+  // After the restart the instance answers again: on to the sign-in. A list of damaged files stays until it was read.
   useEffect(() => {
     if (result?.restart !== 'now') return;
     const timer = setInterval(() => {
@@ -46,7 +46,7 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
           if (!s.setupRequired) {
             setBack(true);
             clearInterval(timer);
-            setTimeout(() => window.location.assign('/'), 1500);
+            if (!result.damaged.length) setTimeout(() => window.location.assign('/'), 1500);
           }
         })
         .catch(() => undefined);
@@ -86,13 +86,29 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
               version: result.version,
             })}
           </p>
+          {result.damaged.length > 0 && (
+            <Alert tone="warn" title={t('Damaged files are left out')}>
+              <p className="mb-2">
+                {t('Everything else is restored. These files do not match their checksum; an older backup may still have them:')}
+              </p>
+              <ul className="max-h-48 list-disc overflow-y-auto pl-4 break-all">
+                {result.damaged.map((f) => (
+                  <li key={f.sha256}>{f.titles.join(', ') || f.sha256}</li>
+                ))}
+              </ul>
+            </Alert>
+          )}
           {result.environment.length > 0 && (
             <Alert tone="warn" title={t('Set these environment variables again')}>
               <p className="mb-2">{t('On the old instance these settings came from environment variables; they are not in the backup:')}</p>
               <code className="block font-mono text-xs break-all">{result.environment.join(', ')}</code>
             </Alert>
           )}
-          {result.restart === 'now' ? (
+          {back && result.damaged.length > 0 ? (
+            <Button variant="primary" onClick={() => window.location.assign('/')}>
+              {t('Sign in')}
+            </Button>
+          ) : result.restart === 'now' ? (
             <Alert tone="info">
               <span className="flex items-center gap-2">
                 {!back && <Spinner className="size-4" />}

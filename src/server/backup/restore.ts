@@ -1,9 +1,9 @@
 /**
  * Restoring a backup (#1076): the file is read and checked completely (format, version, the
  * checksum of every part) into data/restore/pending; only a complete, correct backup is marked
- * ready. It is put in place at the next start, before the database is opened: the database,
- * the settings and the search index of the instance move to data/restore/replaced-<time>, the
- * files of the archive are added to its store.
+ * ready (damaged files of the archive are left out and listed). It is put in place at the next
+ * start, before the database is opened: the database, the settings and the search index of the
+ * instance move to data/restore/replaced-<time>, the files of the archive are added to its store.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -11,6 +11,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { PassThrough } from 'node:stream';
+import Database from 'better-sqlite3';
 import { ConfigStore } from '../config/store.js';
 import { logger } from '../logger.js';
 import { compareVersions } from '../util/version.js';
@@ -23,9 +24,17 @@ const log = logger.child({ module: 'backup' });
 const FILE_ENTRY = /^files\/([0-9a-f]{2})\/([0-9a-f]{2})\/([0-9a-f]{64})$/;
 const PARTS = ['config.json', 'paperless-ai.db', 'index.db'] as const;
 
+export interface DamagedFile {
+  sha256: string;
+  /** The documents it belongs to; empty for a file that was not taken in yet. */
+  titles: string[];
+}
+
 export interface StagedRestore {
   format: BackupFormat;
   manifest: BackupManifest;
+  /** Files that do not match their checksum: left out, everything else is restored. */
+  damaged: DamagedFile[];
   stagedAt: string;
 }
 
@@ -73,9 +82,24 @@ async function text(content: AsyncIterable<Buffer>, max = 10 * 1024 * 1024): Pro
   return Buffer.concat(parts).toString('utf8');
 }
 
+/** The damaged files with the titles of their documents, from the database of the backup. */
+function describeDamaged(database: string, damaged: string[]): DamagedFile[] {
+  if (!damaged.length) return [];
+  const db = new Database(database, { readonly: true });
+  try {
+    const titles = db.prepare(
+      'SELECT DISTINCT d.title FROM lib_document_files f JOIN lib_documents d ON d.id = f.document_id WHERE f.blob_sha256 = ? ORDER BY d.title',
+    );
+    return damaged.map((sha256) => ({ sha256, titles: (titles.all(sha256) as { title: string }[]).map((r) => r.title) }));
+  } finally {
+    db.close();
+  }
+}
+
 /**
- * Check a backup file completely and unpack it for the next start. Throws for a wrong password,
- * a damaged or incomplete file, or one made by a newer version.
+ * Check a backup file completely and unpack it for the next start. Damaged files of the archive are
+ * left out and listed. Throws for a wrong password, any other damage, an incomplete file, or one
+ * made by a newer version.
  */
 export async function stageRestore(opts: {
   dataDir: string;
@@ -104,6 +128,7 @@ export async function stageRestore(opts: {
     let manifest: BackupManifest | null = null;
     const checksums: Record<string, string> = {};
     let files = 0;
+    const damaged: string[] = [];
     const onEntry = async (entry: { name: string }, content: AsyncIterable<Buffer>) => {
       if (!format) {
         if (entry.name !== 'format.json') throw new Error('This is not a backup of Paperless-AI');
@@ -122,9 +147,13 @@ export async function stageRestore(opts: {
       }
       const m = FILE_ENTRY.exec(entry.name);
       if (m) {
-        const sha = await save(content, path.join(dir, 'files', m[1], m[2], m[3]));
-        if (sha !== m[3] || m[3].slice(0, 2) !== m[1] || m[3].slice(2, 4) !== m[2])
-          throw new Error(`The backup file is damaged (a file of the archive does not match its checksum)`);
+        if (m[3].slice(0, 2) !== m[1] || m[3].slice(2, 4) !== m[2])
+          throw new Error('The backup file is damaged (a file of the archive is in the wrong place)');
+        const file = path.join(dir, 'files', m[1], m[2], m[3]);
+        if ((await save(content, file)) !== m[3]) {
+          await fsp.rm(file, { force: true });
+          damaged.push(m[3]);
+        }
         files++;
         return;
       }
@@ -149,7 +178,13 @@ export async function stageRestore(opts: {
         throw new Error(`The backup file is damaged (${part} does not match its checksum)`);
     }
     if (files !== man.files) throw new Error('The backup file is incomplete (files of the archive are missing)');
-    const staged: StagedRestore = { format: fmt, manifest: man, stagedAt: new Date().toISOString() };
+    if (damaged.length) log.warn(`${damaged.length} file(s) of the backup are damaged and left out: ${damaged.join(', ')}`);
+    const staged: StagedRestore = {
+      format: fmt,
+      manifest: man,
+      damaged: describeDamaged(path.join(dir, 'paperless-ai.db'), damaged),
+      stagedAt: new Date().toISOString(),
+    };
     await fsp.writeFile(readyFile(opts.dataDir), JSON.stringify(staged, null, 2));
     return staged;
   } catch (err) {
