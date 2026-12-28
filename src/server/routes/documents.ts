@@ -500,12 +500,12 @@ export const documentRoutes =
       async (req) => {
         const { limit, query } = req.query;
         const backend = ctx.backend(req.access!);
-        // Document ids (#1169): one id comes first, then what the text search finds; several are the
-        // documents to test with, in the order typed.
+        // Document ids (#1169): one id comes first, then what the text search finds; several, or one
+        // written as "#12", are the documents to test with, in the order typed.
         const ids = typedDocumentIds(query ?? '')?.slice(0, limit);
         const byId = ids ? (await backend.queryDocuments({ filter: { ids }, limit: ids.length })).results : [];
         const found = (ids ?? []).flatMap((id) => byId.find((d) => d.id === id) ?? []);
-        if (ids && ids.length > 1) return found.map(summary);
+        if (ids && (ids.length > 1 || (found.length && query!.includes('#')))) return found.map(summary);
         const res = await backend.searchDocuments({ pageSize: limit, query });
         return [...found, ...res.results.filter((d) => !found.some((f) => f.id === d.id))].slice(0, limit).map(summary);
       },
