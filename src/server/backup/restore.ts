@@ -18,8 +18,17 @@ import { compareVersions } from '../util/version.js';
 import Database from 'better-sqlite3';
 import { overwriteDamaged, sha256Of } from '../archive/blobs.js';
 import { noteCorruptBlobs } from '../archive/maintenance.js';
+import { tellAdmins } from '../adminNotice.js';
 import type { AppContext } from '../context.js';
-import { BACKUP_FORMAT, checkDatabase, documentList, documentsOf, type BackupFormat, type BackupManifest } from './backup.js';
+import {
+  BACKUP_FORMAT,
+  checkCopy,
+  documentList,
+  documentsOf,
+  fsyncFile,
+  type BackupFormat,
+  type BackupManifest,
+} from './backup.js';
 import { BackupPasswordError, decryptStream, ENCRYPTION_MAGIC } from './crypto.js';
 import { readTar } from './tar.js';
 
@@ -55,9 +64,9 @@ export async function isEncrypted(file: string): Promise<boolean> {
   }
 }
 
-/** The folder of the archive's files under the settings in `dataDir` and the environment. */
-const storeRoot = (dataDir: string, env: NodeJS.ProcessEnv) =>
-  path.resolve(ConfigStore.load(dataDir, env).current.archive.builtin.storageDir || path.join(dataDir, 'library'));
+/** The folder of the archive's files under the settings in `configDir` (of this instance, or of the backup) and the environment. */
+const storeRoot = (dataDir: string, env: NodeJS.ProcessEnv, configDir = dataDir) =>
+  path.resolve(ConfigStore.load(configDir, env).current.archive.builtin.storageDir || path.join(dataDir, 'library'));
 
 /** The documents of the unpacked database these files belong to. */
 function affectedDocuments(file: string, shas: string[]): StagedRestore['affected'] {
@@ -194,8 +203,9 @@ export async function stageRestore(opts: {
         throw new Error(`The backup file is damaged (${part} does not match its checksum)`);
     }
     if (files !== man.files) throw new Error('The backup file is incomplete (files of the archive are missing)');
-    const dbProblem = checkDatabase(path.join(dir, 'paperless-ai.db'));
-    if (dbProblem) throw new Error(`The backup file is damaged (paperless-ai.db: ${dbProblem})`);
+    const { problem, indexEmptied } = await checkCopy(path.join(dir, 'paperless-ai.db'));
+    if (problem) throw new Error(`The backup file is damaged (paperless-ai.db: ${problem})`);
+    if (indexEmptied) log.warn('The full text index in this backup is damaged: it is built again after the restore');
     const affected = affectedDocuments(path.join(dir, 'paperless-ai.db'), [...damaged, ...man.missing]);
     if (damaged.length)
       log.warn(
@@ -226,72 +236,126 @@ async function move(from: string, to: string): Promise<void> {
     await fsp.rename(from, to);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
-    await fsp.copyFile(from, to);
+    // Another volume: never half a file under the real name, whatever interrupts the copy.
+    const tmp = `${to}.restoring`;
+    try {
+      await fsp.copyFile(from, tmp);
+      await fsyncFile(tmp);
+      await fsp.rename(tmp, to);
+    } catch (e) {
+      await fsp.rm(tmp, { force: true }).catch(() => undefined);
+      throw e;
+    }
     await fsp.rm(from, { force: true });
   }
 }
 
+/** Put in place where the old files go, and whether they are all there: a start that was interrupted goes on with it. */
+interface Swap {
+  replaced: string;
+  outDone: boolean;
+}
+
+const OWN_FILES = [
+  'paperless-ai.db',
+  'paperless-ai.db-wal',
+  'paperless-ai.db-shm',
+  'index.db',
+  'index.db-wal',
+  'index.db-shm',
+  'config.json',
+  'config.json.bak',
+];
+
+/** The restore could not be done, and nothing of this instance was changed. */
+export class RestoreFailedError extends Error {}
+
 /**
  * Put a checked backup in place (at the start, before the database is opened). The database,
  * settings and search index of this instance are kept in data/restore/replaced-<time>.
+ *
+ * First the files of the archive, which can take long and can fill the disk: when that fails, the
+ * restore is given up (RestoreFailedError) and this instance goes on as it was. Only then the
+ * databases are exchanged, noting how far it got. Whenever the process ends, the next start goes on
+ * from there; it must never move the restored database away again.
  */
 export async function applyPendingRestore(dataDir: string, env: NodeJS.ProcessEnv = process.env): Promise<StagedRestore | null> {
   const staged = pendingRestore(dataDir);
   if (!staged) return null;
   const dir = stageDir(dataDir);
   const time = new Date().toISOString().replace(/[:.]/g, '-');
-  const replaced = path.join(dataDir, 'restore', `replaced-${time}`);
-  for (const name of [
-    'paperless-ai.db',
-    'paperless-ai.db-wal',
-    'paperless-ai.db-shm',
-    'index.db',
-    'index.db-wal',
-    'index.db-shm',
-    'config.json',
-    'config.json.bak',
-  ]) {
-    const file = path.join(dataDir, name);
-    if (fs.existsSync(file)) await move(file, path.join(replaced, name));
+  const swapFile = path.join(dir, 'SWAP');
+  const noteSwap = async (s: Swap) => {
+    await fsp.writeFile(`${swapFile}.tmp`, JSON.stringify(s));
+    await fsyncFile(`${swapFile}.tmp`);
+    await fsp.rename(`${swapFile}.tmp`, swapFile);
+  };
+  let swap: Swap | null = fs.existsSync(swapFile) ? (JSON.parse(await fsp.readFile(swapFile, 'utf8')) as Swap) : null;
+  // In place already without a note: interrupted while an earlier version put it there.
+  const inPlace = !swap && !fs.existsSync(path.join(dir, 'paperless-ai.db'));
+  let files = 0;
+  if (!swap) {
+    try {
+      files = await placeFiles(dir, storeRoot(dataDir, env, inPlace ? dataDir : dir), new Set(staged.repair));
+      if (staged.damaged?.length) {
+        const aside = path.join(dataDir, 'restore', `damaged-${time}`);
+        for (const sha of await fsp.readdir(path.join(dir, 'damaged')).catch(() => [] as string[]))
+          await move(path.join(dir, 'damaged', sha), path.join(aside, sha));
+        log.warn(`${staged.damaged.length} file(s) of the backup were damaged and are not in the archive. They are in ${aside}`);
+      }
+    } catch (err) {
+      if (inPlace) throw err;
+      await discardPendingRestore(dataDir);
+      throw new RestoreFailedError(`The files of the backup could not be put into the archive: ${(err as Error).message}`, {
+        cause: err,
+      });
+    }
   }
-  for (const part of PARTS) {
-    const file = path.join(dir, part);
-    if (fs.existsSync(file)) await move(file, path.join(dataDir, part));
+  if (!inPlace) {
+    if (!swap) await noteSwap((swap = { replaced: path.join(dataDir, 'restore', `replaced-${time}`), outDone: false }));
+    if (!swap.outDone) {
+      for (const name of OWN_FILES) {
+        const file = path.join(dataDir, name);
+        if (fs.existsSync(file)) await move(file, path.join(swap.replaced, name));
+      }
+      await noteSwap((swap = { ...swap, outDone: true }));
+    }
+    for (const part of PARTS) {
+      const file = path.join(dir, part);
+      if (fs.existsSync(file)) await move(file, path.join(dataDir, part));
+    }
   }
-  // The files of the archive go into the store the restored settings name (or the environment).
-  const root = storeRoot(dataDir, env);
-  const repair = new Set(staged.repair);
+  // First the mark that a restore is waiting: without the rest it would be started again.
+  await fsp.rm(readyFile(dataDir), { force: true });
+  await fsp.rm(dir, { recursive: true, force: true });
+  log.info(
+    `Restored the backup of ${staged.format.createdAt} (Paperless-AI ${staged.format.version}): ${staged.manifest.documents ?? 0} document(s), ${files} file(s).${swap ? ` The previous database and settings are in ${swap.replaced}` : ''}`,
+  );
+  return staged;
+}
+
+/** The unpacked files into the store at `root`; those already there stay (also from an interrupted start). */
+async function placeFiles(dir: string, root: string, repair: Set<string>): Promise<number> {
   let files = 0;
   const filesDir = path.join(dir, 'files');
-  if (fs.existsSync(filesDir)) {
-    for (const a of await fsp.readdir(filesDir)) {
-      for (const b of await fsp.readdir(path.join(filesDir, a))) {
-        for (const sha of await fsp.readdir(path.join(filesDir, a, b))) {
-          const target = path.join(root, 'blobs', a, b, sha);
-          if (fs.existsSync(target)) {
-            if (!repair.has(sha)) continue;
-            await overwriteDamaged(path.join(filesDir, a, b, sha), target);
-            files++;
-            continue;
-          }
-          await move(path.join(filesDir, a, b, sha), target);
-          await fsp.chmod(target, 0o440).catch(() => undefined);
+  if (!fs.existsSync(filesDir)) return files;
+  for (const a of await fsp.readdir(filesDir)) {
+    for (const b of await fsp.readdir(path.join(filesDir, a))) {
+      for (const sha of await fsp.readdir(path.join(filesDir, a, b))) {
+        const target = path.join(root, 'blobs', a, b, sha);
+        if (fs.existsSync(target)) {
+          if (!repair.has(sha)) continue;
+          await overwriteDamaged(path.join(filesDir, a, b, sha), target);
           files++;
+          continue;
         }
+        await move(path.join(filesDir, a, b, sha), target);
+        await fsp.chmod(target, 0o440).catch(() => undefined);
+        files++;
       }
     }
   }
-  if (staged.damaged?.length) {
-    const aside = path.join(dataDir, 'restore', `damaged-${time}`);
-    for (const sha of await fsp.readdir(path.join(dir, 'damaged')).catch(() => [] as string[]))
-      await move(path.join(dir, 'damaged', sha), path.join(aside, sha));
-    log.warn(`${staged.damaged.length} file(s) of the backup were damaged and are not in the archive. They are in ${aside}`);
-  }
-  await fsp.rm(dir, { recursive: true, force: true });
-  log.info(
-    `Restored the backup of ${staged.format.createdAt} (Paperless-AI ${staged.format.version}): ${staged.manifest.documents ?? 0} document(s), ${files} file(s). The previous database and settings are in ${replaced}`,
-  );
-  return staged;
+  return files;
 }
 
 /** After the start with the restored database: tell the administrators which documents lack their files. */
@@ -300,12 +364,12 @@ export function reportRestore(ctx: AppContext, staged: StagedRestore): void {
   if (!shas.length) return;
   noteCorruptBlobs(ctx.repos.kv, shas);
   const ids = documentList((staged.affected ?? []).map((d) => d.id));
-  for (const a of ctx.repos.users.list().filter((u) => u.role === 'admin' && !u.disabled_at))
-    ctx.repos.notifications.add(a.id, {
-      title: 'Backup restored, some files are missing',
-      body: `${shas.length} file(s) were damaged or missing in the backup${ids ? ` (${ids})` : ''}. Upload the original files again, or take them from another backup.`,
-      link: '/settings?tab=archive',
-    });
+  void tellAdmins(
+    ctx,
+    'Backup restored, some files are missing',
+    `${shas.length} file(s) were damaged or missing in the backup${ids ? ` (${ids})` : ''}. Upload the original files again, or take them from another backup.`,
+    '/settings?tab=archive',
+  );
 }
 
 /** Remove what a failed or abandoned restore left behind. */

@@ -40,6 +40,7 @@ import {
 import { cleanName, normalizeName } from '../backend/metadata.js';
 import { buildFtsQuery, queryTerms, stem } from '../rag/text.js';
 import { BlobStore } from './blobs.js';
+import { resetFts } from './schema.js';
 import { displayValue, fromColumns, parseOptions, toColumns, type FieldColumns } from './fields.js';
 import { customFieldSql } from './customFieldSql.js';
 import { selectOptionObjects } from '../paperless/selectOptions.js';
@@ -236,6 +237,18 @@ export class LocalBackend implements DocumentBackend {
       log.info(`Full text index rebuilt: ${done} documents in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     }
     return done;
+  }
+
+  /** A damaged full text index: empty it and fill it again from the documents. False when that is not possible. */
+  async repairFts(): Promise<boolean> {
+    try {
+      resetFts(this.db);
+      await this.rebuildFts();
+      return true;
+    } catch (err) {
+      log.error(`The full text index could not be repaired: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
   }
 
   private readonly onConfig = (next: AppConfig) => {

@@ -16,7 +16,8 @@ import { resetTwoFactorFromEnv } from './twoFactor.js';
 import { createAdminFromEnv, warnOnFailedConnections } from './firstAccount.js';
 import { wireDocumentEvents } from './wiring.js';
 import { WorkflowEngine } from './workflows/engine.js';
-import { applyPendingRestore, reportRestore, type StagedRestore } from './backup/restore.js';
+import { tellAdmins } from './adminNotice.js';
+import { applyPendingRestore, reportRestore, RestoreFailedError, type StagedRestore } from './backup/restore.js';
 import { onRestartRequest } from './restart.js';
 
 const log = logger.child({ module: 'main' });
@@ -25,14 +26,38 @@ interface Running {
   stop(): Promise<void>;
 }
 
+interface Restored {
+  staged: StagedRestore | null;
+  /** Why a restore was given up; the instance starts as it was. */
+  failed?: string;
+}
+
+/** A backup that was checked and unpacked goes in place before the database is opened (#1076). */
+async function putBackupInPlace(dataDir: string): Promise<Restored> {
+  try {
+    return { staged: await applyPendingRestore(dataDir) };
+  } catch (err) {
+    if (!(err instanceof RestoreFailedError)) throw err;
+    log.error(`The backup was not restored: ${err.message}`);
+    return { staged: null, failed: err.message };
+  }
+}
+
 /** Start the services and the web server on `dataDir`; `stop` ends them again (also for a restart). */
-async function boot(dataDir: string, root: string, here: string, restored: StagedRestore | null): Promise<Running> {
+async function boot(dataDir: string, root: string, here: string, restored: Restored): Promise<Running> {
   const port = Number(process.env.PAPERLESS_AI_PORT ?? process.env.PORT ?? 3000);
   const host = process.env.PAPERLESS_AI_HOST ?? '0.0.0.0';
 
   const ctx = new AppContext({ dataDir });
   log.info(`Paperless-AI ${ctx.version} starting (data directory: ${dataDir})`);
-  if (restored) reportRestore(ctx, restored);
+  if (restored.staged) reportRestore(ctx, restored.staged);
+  if (restored.failed)
+    void tellAdmins(
+      ctx,
+      'The backup was not restored',
+      `${restored.failed}. Nothing was changed. Make room on the disk and restore the backup again.`,
+      '/settings?tab=backup',
+    );
   resetTwoFactorFromEnv(ctx);
   const fromEnv = await createAdminFromEnv(ctx);
 
@@ -77,8 +102,7 @@ async function main(): Promise<void> {
   const root = path.resolve(here, '..', '..');
   const dataDir = path.resolve(process.env.PAPERLESS_AI_DATA_DIR ?? path.join(process.cwd(), 'data'));
 
-  // A backup that was checked and unpacked goes in place before the database is opened (#1076).
-  let running = await boot(dataDir, root, here, await applyPendingRestore(dataDir));
+  let running = await boot(dataDir, root, here, await putBackupInPlace(dataDir));
 
   let busy = false;
   onRestartRequest(async () => {
@@ -87,7 +111,7 @@ async function main(): Promise<void> {
     try {
       log.info('Restarting to put the restored backup in place');
       await running.stop();
-      running = await boot(dataDir, root, here, await applyPendingRestore(dataDir));
+      running = await boot(dataDir, root, here, await putBackupInPlace(dataDir));
     } catch (err) {
       logger.fatal({ err }, 'Restart failed - start Paperless-AI again');
       process.exit(1);

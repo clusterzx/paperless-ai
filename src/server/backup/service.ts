@@ -5,11 +5,12 @@
  * scheduled backup missed while Paperless-AI was off is made up for after the start (#1172).
  */
 import { Cron } from 'croner';
+import { tellAdmins } from '../adminNotice.js';
 import type { AppConfig } from '../config/schema.js';
 import type { AppContext } from '../context.js';
 import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
-import { sendMail, smtpConfigured, withRetries } from '../workflows/notify.js';
+import { withRetries } from '../workflows/notify.js';
 import type { BackupStatus } from '../../shared/api.js';
 import { backupDir, backupLocation, createBackup, documentList, listBackups, pruneBackups, retention, type BackupResult, type Retention } from './backup.js';
 
@@ -223,27 +224,7 @@ export class BackupService {
 
   /** Tell the administrators: in the app, by e-mail (SMTP), and the webhook of the settings. */
   private async notify(title: string, message: string, event: 'backup.failed' | 'backup.damaged'): Promise<void> {
-    let admins: ReturnType<AppContext['repos']['users']['list']> = [];
-    try {
-      admins = this.ctx.repos.users.list().filter((u) => u.role === 'admin' && !u.disabled_at);
-    } catch (err) {
-      log.warn(`Could not list administrators to report "${title}": ${describeError(err)}`);
-    }
-    for (const a of admins) {
-      try {
-        this.ctx.repos.notifications.add(a.id, { title, body: message, link: '/settings?tab=backup' });
-      } catch (err) {
-        log.warn(`Could not store notification for user #${a.id}: ${describeError(err)}`);
-      }
-    }
-    const to = admins.map((a) => a.email).filter((e): e is string => Boolean(e));
-    if (to.length && smtpConfigured(this.ctx)) {
-      try {
-        await sendMail(this.ctx, to, `Paperless-AI: ${title}`, `${title}:\n\n${message}`);
-      } catch (err) {
-        log.warn(`Could not e-mail administrators about "${title}": ${describeError(err)}`);
-      }
-    }
+    await tellAdmins(this.ctx, title, message, '/settings?tab=backup');
     const url = this.ctx.cfg.backup.webhookUrl;
     if (url) {
       const body = JSON.stringify({ event, at: new Date().toISOString(), message });

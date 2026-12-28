@@ -559,10 +559,10 @@ describe('backup and restore', () => {
     const scratch = temp();
     const emptyFile = path.join(scratch, 'empty.db');
     fs.writeFileSync(emptyFile, '');
-    expect(checkDatabase(emptyFile)).toMatch(/schema_migrations/);
+    expect(await checkDatabase(emptyFile)).toMatch(/schema_migrations/);
     const garbageFile = path.join(scratch, 'garbage.db');
     fs.writeFileSync(garbageFile, Buffer.alloc(4096, 0xaa));
-    expect(checkDatabase(garbageFile)).toBeTruthy();
+    expect(await checkDatabase(garbageFile)).toBeTruthy();
 
     const data = temp();
     const dir = temp();

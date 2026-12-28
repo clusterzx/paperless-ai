@@ -4,6 +4,8 @@
  * keep SQLite's query planner statistics fresh and run a weekly integrity check.
  */
 import type { LocalBackend } from './backend.js';
+import { tellAdmins } from '../adminNotice.js';
+import { ReadPool } from '../db/readers.js';
 import type { KvRepo } from '../db/repos.js';
 import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
@@ -68,12 +70,21 @@ export class ArchiveMaintenance {
 
   private async doRun(): Promise<MaintenanceReport> {
     const report: MaintenanceReport = { purged: 0, versionsRemoved: 0, blobsRemoved: 0, orphanFiles: 0, verified: 0, corrupt: [], quickCheck: null, countersRepaired: 0 };
-    try {
-      report.purged = this.purgeTrash();
-      // PDFs of e-mails that waited for the converter (installed meanwhile) or a restart.
-      this.backend.pagePdfs.resume();
-      report.versionsRemoved = this.applyVersionRetention();
-      report.blobsRemoved = await this.collectBlobs();
+    // Each on its own: with a damaged table the first of them fails every time, and the check of the
+    // database that would tell about it must still run (#1188).
+    const step = async (name: string, action: () => unknown) => {
+      try {
+        await action();
+      } catch (err) {
+        log.error(`Archive maintenance failed (${name}): ${describeError(err)}`);
+      }
+    };
+    await step('trash', () => (report.purged = this.purgeTrash()));
+    // PDFs of e-mails that waited for the converter (installed meanwhile) or a restart.
+    await step('page PDFs', () => this.backend.pagePdfs.resume());
+    await step('versions', () => (report.versionsRemoved = this.applyVersionRetention()));
+    await step('unused files', async () => (report.blobsRemoved = await this.collectBlobs()));
+    await step('unknown files', async () => {
       // Files of attempts still waiting or failed recently (they can be retried) are kept as well.
       const waiting = new Set(
         (this.db.prepare("SELECT DISTINCT sha256 FROM lib_intake WHERE sha256 IS NOT NULL AND (status = 'pending' OR (status = 'failed' AND created_at > ?))").all(Date.now() - 30 * 86_400_000) as { sha256: string }[]).map((r) => r.sha256),
@@ -82,30 +93,49 @@ export class ArchiveMaintenance {
       this.backend.blobs.takeBack(known);
       report.orphanFiles = (await this.backend.blobs.gc(known)).orphans;
       await this.backend.blobs.purgeUnknown();
+    });
+    await step('file check', async () => {
       const verify = await this.verifySome();
       report.verified = verify.verified;
       report.corrupt = verify.corrupt;
+    });
+    await step('database upkeep', () => {
       this.db.pragma('optimize');
       this.db.pragma('incremental_vacuum(2000)');
-      const kv = this.backend.ctx.repos.kv;
-      if (Date.now() - (kv.get<number>(QUICK_CHECK_AT_KEY) ?? 0) > 7 * DAY) {
-        const res = this.db.pragma('quick_check', { simple: true }) as string;
-        kv.set(QUICK_CHECK_AT_KEY, Date.now());
-        kv.set(QUICK_CHECK_KEY, res);
-        report.quickCheck = res;
-        if (res !== 'ok') log.error(`Database integrity check failed: ${res}`);
-        // The counters are kept by triggers; a recount catches anything that slipped past them.
-        report.countersRepaired = checkCounters(this.db);
-        if (report.countersRepaired) {
-          log.warn(`${report.countersRepaired} document counters differed from a recount – rebuilt`);
-          rebuildCounters(this.db);
-        }
-      }
-    } catch (err) {
-      log.error(`Archive maintenance failed: ${describeError(err)}`);
-    }
+    });
+    await step('database check', () => this.checkDatabase(report));
     if (report.purged || report.versionsRemoved || report.blobsRemoved || report.corrupt.length) log.info({ report }, 'Archive maintenance finished');
     return report;
+  }
+
+  /** Once a week: is the database intact? Damage is reported to the administrators (#1188). */
+  private async checkDatabase(report: MaintenanceReport): Promise<void> {
+    const kv = this.backend.ctx.repos.kv;
+    if (Date.now() - (kv.get<number>(QUICK_CHECK_AT_KEY) ?? 0) <= 7 * DAY) return;
+    let problem = await ReadPool.quickCheck(this.db);
+    // The full text index can be made again from the documents.
+    if (problem && /\blib_fts/.test(problem) && (await this.backend.repairFts())) {
+      log.warn(`The full text index was damaged and is built again (${problem})`);
+      problem = await ReadPool.quickCheck(this.db);
+    }
+    report.quickCheck = problem ?? 'ok';
+    if (problem) {
+      log.error(`Database integrity check failed: ${problem}`);
+      await tellAdmins(
+        this.backend.ctx,
+        'The database is damaged',
+        `The weekly check found damage in the database (${problem}). Backups made from now on are refused, the older ones stay: restore the last intact one, and check the disk.`,
+        '/settings?tab=archive',
+      );
+    }
+    kv.set(QUICK_CHECK_AT_KEY, Date.now());
+    kv.set(QUICK_CHECK_KEY, report.quickCheck);
+    // The counters are kept by triggers; a recount catches anything that slipped past them.
+    report.countersRepaired = checkCounters(this.db);
+    if (report.countersRepaired) {
+      log.warn(`${report.countersRepaired} document counters differed from a recount - rebuilt`);
+      rebuildCounters(this.db);
+    }
   }
 
   /** Documents longer in the trash than their library keeps them. */
@@ -181,6 +211,15 @@ export class ArchiveMaintenance {
     const all = [...before.slice(limit), ...corrupt];
     if (all.length) kv.set(CORRUPT_KEY, all);
     else kv.delete(CORRUPT_KEY);
+    // Told once, when they are found: a backup reports them as well, but not everyone makes backups here.
+    const found = corrupt.filter((sha) => !before.includes(sha)).length;
+    if (found)
+      await tellAdmins(
+        this.backend.ctx,
+        'Files of the archive are damaged',
+        `${found} file(s) of the archive are missing or damaged. Upload the original files again, or take them from a backup.`,
+        '/settings?tab=archive',
+      );
     if (corrupt.length)
       log.error(`${corrupt.length} file(s) of the archive are missing or damaged: ${corrupt.slice(0, 5).join(', ')}${corrupt.length > 5 ? ' …' : ''} – restore them from the backup`);
     return { verified: again.length + fresh.length - corrupt.length, corrupt };
