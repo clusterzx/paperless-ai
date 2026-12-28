@@ -318,6 +318,23 @@ describe('exports', () => {
     expect(fs.readdirSync(again).sort()).toEqual(['Archive', 'metadata.csv', 'metadata.json']);
   });
 
+  it('writes only fields that Paperless-ngx 2.20 and 3 both have', async () => {
+    const { documentId } = await store('one');
+    local().importNotes(documentId!, [{ text: 'a note', created: 1, username: null }]);
+    const dir = path.join(makeTempDir(), 'out');
+    await exportArchive(h.ctx, local().blobs, { format: 'ngx', directory: dir, libraryIds: null });
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')) as { model: string; fields: object }[];
+    const fields = (model: string) => Object.keys(manifest.find((r) => r.model === model)!.fields).sort();
+    // The importer of Paperless-ngx 3 refuses the whole export for one field it does not know.
+    expect(fields('documents.document')).toEqual(
+      (
+        'added archive_checksum archive_filename archive_serial_number checksum content correspondent created deleted_at ' +
+        'document_type filename mime_type modified original_filename owner page_count restored_at storage_path tags title transaction_id'
+      ).split(' '),
+    );
+    expect(fields('documents.note')).toEqual(['created', 'document', 'note', 'user']);
+  });
+
   it('writes long titles in every script', async () => {
     const long = '請求書'.repeat(60);
     await store('alpha', 'a.pdf', { title: long, correspondent: long.slice(0, 120) });

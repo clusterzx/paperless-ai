@@ -3,7 +3,7 @@
  * builds a small built-in archive and exports it in the format of Paperless-ngx's
  * document_exporter. CI then imports it with `document_importer` in the official image.
  *
- *   tsx e2e/roundtrip/export.ts <export directory>
+ *   tsx e2e/roundtrip/export.ts <export directory> [sha256|md5]   (md5: for Paperless-ngx 2.x)
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,7 +38,7 @@ for (const [i, d] of docs.entries()) {
   if (i === 0) b.importNotes(r.documentId!, [{ text: 'Paid on 2 April', created: Date.UTC(2024, 3, 2), username: 'someone' }]);
 }
 fs.rmSync(out, { recursive: true, force: true });
-const res = await exportArchive(ctx, b.blobs, { format: 'ngx', directory: out, libraryIds: null });
+const res = await exportArchive(ctx, b.blobs, { format: 'ngx', directory: out, libraryIds: null, checksums: process.argv[3] === 'md5' ? 'md5' : 'sha256' });
 await b.close();
 ctx.close();
 fs.rmSync(data, { recursive: true, force: true });

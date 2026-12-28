@@ -14,6 +14,16 @@ jobs:
   roundtrip:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - paperless: latest
+            checksums: sha256
+          # The last 2.x: its importer and its checksums differ.
+          - paperless: '2.20'
+            checksums: md5
+    name: Paperless-ngx ${{ matrix.paperless }}
     env:
       ONNXRUNTIME_NODE_INSTALL: skip
     steps:
@@ -24,7 +34,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Export a small built-in archive
-        run: npx tsx e2e/roundtrip/export.ts "$RUNNER_TEMP/export"
+        run: npx tsx e2e/roundtrip/export.ts "$RUNNER_TEMP/export" ${{ matrix.checksums }}
       - name: Import it with document_importer and check the result
         run: |
           chmod -R a+rwX "$RUNNER_TEMP/export"
@@ -33,7 +43,7 @@ jobs:
             -v "$PWD/e2e/roundtrip/check.py:/check.py:ro" \
             -e PAPERLESS_SECRET_KEY="$(openssl rand -hex 32)" \
             -e PAPERLESS_DATA_DIR=/tmp/data -e PAPERLESS_MEDIA_ROOT=/tmp/media -e PAPERLESS_CONSUMPTION_DIR=/tmp/consume \
-            --entrypoint /bin/bash ghcr.io/paperless-ngx/paperless-ngx:latest -c '
+            --entrypoint /bin/bash ghcr.io/paperless-ngx/paperless-ngx:${{ matrix.paperless }} -c '
               set -e
               mkdir -p /tmp/data /tmp/media /tmp/consume
               cd /usr/src/paperless/src

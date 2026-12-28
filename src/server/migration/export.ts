@@ -432,7 +432,6 @@ async function writeExport(ctx: AppContext, blobs: BlobStore, dir: string, opts:
           page_count: d.page_count,
           created: d.created ?? d.added.slice(0, 10),
           modified: d.modified,
-          storage_type: 'unencrypted',
           added: d.added,
           filename: fileName,
           archive_filename: null,
