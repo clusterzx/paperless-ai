@@ -435,7 +435,9 @@ Migration in M6 (once, when the schema is created):
   as a list again.
 * **Dry run:** pick a document (document picker) → shows each condition with the compared values,
   the AI answer with its reason, the outputs of the steps and the resulting patch as a diff.
-  Nothing is written. AI conditions are really evaluated (tokens shown).
+  Nothing is written. AI conditions are really evaluated (tokens shown). An *Analyse* action is
+  really made as well, once, after the other steps, and the changes it would make are shown; names
+  that do not exist yet are listed, not created.
 * **Run log:** per workflow and per document (Document → Activity tab, merged with the change log),
   with each step's details. Failed runs can be re-run.
 * **Bulk:** "Run workflow…" on a selection in the document list (manual trigger).

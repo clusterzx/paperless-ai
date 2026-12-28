@@ -22,6 +22,8 @@ export interface PlannedUpdate {
   patch: DocumentPatch;
   display: { title: string | null; correspondent: string | null; documentType: string | null; tags: number[] };
   notes: string[];
+  /** Preview: what the update would create first (the patch cannot name it, there is no id yet). */
+  fresh?: { tags: string[]; customFields: { name: string; value: string }[] };
 }
 
 export function snapshotOf(doc: ArchiveDocument): DocumentSnapshot {
@@ -103,6 +105,7 @@ async function resolveCustomFields(
   onlyConfigured: boolean,
   notes: string[],
   configuredFields = ctx.cfg.processing.customFields,
+  fresh?: PlannedUpdate['fresh'],
 ): Promise<{ field: number; value: unknown }[] | undefined> {
   if (!values.length) return undefined;
   const meta = ctx.metadata(doc.library_id ?? null);
@@ -115,7 +118,11 @@ async function resolveCustomFields(
       const type = (configured?.type ?? 'string') as CustomFieldType;
       // Select fields need their options – those are defined in Paperless.
       const create = Boolean(configured) && type !== 'select';
-      const res = await meta.resolveCustomField(configured?.name ?? field_name, create, type, configured?.currency);
+      const res = await meta.resolveCustomField(configured?.name ?? field_name, create && !fresh, type, configured?.currency);
+      if (res.id == null && create && fresh) {
+        fresh.customFields.push({ name: configured?.name ?? field_name, value });
+        continue;
+      }
       if (res.id == null) {
         notes.push(`Custom field "${field_name}" does not exist in Paperless${type === 'select' ? ' (create select fields with their options in Paperless)' : ''}`);
         continue;
@@ -139,18 +146,20 @@ async function resolveCustomFields(
 
 /**
  * Plan the update for an automatic AI run, honouring all processing settings – those of a prompt
- * rule, if one applies to the document.
+ * rule, if one applies to the document. `preview`: nothing is created, what would be is in `fresh`.
  */
 export async function planAutomaticUpdate(
   ctx: AppContext,
   doc: ArchiveDocument,
   s: DocumentSuggestion,
   p: AppConfig['processing'] = ctx.cfg.processing,
+  preview = false,
 ): Promise<PlannedUpdate> {
   const meta = ctx.metadata(doc.library_id ?? null);
   await meta.snapshot();
   const patch: DocumentPatch = {};
   const notes: string[] = [];
+  const fresh: PlannedUpdate['fresh'] = preview ? { tags: [], customFields: [] } : undefined;
   const current = doc.tags ?? [];
   let tags = [...current];
 
@@ -162,12 +171,14 @@ export async function planAutomaticUpdate(
       names = names.map((n) => allowed.get(normalizeName(n))).filter((n): n is string => Boolean(n));
       create = true; // prompt tags may not exist in Paperless yet
     }
-    const res = await meta.resolveTags(names, create);
-    if (res.missing.length) notes.push(`Ignored tags not existing in Paperless: ${res.missing.join(', ')}`);
+    const res = await meta.resolveTags(names, create && !preview);
+    if (create && fresh) fresh.tags.push(...res.missing);
+    else if (res.missing.length) notes.push(`Ignored tags not existing in Paperless: ${res.missing.join(', ')}`);
     for (const id of res.ids) if (!tags.includes(id)) tags.push(id);
   }
   if (p.addProcessedTag && p.processedTagName) {
-    const res = await meta.resolveTag(p.processedTagName, true);
+    const res = await meta.resolveTag(p.processedTagName, !preview);
+    if (res.id == null) fresh?.tags.push(p.processedTagName);
     if (res.id != null && !tags.includes(res.id)) tags.push(res.id);
   }
   if (p.removeTriggerTags && p.onlyTagged && p.tags.length) {
@@ -195,8 +206,10 @@ export async function planAutomaticUpdate(
     const fixed = p.allowedDocumentTypes.length ? p.allowedDocumentTypes.find((t: string) => normalizeName(t) === normalizeName(suggested)) : undefined;
     if (p.allowedDocumentTypes.length && !fixed) notes.push(`Ignored document type "${s.document_type}" (not in the allowed list)`);
     else {
-      const res = await meta.resolveDocumentType(fixed ?? s.document_type, fixed ? true : !p.restrict.documentTypes);
-      if (res.id == null) notes.push(`Document type "${s.document_type}" does not exist (restricted to existing types)`);
+      const create = fixed ? true : !p.restrict.documentTypes;
+      const res = await meta.resolveDocumentType(fixed ?? s.document_type, create && !preview);
+      if (res.id == null && create && preview) documentType = fixed ?? s.document_type;
+      else if (res.id == null) notes.push(`Document type "${s.document_type}" does not exist (restricted to existing types)`);
       else {
         documentType = res.name;
         if (res.id !== doc.document_type) patch.document_type = res.id;
@@ -220,8 +233,10 @@ export async function planAutomaticUpdate(
       const alike = exact || !key ? [] : known.filter((c) => entityKey(c.name, 'correspondent') === key);
       const wanted = alike.length ? pickKeep(alike, 'correspondent').name : s.correspondent;
       if (alike.length) notes.push(`Used the existing correspondent "${wanted}" for "${s.correspondent}"`);
-      const res = await meta.resolveCorrespondent(wanted, !p.restrict.correspondents);
-      if (res.id == null) notes.push(`Correspondent "${s.correspondent}" does not exist (restricted to existing correspondents)`);
+      const create = !p.restrict.correspondents;
+      const res = await meta.resolveCorrespondent(wanted, create && !preview);
+      if (res.id == null && create && preview) correspondent = wanted;
+      else if (res.id == null) notes.push(`Correspondent "${s.correspondent}" does not exist (restricted to existing correspondents)`);
       else if (res.id !== doc.correspondent) {
         correspondent = res.name;
         patch.correspondent = res.id;
@@ -230,11 +245,31 @@ export async function planAutomaticUpdate(
   }
 
   if (p.functions.customFields && p.customFields.length) {
-    const cf = await resolveCustomFields(ctx, doc, s.custom_fields, true, notes, p.customFields);
+    const cf = await resolveCustomFields(ctx, doc, s.custom_fields, true, notes, p.customFields, fresh);
     if (cf) patch.custom_fields = cf;
   }
 
-  return { patch, display: { title, correspondent, documentType, tags }, notes };
+  return { patch, display: { title, correspondent, documentType, tags }, notes, ...(fresh ? { fresh } : {}) };
+}
+
+/** A planned update as a list for people: field, value before, value after (names, not ids). */
+export function describeUpdate(ctx: AppContext, doc: ArchiveDocument, plan: PlannedUpdate): { field: string; before: unknown; after: unknown }[] {
+  const meta = ctx.metadata(doc.library_id ?? null);
+  const out: { field: string; before: unknown; after: unknown }[] = [];
+  const compare = (field: string, before: unknown, after: unknown) => {
+    if (before !== after) out.push({ field, before, after });
+  };
+  const names = (ids: number[]) => ids.map((t) => meta.tagName(t)).filter((n): n is string => Boolean(n));
+  compare('title', doc.title, plan.display.title);
+  if (plan.patch.tags || plan.fresh?.tags.length)
+    out.push({ field: 'tags', before: names(doc.tags ?? []), after: [...new Set([...names(plan.display.tags), ...(plan.fresh?.tags ?? [])])] });
+  compare('correspondent', meta.correspondentName(doc.correspondent), plan.display.correspondent);
+  compare('document_type', meta.documentTypeName(doc.document_type), plan.display.documentType);
+  if (plan.patch.created !== undefined) compare('created', datePart(doc.created_date ?? doc.created), plan.patch.created);
+  for (const f of plan.patch.custom_fields ?? [])
+    compare(`field:${meta.customField(f.field)?.name ?? f.field}`, (doc.custom_fields ?? []).find((x) => x.field === f.field)?.value ?? null, f.value);
+  for (const f of plan.fresh?.customFields ?? []) out.push({ field: `field:${f.name}`, before: null, after: f.value });
+  return out;
 }
 
 export interface ManualUpdateInput {

@@ -323,11 +323,14 @@ const fr: Record<string, string> = {
   'Save workflow': 'Enregistrer le workflow',
   'No steps.': 'Aucune étape.',
   Steps: 'Étapes',
+  'An analysis is really made, and what it would change is shown.':
+    'Une analyse est réellement effectuée, et les modifications qu’elle apporterait sont affichées.',
+  'No field of the document would change.': 'Aucun champ du document ne changerait.',
   'Nothing is changed. AI questions are really asked (and cached for this version of the document).':
     'Rien n’est modifié. Les questions à l’IA sont vraiment posées (et gardées en cache pour cette version du document).',
   'The workflow applies': 'Le workflow s’applique',
   'The workflow does not apply': 'Le workflow ne s’applique pas',
-  '{n} tokens for AI questions.': '{n} tokens pour les questions à l’IA.',
+  '{n} tokens used by the AI.': '{n} tokens utilisés par l’IA.',
   Changes: 'Modifications',
   'Pick a document': 'Choisir un document',
   'No runs yet': 'Aucune exécution pour l’instant',

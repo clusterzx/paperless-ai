@@ -18,9 +18,10 @@ import { notifyInApp, notifyWebhook, sendMail, userAddresses, type NotifySubject
 import { absoluteLink, asText, documentView, renderNames, renderTemplate, renderValue, type RunContext } from './templates.js';
 import { callHttp, HttpCallError, shownUrl, type HttpResponse } from './http.js';
 import { checkUrl, type NetPolicy } from '../util/netGuard.js';
+import { addToPlan, planFromAction, type AnalysisPlan } from './analysis.js';
 import { CredentialStore } from './credentials.js';
 import { GRAPH_LIMITS, IRREVERSIBLE_ACTIONS, type Action, type RunStep, type Workflow } from '../../shared/workflows.js';
-import type { PromptRuleOverrides } from '../../shared/promptRules.js';
+import { emptyOverrides, type PromptRuleOverrides } from '../../shared/promptRules.js';
 
 /** What the engine lets actions do outside the archive. */
 export interface ActionHooks {
@@ -43,6 +44,11 @@ export interface ActionEnv extends EvalEnv {
   run: RunContext;
   /** Requests made so far (limit per run). */
   counters: { http: number };
+  /**
+   * Dry run: the analysis the workflow asks for. Made once at the end, like the job it would queue
+   * (the last "analyze" action wins; before the analysis they add up, and "skip" is final).
+   */
+  analysis?: { plan: AnalysisPlan; steps: RunStep[] } | null;
   /** Dry run: send HTTP requests other than GET and HEAD as well. */
   liveHttp?: boolean;
   signal?: AbortSignal;
@@ -408,14 +414,20 @@ async function sideEffectSteps(action: Action, step: RunStep, env: ActionEnv): P
       const prompt = action.prompt === null ? null : (rulePrompt(ctx, { prompt: action.prompt }) ?? null);
       if (action.prompt !== null && !prompt) throw new Error(`The prompt ${typeof action.prompt === 'number' ? `#${action.prompt}` : `“${action.prompt}”`} is not in the prompt library`);
       step.details = { prompt: prompt?.name ?? 'system prompt' };
-      if (!env.dryRun) {
+      if (env.dryRun) {
+        const before = env.run.trigger.type === 'analysis.before' ? env.analysis : null;
+        if (before?.plan.skip) return;
+        const plan = before ? addToPlan(before.plan, prompt, action.overrides) : planFromAction(ctx, prompt, action.overrides, env.workflow.name);
+        env.analysis = { plan, steps: [...(before?.steps ?? []), step] };
+      } else {
         if (!env.hooks.enqueue) throw new Error('The analysis cannot be queued here');
         env.hooks.enqueue(doc.id, { analysis: { prompt, overrides: action.overrides, workflow: env.workflow.name } });
       }
       return;
     }
     case 'skip_analysis':
-      if (!env.dryRun) env.hooks.skipAnalysis?.(doc.id, `Not analysed (workflow “${env.workflow.name}”)`);
+      if (env.dryRun) env.analysis = { plan: { ...planFromAction(ctx, null, emptyOverrides(), env.workflow.name), skip: env.workflow.name }, steps: [] };
+      else env.hooks.skipAnalysis?.(doc.id, `Not analysed (workflow “${env.workflow.name}”)`);
       return;
     case 'run_ocr':
       if (!env.dryRun) {
