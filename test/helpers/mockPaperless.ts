@@ -658,14 +658,19 @@ export class MockPaperless {
       const wanted = idIn.split(',').map(Number);
       docs = docs.filter((d) => wanted.includes(d.id));
     }
-    const text = q.get('title_content') ?? q.get('text') ?? q.get('query');
-    if (text) {
-      // Like Paperless-ngx's full text search: words (all), NOT word leaves documents out.
-      const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-      const not = words.flatMap((w, i) => (words[i - 1] === 'not' ? [w] : []));
-      const want = words.filter((w, i) => w !== 'not' && words[i - 1] !== 'not');
+    // Like the simple search of Paperless-ngx: parts of words are enough.
+    const part = (q.get('title_content') ?? q.get('text'))?.toLowerCase();
+    if (part) {
       const has = (d: MockDoc, w: string) => d.title.toLowerCase().includes(w) || d.content.toLowerCase().includes(w);
-      docs = docs.filter((d) => (want.length ? has(d, want.join(' ')) || want.every((w) => has(d, w)) : true) && !not.some((w) => has(d, w)));
+      docs = docs.filter((d) => has(d, part) || part.split(/\s+/).every((w) => has(d, w)));
+    }
+    const text = q.get('query');
+    if (text) {
+      // Like its full text search: whole words and "phrases" (all), NOT word leaves documents out.
+      const terms = [...text.matchAll(/(NOT\s+)?(?:"([^"]*)"|(\S+))/g)].map((m) => ({ not: Boolean(m[1]), words: m[2] ?? m[3] }));
+      const has = (d: MockDoc, w: string) =>
+        new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(`${d.title}\n${d.content}`);
+      docs = docs.filter((d) => terms.every((t) => has(d, t.words) !== t.not));
     }
     const ordering = q.get('ordering') ?? 'id';
     const desc = ordering.startsWith('-');

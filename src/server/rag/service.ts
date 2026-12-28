@@ -547,7 +547,8 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
 
     // Hard filters from the UI.
     let allowDocs: Set<number> | null = null;
-    if (f.from || f.to || f.correspondent || f.documentType) {
+    const filtered = Boolean(f.from || f.to || f.correspondent || f.documentType);
+    if (filtered) {
       allowDocs = new Set(
         this.store
           .documentsWhere({
@@ -568,7 +569,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     //    a generic word) are ranked behind complete matches and contribute less.
     const match = buildFtsQuery(terms);
     if (match) {
-      const hits = this.store.ftsSearch(match, CANDIDATES * 2, libs).filter((h) => !allowDocs || allowDocs.has(h.documentId)).slice(0, CANDIDATES);
+      const hits = this.store.ftsSearch(match, CANDIDATES, libs, filtered ? allowDocs : null);
       const toStem = (t: string) => (t.length >= 4 && !/^\d+$/.test(t) ? stem(t) : t);
       const qStems = queryTerms(question).map(toStem);
       const kStems = queryTerms(keywords.join(' ')).map(toStem).filter((k) => !qStems.includes(k));
@@ -650,7 +651,8 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
 
     // Documents matching a specific correspondent/type/month without any passage hit still get
     // their first passage (e.g. "latest invoice from X" when the wording does not match).
-    const specific = [...new Set([...corrDocs, ...typeDocs, ...monthDocs].map((d) => d.id))];
+    const named = [...corrDocs, ...typeDocs, ...monthDocs];
+    const specific = [...new Set(named.map((d) => d.id))];
     if (specific.length && specific.length <= limit * 3) {
       const hitDocs = new Set(chunkDoc.values());
       for (const doc of specific) {
@@ -668,7 +670,7 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
       const candidateDocs = specific.length
         ? specific
         : [...new Set([...scores.entries()].sort((a, b) => b[1] - a[1]).slice(0, 40).map(([id]) => chunkDoc.get(id)!))];
-      const created = this.store.createdDates(candidateDocs);
+      const created = specific.length ? new Map(named.map((d) => [d.id, d.created])) : this.store.createdDates(candidateDocs);
       const byDate = [...candidateDocs].sort((a, b) => (created.get(b) ?? '').localeCompare(created.get(a) ?? ''));
       const recency = new Map(byDate.map((doc, rank) => [doc, 0.8 / (RRF_K + rank + 1)]));
       for (const [id, s] of scores) scores.set(id, s + (recency.get(chunkDoc.get(id)!) ?? 0));

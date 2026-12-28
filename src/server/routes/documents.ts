@@ -121,7 +121,15 @@ export const documentRoutes =
       async (req): Promise<DocumentListResponse> => {
         const q = req.query;
         // tag:, title:, created: … → structured filter (names of what the caller can see).
-        const { filter, terms } = await applySearchSyntax(ctx, req.access!, parseDocumentFilter({ ...q, q: q.q ?? q.query }));
+        // A picker narrows its list down while someone types: "(" or a quote alone is not a search yet.
+        const picked = q.q === undefined && /[\p{L}\p{N}]/u.test(q.query ?? '') ? q.query : undefined;
+        const { filter, terms } = await applySearchSyntax(ctx, req.access!, parseDocumentFilter({ ...q, q: q.q ?? picked }));
+        // The search syntax of Paperless-ngx finds whole words only: a document would disappear while
+        // its title is typed (#1189).
+        if (picked && filter.query && ctx.archiveMode() === 'paperless') {
+          filter.partQuery = filter.query;
+          delete filter.query;
+        }
         // Without cursor and limit: page-based (the pickers of ≤ 4.4 use page/pageSize).
         const page = q.cursor === undefined && q.limit === undefined ? (q.page ?? 1) : undefined;
         const res = await ctx.backend(req.access!).queryDocuments({

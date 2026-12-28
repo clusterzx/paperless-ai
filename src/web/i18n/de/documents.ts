@@ -52,8 +52,8 @@ const de: Record<string, string> = {
   'Search help': 'Hilfe zur Suche',
   'Clear the search': 'Suche leeren',
   'Search syntax': 'Suchsyntax',
-  'Words search title and text. Combine them with filters below; {minus} leaves out ({example1}, {example2}), quotes keep words together. Parts of names are enough.':
-    'Wörter durchsuchen Titel und Text. Kombiniere sie mit den Filtern unten; {minus} schließt aus ({example1}, {example2}), Anführungszeichen halten Wörter zusammen. Teile von Namen genügen.',
+  'Words search title and text, the beginning of a word is enough. Combine them with filters below; {minus} leaves out ({example1}, {example2}), quotes find exactly these words together. Of a name, any part is enough.':
+    'Wörter suchen in Titel und Text, der Anfang eines Wortes genügt. Mit den Filtern unten kombinieren; {minus} schließt aus ({example1}, {example2}), Anführungszeichen finden genau diese Wörter zusammen. Bei Namen genügt ein beliebiger Teil.',
   'Search understood as': 'Suche verstanden als',
   not: 'nicht',
 

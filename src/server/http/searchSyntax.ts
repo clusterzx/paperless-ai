@@ -10,7 +10,7 @@ import { canRead } from '../access/scope.js';
 import type { DocumentFilter } from '../backend/types.js';
 import { normalizeName } from '../backend/metadata.js';
 import { basicKey } from '../backend/similarNames.js';
-import { hasSearchSyntax, parseDateRange, parseSearch, type SearchTerm } from '../../shared/searchSyntax.js';
+import { hasSearchSyntax, parseDateRange, parseSearch, termText, type SearchTerm } from '../../shared/searchSyntax.js';
 import type { SearchInterpretation } from '../../shared/api.js';
 
 interface Named {
@@ -76,15 +76,15 @@ export async function applySearchSyntax(ctx: AppContext, scope: AccessScope, fil
   };
 
   const tagIds: number[] = [];
-  for (const t of parsed.terms) {
+  for (const { quotes, ...t } of parsed.terms) {
     switch (t.key) {
       case 'title':
         if (t.negate && !builtin) {
           terms.push({ ...t, matched: [], problem: 'Leaving out title words needs the built-in archive' });
           break;
         }
-        if (t.negate) f.notTitle = [f.notTitle, t.value].filter(Boolean).join(' ');
-        else f.titleQuery = [f.titleQuery, t.value].filter(Boolean).join(' ');
+        if (t.negate) f.notTitle = [f.notTitle, termText({ ...t, quotes })].filter(Boolean).join(' ');
+        else f.titleQuery = [f.titleQuery, termText({ ...t, quotes })].filter(Boolean).join(' ');
         terms.push({ ...t, matched: [t.value] });
         break;
       case 'text':
@@ -92,8 +92,8 @@ export async function applySearchSyntax(ctx: AppContext, scope: AccessScope, fil
           terms.push({ ...t, matched: [], problem: 'With Paperless-ngx, words can only be left out next to words to search for' });
           break;
         }
-        if (t.negate) f.notQuery = [f.notQuery, t.value].filter(Boolean).join(' ');
-        else f.contentQuery = [f.contentQuery, t.value].filter(Boolean).join(' ');
+        if (t.negate) f.notQuery = [f.notQuery, termText({ ...t, quotes })].filter(Boolean).join(' ');
+        else f.contentQuery = [f.contentQuery, termText({ ...t, quotes })].filter(Boolean).join(' ');
         terms.push({ ...t, matched: [t.value] });
         break;
       case 'tag': {

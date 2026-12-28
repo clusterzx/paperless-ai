@@ -39,12 +39,14 @@ export interface SearchTerm {
   key: SearchKey;
   value: string;
   negate: boolean;
+  /** In quotes: these words together. `open`: without the closing quote (still being typed). */
+  quotes?: 'closed' | 'open';
 }
 
 export interface ParsedSearch {
   /** Free words and "phrases" (for the full text search), in the original order. */
   text: string;
-  /** Words to exclude (-word). */
+  /** Words and "phrases" to exclude (-word, -"two words"). */
   exclude: string[];
   terms: SearchTerm[];
 }
@@ -59,6 +61,8 @@ interface Token {
   keyText?: string;
   value: string;
   quoted: boolean;
+  /** The closing quote is there. */
+  closed: boolean;
   raw: string;
 }
 
@@ -82,9 +86,11 @@ function tokenize(input: string): Token[] {
     }
     let value: string;
     let quoted = false;
+    let closed = false;
     if (input[i] === '"') {
       quoted = true;
       const close = input.indexOf('"', i + 1);
+      closed = close >= 0;
       value = input.slice(i + 1, close < 0 ? input.length : close);
       i = close < 0 ? input.length : close + 1;
     } else {
@@ -93,7 +99,24 @@ function tokenize(input: string): Token[] {
       value = input.slice(s, i);
     }
     const key = keyText ? ALIAS.get(keyText.toLowerCase()) : undefined;
-    out.push({ start, end: i, negate, key, keyText, value, quoted, raw: input.slice(start, i) });
+    out.push({ start, end: i, negate, key, keyText, value, quoted, closed, raw: input.slice(start, i) });
+  }
+  return out;
+}
+
+const quote = (words: string, closed: boolean): string => `"${words}${closed ? '"' : ''}`;
+
+/** The value of a term as typed, with its quotes. */
+export function termText(t: SearchTerm): string {
+  return t.quotes ? quote(t.value, t.quotes === 'closed') : t.value;
+}
+
+/** The words and "phrases" of a text without key:value terms, e.g. of ParsedSearch.text. */
+export function splitWords(text: string): { value: string; quoted: boolean; closed: boolean }[] {
+  const out: { value: string; quoted: boolean; closed: boolean }[] = [];
+  for (const m of text.matchAll(/"([^"]*)("|$)|\S+/g)) {
+    const quoted = m[1] !== undefined;
+    out.push({ value: quoted ? m[1] : m[0], quoted, closed: quoted && m[2] === '"' });
   }
   return out;
 }
@@ -105,13 +128,13 @@ export function parseSearch(input: string): ParsedSearch {
   const terms: SearchTerm[] = [];
   for (const t of tokenize(input)) {
     if (t.key) {
-      if (t.value.trim()) terms.push({ key: t.key, value: t.value.trim(), negate: t.negate });
+      if (t.value.trim())
+        terms.push({ key: t.key, value: t.value.trim(), negate: t.negate, ...(t.quoted ? { quotes: t.closed ? 'closed' : 'open' } : {}) });
       continue;
     }
     const word = t.keyText ? `${t.keyText}:${t.value}` : t.value;
     if (!word.trim()) continue;
-    if (t.negate) exclude.push(word);
-    else text.push(t.quoted && !t.keyText ? `"${word}"` : word);
+    (t.negate ? exclude : text).push(t.quoted && !t.keyText ? quote(word, t.closed) : word);
   }
   return { text: text.join(' '), exclude, terms };
 }
