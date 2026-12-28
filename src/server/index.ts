@@ -19,6 +19,7 @@ import { WorkflowEngine } from './workflows/engine.js';
 import { tellAdmins } from './adminNotice.js';
 import { applyPendingRestore, reportRestore, RestoreFailedError, type StagedRestore } from './backup/restore.js';
 import { onRestartRequest } from './restart.js';
+import { removeLeftoverUploads } from './util/leftovers.js';
 
 const log = logger.child({ module: 'main' });
 
@@ -58,6 +59,7 @@ async function boot(dataDir: string, root: string, here: string, restored: Resto
       `${restored.failed}. Nothing was changed. Make room on the disk and restore the backup again.`,
       '/settings?tab=backup',
     );
+  removeLeftoverUploads(dataDir);
   resetTwoFactorFromEnv(ctx);
   const fromEnv = await createAdminFromEnv(ctx);
 

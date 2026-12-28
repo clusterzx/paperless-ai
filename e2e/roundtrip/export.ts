@@ -35,6 +35,7 @@ for (const [i, d] of docs.entries()) {
     skipAnalysis: true,
   });
   if (r.status !== 'stored') throw new Error(`Document ${i + 1}: ${r.status} ${r.reason ?? ''}`);
+  if (i === 0) b.importNotes(r.documentId!, [{ text: 'Paid on 2 April', created: Date.UTC(2024, 3, 2), username: 'someone' }]);
 }
 fs.rmSync(out, { recursive: true, force: true });
 const res = await exportArchive(ctx, b.blobs, { format: 'ngx', directory: out, libraryIds: null });

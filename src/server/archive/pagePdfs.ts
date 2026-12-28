@@ -5,7 +5,6 @@
  * waiting are kept in lib_pending_pdfs, so that a restart does not lose them, and are made again
  * on the next start or archive maintenance (e.g. once the converter is installed).
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { ArchiveError } from '../backend/types.js';
 import { logger } from '../logger.js';
@@ -137,6 +136,7 @@ export class PagePdfs {
         .run(pages, documentId, version);
       return true;
     })();
+    this.backend.blobs.recorded(blob.sha256);
     if (!added) return;
     // The thumbnail of the PDF replaces the outline of the text.
     const thumb = await this.backend.renderThumbnail({
@@ -145,7 +145,7 @@ export class PagePdfs {
       archive: pdf,
       text: '',
     });
-    if (thumb) fs.writeFileSync(this.backend.blobs.thumbPath(documentId, version), thumb);
+    if (thumb) this.backend.blobs.writeThumb(documentId, version, thumb);
     log.info(`Added the PDF of the ${kind} to document ${documentId} (${pages ?? '?'} page(s))`);
   }
 }

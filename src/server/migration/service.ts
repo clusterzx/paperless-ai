@@ -20,13 +20,14 @@ import { toColumns } from '../archive/fields.js';
 import { sniffType } from '../archive/files.js';
 import { normalizeName } from '../backend/metadata.js';
 import { datePart } from '../processing/dates.js';
-import { IMPORTED_REASON } from '../processing/engine.js';
+import { IMPORTED_REASON, unreachableService } from '../processing/engine.js';
 import type { PaperlessClient } from '../paperless/client.js';
 import type { PaperlessDocument } from '../paperless/types.js';
 import { selectOptionObjects } from '../paperless/selectOptions.js';
 import type { LibraryRole } from '../access/scope.js';
-import type { MigrationOptions, MigrationPlan, MigrationReport, MigrationStatus, MigrationStrategy, MigrationState } from '../../shared/migration.js';
+import type { MigrationOptions, MigrationPlan, MigrationReport, MigrationStatus, MigrationStrategy, MigrationState, MigrationSyncResult } from '../../shared/migration.js';
 import { describeError } from '../util/http.js';
+import { isTemporary } from '../util/temporary.js';
 import { logger } from '../logger.js';
 
 const log = logger.child({ module: 'migration' });
@@ -60,8 +61,12 @@ interface StoredState {
   libraries: number[];
   /** ngx user id → Paperless-AI user id. */
   users: Record<string, number>;
+  /** The import runs: still set at the start of the server, it was interrupted. */
+  unfinished: boolean;
   /** Decided at the first start: keep the ngx ids, or new ids (archive with documents of its own). */
   ids: 'keep' | 'new' | null;
+  /** Why the import stopped (null: it did not). */
+  problem: string | null;
   /** The cutover's choice (kept ids): false – documents never analysed stay as imported, also those of later syncs. */
   analyzeUnprocessed: boolean;
 }
@@ -153,6 +158,8 @@ export class MigrationService {
       libraries: [],
       users: {},
       ids: null,
+      problem: null,
+      unfinished: false,
       analyzeUnprocessed: true,
       ...this.ctx.repos.kv.get<Partial<StoredState>>(STATE_KEY),
     };
@@ -211,6 +218,7 @@ export class MigrationService {
       finishedAt: s.finishedAt,
       lastSyncAt: s.lastSyncAt,
       cutoverAt: s.cutoverAt,
+      problem: s.problem,
       ownDocuments: this.ownDocuments(),
       ids: this.idMode(),
       libraries: s.libraries,
@@ -227,7 +235,17 @@ export class MigrationService {
     }
   }
 
-  private async load(): Promise<Snapshot> {
+  private loading: Promise<Snapshot> | null = null;
+
+  /** Read once, also when several documents ask at the same time (after a restart). */
+  private load(): Promise<Snapshot> {
+    this.loading ??= this.read().finally(() => {
+      this.loading = null;
+    });
+    return this.loading;
+  }
+
+  private async read(): Promise<Snapshot> {
     const c = this.client;
     const [docs, tags, correspondents, types, storagePaths, customFields, users, groups] = await Promise.all([
       c.listAll<NgxDoc>('/documents/', { full_perms: true, truncate_content: true, ordering: 'id' }, 250),
@@ -374,7 +392,9 @@ export class MigrationService {
     for (const d of snap.docs) {
       const lib = this.target(snap, strategy, d);
       assignments.set(d.id, lib);
-      docsOf.set(lib, [...(docsOf.get(lib) ?? []), d]);
+      const list = docsOf.get(lib);
+      if (list) list.push(d);
+      else docsOf.set(lib, [d]);
     }
     const RANK: Record<LibraryRole, number> = { viewer: 1, editor: 2, owner: 3 };
     const members = new Map<string, Map<number, LibraryRole>>();
@@ -506,13 +526,46 @@ export class MigrationService {
     await this.loop;
   }
 
+  /** After a restart: an import that was running goes on (one that was paused stays paused). */
+  continueInterrupted(): void {
+    const s = this.stored();
+    // Before 4.13.2 only the state "importing" told that the import had been running.
+    if (this.loop || !(s.unfinished || s.state === 'importing')) return;
+    log.info('The import from Paperless-ngx that the restart interrupted goes on');
+    this.run();
+  }
+
+  /** Changes with every document handled, also by another process (the command line). */
+  progress(): string {
+    return JSON.stringify(this.ctx.db.prepare('SELECT MAX(updated_at) AS at, SUM(attempts) AS attempts FROM migration_items').get());
+  }
+
+  /** Whether an error stops the import: a full disk, or Paperless-ngx does not answer at all any more. */
+  private async stops(err: unknown): Promise<boolean> {
+    if (!unreachableService(err)) return isTemporary(err);
+    // It may be this one document that is too much for it (a timeout of its proxy): then the others go on.
+    try {
+      await this.client.req('/documents/', { query: { page_size: 1 } });
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Documents that are not imported yet. */
+  private open(): number {
+    return (this.ctx.db.prepare("SELECT COUNT(*) AS c FROM migration_items WHERE status = 'pending'").get() as { c: number }).c;
+  }
+
   private run(): void {
     if (this.loop) return;
     this.pauseRequested = false;
+    this.save({ problem: null, unfinished: true });
     this.loop = this.work()
       .catch((err) => {
         log.error(`Migration stopped: ${describeError(err)}`);
-        this.save({ state: 'failed' });
+        const after = this.stored().state === 'cutover' ? 'cutover' : 'failed';
+        this.save({ state: after, problem: describeError(err), unfinished: false });
       })
       .finally(() => {
         this.loop = null;
@@ -521,11 +574,14 @@ export class MigrationService {
 
   private async work(): Promise<void> {
     const concurrency = Math.max(1, Math.min(16, this.stored().options?.concurrency ?? 4));
-    const notes: { documentId: number; notes: unknown[] }[] = [];
     let done = 0;
+    /** An error that is not the document's: every other one would fail the same way. */
+    let stop: unknown = null;
     for (;;) {
       if (this.pauseRequested) {
-        this.save({ state: 'paused' });
+        // Closed with the server: it goes on after the next start.
+        if (this.closing) return;
+        this.save({ state: this.stored().state === 'cutover' ? 'cutover' : 'paused', unfinished: false });
         log.info('Migration paused');
         return;
       }
@@ -538,30 +594,35 @@ export class MigrationService {
         await Promise.all(
           batch.slice(i, i + concurrency).map(async (id) => {
             try {
-              const n = await this.importDocument(id);
-              if (n) notes.push(n);
+              await this.importDocument(id);
             } catch (err) {
+              if (await this.stops(err)) {
+                stop ??= err;
+                return;
+              }
               this.ctx.db.prepare("UPDATE migration_items SET status = 'failed', error = ?, attempts = attempts + 1, updated_at = ? WHERE ngx_id = ?").run(describeError(err), Date.now(), id);
               log.warn(`Migration of document ${id} failed: ${describeError(err)}`);
             }
           }),
         );
+        if (stop) throw stop;
+        if (this.pauseRequested) break;
         done += Math.min(concurrency, batch.length - i);
         if (done % 200 < concurrency) log.info(`Migration: ${done} document(s) handled`);
       }
     }
-    if (notes.length) this.importNotes(notes);
-    this.save({ state: this.stored().state === 'cutover' ? 'cutover' : 'imported', finishedAt: Date.now(), lastSyncAt: Date.now() });
+    this.save({ unfinished: false, state: this.stored().state === 'cutover' ? 'cutover' : 'imported', finishedAt: Date.now(), lastSyncAt: Date.now() });
     log.info('Migration: all documents handled');
     this.onFinished?.();
   }
 
   /** Notes of Paperless-ngx: on the documents, with the author by user name where an account matches. */
-  private importNotes(add: { documentId: number; notes: unknown[] }[]): void {
-    const local = this.archive();
-    let count = 0;
-    for (const { documentId, notes } of add) count += local.importNotes(documentId, ngxNotes(notes, (id) => this.snapshot?.users?.get(id)?.username ?? null));
-    if (count) log.info(`Migration: ${count} note(s) taken over`);
+  private importNotes(documentId: number, notes: unknown): number {
+    if (!Array.isArray(notes) || !notes.length) return 0;
+    return this.archive().importNotes(
+      documentId,
+      ngxNotes(notes, (id) => this.snapshot?.users?.get(id)?.username ?? null),
+    );
   }
 
   /** Name → id in a library (created when missing). */
@@ -593,8 +654,8 @@ export class MigrationService {
     );
   }
 
-  /** Import (or update) one document. Returns its notes, if any. */
-  async importDocument(id: number): Promise<{ documentId: number; notes: unknown[] } | null> {
+  /** Import (or update) one document. */
+  async importDocument(id: number): Promise<void> {
     const snap = this.snapshot ?? (await this.load());
     const c = this.client;
     const local = this.archive();
@@ -609,7 +670,7 @@ export class MigrationService {
     if (existing && !item?.imported_modified) throw new Error(`The built-in archive has its own document ${id} – it is not replaced`);
     if (existing && item?.status === 'imported' && item.imported_modified === d.modified) {
       db.prepare("UPDATE migration_items SET status = 'imported', updated_at = ? WHERE ngx_id = ?").run(Date.now(), id);
-      return null;
+      return;
     }
     const meta = await c.req<{ original_checksum?: string; has_archive_version?: boolean; archive_checksum?: string | null }>(`/documents/${id}/metadata/`);
     const s = this.stored();
@@ -629,9 +690,14 @@ export class MigrationService {
       original = { sha256: blob.sha256, size: blob.size, mime, filename: d.original_file_name ?? file.filename ?? `document-${id}` };
       if (opts?.archived && meta.has_archive_version) {
         const a = await c.download(id, false);
-        const ab = await local.blobs.putBytes(a.data);
-        db.prepare('INSERT OR IGNORE INTO blobs (sha256, size, mime_type, created_at) VALUES (?, ?, ?, ?)').run(ab.sha256, ab.size, 'application/pdf', Date.now());
-        archived = { sha256: ab.sha256, size: ab.size };
+        const damaged = checksumProblem(a.data, meta.archive_checksum);
+        // Only the PDF made of it, the original is intact: the document does not fail because of that.
+        if (damaged) log.warn(`Document ${id}: the archived PDF of Paperless-ngx is damaged (${damaged}) and left out`);
+        else {
+          const ab = await local.blobs.putBytes(a.data);
+          db.prepare('INSERT OR IGNORE INTO blobs (sha256, size, mime_type, created_at) VALUES (?, ?, ?, ?)').run(ab.sha256, ab.size, 'application/pdf', Date.now());
+          archived = { sha256: ab.sha256, size: ab.size };
+        }
       }
     }
     const lib = existing ? existing.library_id : this.libraryFor(d);
@@ -700,6 +766,8 @@ export class MigrationService {
         }
         insField.run(docId, fid, cols?.value_text ?? null, cols?.value_num ?? null, cols?.value_date ?? null, cols?.value_json ?? null);
       }
+      // With the document, not at the end of the import: a pause or a restart would lose them.
+      this.importNotes(docId, d.notes);
       local.refreshFts(docId);
       local.logEvent({ id: docId, library_id: lib }, existing ? (original ? 'version_added' : 'updated') : 'created', { actor: 'import', ref: `ngx:${id}` });
       db.prepare(
@@ -710,13 +778,13 @@ export class MigrationService {
       const leave = keep ? leaveUnanalysed && !this.ctx.repos.documents.get(docId) : !opts?.analyze;
       if (!existing && leave) this.ctx.repos.documents.markSkipped(docId, d.title, IMPORTED_REASON, d.modified ?? null);
     })();
-    return Array.isArray(d.notes) && d.notes.length ? { documentId: docId, notes: d.notes } : null;
+    local.blobs.recorded(original?.sha256, archived?.sha256);
   }
 
   // ------------------------------------------------------------ sync, cutover, rollback
 
   /** New → import, changed → update (new file version when the file changed), gone → trash. */
-  async sync(): Promise<{ added: number; updated: number; deleted: number }> {
+  async sync(): Promise<MigrationSyncResult> {
     if (this.loop) throw new Error('The migration is running – wait for it to finish');
     if (!this.stored().strategy) throw new Error('Start the migration first');
     const snap = await this.load();
@@ -727,6 +795,23 @@ export class MigrationService {
     let updated = 0;
     let deleted = 0;
     const now = Date.now();
+    // More than half of the documents gone at once are no deletions: another or an empty Paperless-ngx
+    // answers, or the token does not see them any more. Then nothing is put into the trash.
+    const known = [...items.values()].filter((it) => it.imported_modified && it.status !== 'deleted');
+    const gone = known.filter((it) => !present.has(it.ngx_id)).length;
+    const missing = gone > 5 && gone * 2 > known.length ? gone : 0;
+    if (missing) log.warn(`Paperless-ngx does not list ${missing} of ${known.length} imported documents any more: they stay in the archive`);
+    // Notes an earlier version lost when the import was paused or the server restarted.
+    if (this.stored().state !== 'cutover') {
+      let notes = 0;
+      db.transaction(() => {
+        for (const d of snap.docs) {
+          const it = items.get(d.id);
+          if (it?.status === 'imported') notes += this.importNotes(this.localId(it), d.notes);
+        }
+      })();
+      if (notes) log.info(`Migration: ${notes} note(s) taken over that were missing`);
+    }
     db.transaction(() => {
       for (const d of snap.docs) {
         const it = items.get(d.id);
@@ -739,7 +824,7 @@ export class MigrationService {
         }
       }
       for (const [id, it] of items) {
-        if (present.has(id) || it.status === 'deleted') continue;
+        if (present.has(id) || it.status === 'deleted' || (missing && it.imported_modified)) continue;
         db.prepare("UPDATE migration_items SET status = 'deleted', updated_at = ? WHERE ngx_id = ?").run(now, id);
         deleted++;
         // Only documents this migration imported (never one that merely has the same id).
@@ -750,28 +835,41 @@ export class MigrationService {
       }
     })();
     this.save({ lastSyncAt: now });
-    if (added || updated) {
+    // Also those an earlier run did not get to (paused, stopped).
+    if (added || updated || this.open()) {
       this.save({ state: this.stored().state === 'cutover' ? 'cutover' : 'importing' });
       this.run();
       await this.loop;
     }
     log.info(`Migration sync: ${added} new, ${updated} changed, ${deleted} deleted in Paperless-ngx`);
-    return { added, updated, deleted };
+    return { added, updated, deleted, missing };
   }
 
   /**
    * Pause, final sync, switch to the built-in archive, resume. `analyze: false`: imported documents
    * never processed (e.g. automatic processing was off) are not analysed after the switch either,
-   * nor those later syncs bring in.
+   * nor those later syncs bring in. `leaveFailed`: switch although some documents could not be
+   * imported (they stay in Paperless-ngx only).
    */
-  async cutover(hooks: { pause?: () => void; resume?: () => void }, { analyze = true }: { analyze?: boolean } = {}): Promise<MigrationStatus> {
+  async cutover(
+    hooks: { pause?: () => void; resume?: () => void },
+    { analyze = true, leaveFailed = false }: { analyze?: boolean; leaveFailed?: boolean } = {},
+  ): Promise<MigrationStatus> {
     if (this.ctx.archiveMode() === 'builtin') throw new Error('The built-in archive is in use already');
     const st = this.status();
     if (!st.strategy || st.counts.imported === 0) throw new Error('Import the documents first');
     hooks.pause?.();
     try {
       await this.sync();
-      const failed = this.status().counts.failed;
+      const { failed, pending } = this.status().counts;
+      if (pending)
+        throw new Error(
+          `${pending} document(s) are not imported yet, Paperless-AI was not switched${this.stored().problem ? `: ${this.stored().problem}` : ''}`,
+        );
+      if (failed && !leaveFailed)
+        throw new Error(
+          `${failed} document(s) could not be imported and would be missing in the built-in archive. Look at the errors and continue the import, or switch without them`,
+        );
       if (failed) log.warn(`Cutover with ${failed} document(s) that could not be imported – they stay in Paperless-ngx`);
       await this.local?.close();
       this.local = null;
@@ -816,10 +914,24 @@ export class MigrationService {
     }
     const db = this.ctx.db;
     const s = this.stored();
-    let removed: number[] = [];
+    let removed: { id: number; current_version: number }[] = [];
+    let files: string[] = [];
     db.transaction(() => {
       // Only documents this migration imported – by their id in the built-in archive.
       const ids = (db.prepare('SELECT ngx_id, local_id FROM migration_items WHERE imported_modified IS NOT NULL').all() as Pick<ItemRow, 'ngx_id' | 'local_id'>[]).map((r) => this.localId(r));
+      files = (
+        db
+          .prepare('SELECT DISTINCT blob_sha256 AS sha FROM lib_document_files WHERE document_id IN (SELECT value FROM json_each(?))')
+          .all(JSON.stringify(ids)) as { sha: string }[]
+      ).map((r) => r.sha);
+      removed = (
+        db
+          .prepare(
+            `SELECT d.id, MAX(d.current_version, (SELECT COALESCE(MAX(version), 1) FROM lib_document_files WHERE document_id = d.id)) AS current_version
+             FROM lib_documents d WHERE d.id IN (SELECT value FROM json_each(?))`,
+          )
+          .all(JSON.stringify(ids)) as typeof removed
+      );
       const del = db.prepare('DELETE FROM lib_documents WHERE id = ?');
       const delEvents = db.prepare('DELETE FROM lib_document_events WHERE document_id = ?');
       const delFts = db.prepare('DELETE FROM lib_fts WHERE rowid = ?');
@@ -831,7 +943,6 @@ export class MigrationService {
         // With new ids the processing state is the import's own (with the same ids it is the one of companion mode).
         if (!keep) delState.run(id);
       }
-      removed = ids;
       for (const lib of s.libraries) {
         if ((db.prepare('SELECT COUNT(*) AS c FROM lib_documents WHERE library_id = ?').get(lib) as { c: number }).c) continue;
         db.prepare('DELETE FROM library_members WHERE library_id = ?').run(lib);
@@ -841,9 +952,10 @@ export class MigrationService {
     })();
     this.ctx.repos.libraries.invalidate();
     const archive = this.archive();
-    for (const id of removed) await archive.blobs.removeThumbs(id);
-    // In the archive in use uploads may be under way: their files are not in `blobs` yet.
-    await archive.blobs.gc((sha) => Boolean(db.prepare('SELECT 1 FROM blobs WHERE sha256 = ?').get(sha)), this.ctx.archiveMode() === 'builtin' ? undefined : 0, { remove: true });
+    for (const d of removed) archive.blobs.removeThumbs(d.id, d.current_version);
+    // Only the files of the import, never one this database merely does not know (#1181).
+    const used = db.prepare('SELECT 1 FROM blobs WHERE sha256 = ?');
+    for (const sha of files) archive.blobs.remove(sha, () => !used.get(sha));
     this.ctx.repos.kv.delete(STATE_KEY);
     this.snapshot = null;
     this.assignments.clear();
@@ -867,7 +979,11 @@ export class MigrationService {
     return { changes };
   }
 
+  /** The server stops: a running import goes on after the next start (see continueInterrupted). */
+  private closing = false;
+
   async close(): Promise<void> {
+    this.closing = true;
     this.pause();
     await this.loop;
     await this.local?.close();

@@ -1158,6 +1158,7 @@ export class LocalBackend implements DocumentBackend {
   }
 
   purgeRow(row: DocRow, origin: ChangeOrigin): void {
+    const versions = this.lastVersion(row);
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM lib_fts WHERE rowid = ?').run(row.id);
       this.db.prepare('DELETE FROM lib_documents WHERE id = ?').run(row.id);
@@ -1171,7 +1172,13 @@ export class LocalBackend implements DocumentBackend {
         this.db.prepare(sql).run(row.id);
       this.logEvent(row, 'purged', origin);
     })();
-    void this.blobs.removeThumbs(row.id);
+    this.blobs.removeThumbs(row.id, versions);
+  }
+
+  /** The highest version number a document has (or its current one). */
+  lastVersion(doc: { id: number; current_version: number }): number {
+    const { v } = this.db.prepare('SELECT MAX(version) AS v FROM lib_document_files WHERE document_id = ?').get(doc.id) as { v: number | null };
+    return Math.max(v ?? 1, doc.current_version);
   }
 
   // ---------------------------------------------------------------- files
@@ -1264,6 +1271,7 @@ export class LocalBackend implements DocumentBackend {
         .run(id, version, blob.sha256, filename, blob.size, pages ?? row.page_count ?? null, Date.now());
       this.logEvent(row, 'updated', origin, { archive_file: [before?.original_filename ?? null, filename] });
     })();
+    this.blobs.recorded(blob.sha256);
     return blob.sha256;
   }
 
@@ -1324,8 +1332,8 @@ export class LocalBackend implements DocumentBackend {
 
   async thumbnail(scope: AccessScope, id: number): Promise<FileData> {
     const row = this.readableRow(scope, id);
-    const cached = this.blobs.thumbPath(id, row.current_version);
-    if (fs.existsSync(cached)) return { data: fs.readFileSync(cached), contentType: 'image/webp' };
+    const cached = this.blobs.readThumb(id, row.current_version);
+    if (cached) return { data: cached, contentType: 'image/webp' };
     const file = this.fileRow(id, row.current_version, 'original');
     if (file) {
       const archive = this.fileRow(id, row.current_version, 'archive');
@@ -1337,7 +1345,7 @@ export class LocalBackend implements DocumentBackend {
         text: kind === 'text' || kind === 'html' || kind === 'mail' ? this.versionTextOf(id, row.current_version) : '',
       });
       if (thumb) {
-        fs.writeFileSync(cached, thumb);
+        this.blobs.writeThumb(id, row.current_version, thumb);
         return { data: thumb, contentType: 'image/webp' };
       }
     }
@@ -1424,6 +1432,8 @@ export class LocalBackend implements DocumentBackend {
       this.db.prepare('DELETE FROM lib_document_text WHERE document_id = ? AND version = ?').run(row.id, version);
       this.logEvent(row, 'version_deleted', origin, { version: [version, null] });
     })();
+    // Its number may be used again: no thumbnail of the deleted file may be shown then.
+    fs.rmSync(this.blobs.thumbPath(row.id, version), { force: true });
   }
 
   /** Text of a version (diffs between versions). */

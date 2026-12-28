@@ -79,7 +79,7 @@ export class ArchiveMaintenance {
         log.error(`Archive maintenance failed (${name}): ${describeError(err)}`);
       }
     };
-    await step('trash', () => (report.purged = this.purgeTrash()));
+    await step('trash', async () => (report.purged = await this.purgeTrash()));
     // PDFs of e-mails that waited for the converter (installed meanwhile) or a restart.
     await step('page PDFs', () => this.backend.pagePdfs.resume());
     await step('versions', () => (report.versionsRemoved = this.applyVersionRetention()));
@@ -139,7 +139,7 @@ export class ArchiveMaintenance {
   }
 
   /** Documents longer in the trash than their library keeps them. */
-  purgeTrash(now = Date.now()): number {
+  async purgeTrash(now = Date.now()): Promise<number> {
     const defaultDays = this.backend.ctx.cfg.archive.builtin.trashDays;
     let purged = 0;
     for (const lib of this.backend.ctx.repos.libraries.list(true)) {
@@ -148,9 +148,18 @@ export class ArchiveMaintenance {
         LocalBackend['purgeRow']
       >[0][];
       for (const row of rows) {
-        this.backend.purgeRow(row, { actor: 'system', ref: 'trash-retention' });
+        // Restored while others were deleted.
+        if (this.backend.row(row.id, true)?.deleted_at == null) continue;
+        try {
+          this.backend.purgeRow(row, { actor: 'system', ref: 'trash-retention' });
+        } catch (err) {
+          // The others are deleted all the same.
+          log.error(`Document ${row.id} could not be deleted for good: ${describeError(err)}`);
+          continue;
+        }
         this.backend.ctx.events.emit({ type: 'document.purged', id: row.id, libraryId: row.library_id });
-        purged++;
+        // Thousands may be due at once: requests are answered in between.
+        if (++purged % 25 === 0) await new Promise((r) => setImmediate(r));
       }
     }
     if (purged) log.info(`Emptied the trash: ${purged} document(s) deleted for good`);
@@ -187,11 +196,18 @@ export class ArchiveMaintenance {
     // A backup is copying the files: they stay until the next run.
     if (this.backend.blobs.held) return 0;
     const rows = this.db.prepare('SELECT sha256 FROM blobs WHERE NOT EXISTS (SELECT 1 FROM lib_document_files f WHERE f.blob_sha256 = blobs.sha256)').all() as { sha256: string }[];
-    for (const r of rows) {
-      await this.backend.blobs.remove(r.sha256);
-      this.db.prepare('DELETE FROM blobs WHERE sha256 = ? AND NOT EXISTS (SELECT 1 FROM lib_document_files f WHERE f.blob_sha256 = ?)').run(r.sha256, r.sha256);
+    // The same file may be uploaded again while this runs: a document has it, or it is being stored.
+    const used = this.db.prepare("SELECT 1 FROM lib_document_files WHERE blob_sha256 = @sha UNION ALL SELECT 1 FROM lib_intake WHERE sha256 = @sha AND status = 'pending'");
+    const forget = this.db.prepare('DELETE FROM blobs WHERE sha256 = ?');
+    let removed = 0;
+    for (const { sha256: sha } of rows) {
+      if (this.backend.blobs.remove(sha, () => !used.get({ sha }))) {
+        forget.run(sha);
+        removed++;
+      }
+      if (removed % 50 === 49) await new Promise((r) => setImmediate(r));
     }
-    return rows.length;
+    return removed;
   }
 
   /** Recompute the checksums of the least recently verified blobs, and of those found damaged before. */

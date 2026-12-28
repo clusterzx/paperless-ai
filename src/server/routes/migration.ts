@@ -38,6 +38,9 @@ const exportBody = z.object({
   checksums: z.enum(['sha256', 'md5']).default('sha256'),
 });
 
+/** How long after the start an interrupted import goes on. */
+const CONTINUE_AFTER_MS = 30_000;
+
 export const migrationRoutes =
   ({ ctx, engine, rag }: Services): FastifyPluginAsync =>
   async (fastify) => {
@@ -50,7 +53,16 @@ export const migrationRoutes =
       // Imported with new ids and "analyse with the AI" chosen: no waiting for the scheduled scan.
       if (migration.status().options?.analyze) void engine.scan().catch(() => undefined);
     };
-    fastify.addHook('onClose', async () => migration.close());
+    // An import that a restart interrupted goes on - unless the command line works on it right now.
+    const before = migration.progress();
+    const goOn = setTimeout(() => {
+      if (migration.progress() === before) migration.continueInterrupted();
+    }, CONTINUE_AFTER_MS);
+    goOn.unref();
+    fastify.addHook('onClose', async () => {
+      clearTimeout(goOn);
+      await migration.close();
+    });
     const guard = async <T>(fn: () => Promise<T>): Promise<T> => {
       try {
         return await fn();
@@ -81,7 +93,7 @@ export const migrationRoutes =
     });
     app.post('/api/migration/resume', async () => migration.resume());
     app.post('/api/migration/sync', async () => guard(() => migration.sync()));
-    app.post('/api/migration/cutover', { schema: { body: z.object({ analyze: z.boolean().default(true) }).prefault({}) } }, async (req) =>
+    app.post('/api/migration/cutover', { schema: { body: z.object({ analyze: z.boolean().default(true), leaveFailed: z.boolean().default(false) }).prefault({}) } }, async (req) =>
       guard(async () => {
         const st = await migration.cutover({ pause: () => engine.pause(), resume: () => engine.resume() }, req.body);
         audit(ctx, req.access, 'migration.cutover', null, req.body);

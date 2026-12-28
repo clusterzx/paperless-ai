@@ -156,7 +156,7 @@ describe('migration from Paperless-ngx', () => {
     h.paperless.deleteDocument(103);
     h.paperless.addDocument({ id: 104, title: 'Neu', content: 'Neues Dokument', owner: 7 });
     const sync = (await post('/api/migration/sync')).json() as { added: number; updated: number; deleted: number };
-    expect(sync).toEqual({ added: 1, updated: 2, deleted: 1 });
+    expect(sync).toEqual({ added: 1, updated: 2, deleted: 1, missing: 0 });
     const after = db.prepare('SELECT id, title, current_version, deleted_at IS NOT NULL AS trashed, modified FROM lib_documents ORDER BY id').all() as { id: number; title: string; current_version: number; trashed: number; modified: string }[];
     expect(after.map((r) => [r.id, r.title, r.current_version, r.trashed])).toEqual([
       [101, 'Stromrechnung März 2024', 1, 0],

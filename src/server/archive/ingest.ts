@@ -6,11 +6,10 @@
  *   → text layer + page count → one transaction (document, file, text, tags, change log, full text)
  *   → events (document.added → processing queue) → thumbnail
  */
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { AccessScope } from '../access/scope.js';
-import { canRead, isAdmin, userIdOf } from '../access/scope.js';
+import { canRead, isAdmin, SYSTEM_SCOPE, userIdOf } from '../access/scope.js';
 import {
   ArchiveError,
   statusOf,
@@ -23,6 +22,9 @@ import {
 import { assessText } from '../ocr/quality.js';
 import { normalizeDate } from '../processing/dates.js';
 import { describeError } from '../util/http.js';
+import { isTemporary } from '../util/temporary.js';
+import { userScope } from '../access/context.js';
+import { durably } from '../db/database.js';
 import { logger } from '../logger.js';
 import type { LocalBackend } from './backend.js';
 import { nextModified } from './backend.js';
@@ -49,6 +51,21 @@ interface Opened {
   userId: number | null;
 }
 
+/** An open attempt of an earlier run of the server. */
+interface Interrupted {
+  id: number;
+  channel: IngestChannel;
+  filename: string;
+  sha256: string;
+  library_id: number;
+  created_by: number | null;
+  hints: string | null;
+}
+
+/** Interrupted uploads go on this long after the start, when everything else is up. */
+const RESUME_AFTER_MS = 5_000;
+const INTERRUPTED = 'Interrupted by a restart';
+
 /** Files stored at the same time from the background queue (Office conversions take turns anyway). */
 const PARALLEL = 2;
 
@@ -59,6 +76,9 @@ export class IngestService {
   /** Files taken by enqueue() and waiting to be stored. */
   private readonly jobs: (() => Promise<IngestResult>)[] = [];
   private active = 0;
+  /** Attempts this process works on (a "pending" one that is not here was left by an error). */
+  private readonly attempts = new Set<number>();
+  private resumeTimer: NodeJS.Timeout | null = null;
 
   constructor(private readonly backend: LocalBackend) {}
 
@@ -72,6 +92,7 @@ export class IngestService {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    if (this.resumeTimer) clearTimeout(this.resumeTimer);
     await Promise.allSettled([...this.running]);
   }
 
@@ -95,17 +116,18 @@ export class IngestService {
   ): void {
     this.db
       .prepare(
-        'UPDATE lib_intake SET status = ?, document_id = COALESCE(?, document_id), error = ?, sha256 = COALESCE(?, sha256), library_id = COALESCE(?, library_id), finished_at = ? WHERE id = ?',
+        `UPDATE lib_intake SET status = @status, document_id = COALESCE(@documentId, document_id), error = CASE @status WHEN 'pending' THEN error ELSE @error END,
+           sha256 = COALESCE(@sha256, sha256), library_id = COALESCE(@libraryId, library_id), finished_at = @finishedAt WHERE id = @id`,
       )
-      .run(
-        patch.status,
-        patch.documentId ?? null,
-        patch.error ?? null,
-        patch.sha256 ?? null,
-        patch.libraryId ?? null,
-        patch.status === 'pending' ? null : Date.now(),
+      .run({
+        status: patch.status,
+        documentId: patch.documentId ?? null,
+        error: patch.error ?? null,
+        sha256: patch.sha256 ?? null,
+        libraryId: patch.libraryId ?? null,
+        finishedAt: patch.status === 'pending' ? null : Date.now(),
         id,
-      );
+      });
   }
 
   /**
@@ -134,7 +156,7 @@ export class IngestService {
         };
       }
       // The same reference in progress right now (a request sent twice): the second one can come again.
-      if (prev?.status === 'pending')
+      if (prev?.status === 'pending' && this.attempts.has(prev.id))
         return {
           done: {
             status: 'failed',
@@ -142,7 +164,7 @@ export class IngestService {
             reason: 'This file is being stored right now – send it again in a moment',
           },
         };
-      // Failed or refused before: try again (the rights or the file may have changed).
+      // Failed, refused or left open before: try again (the rights or the file may have changed).
       if (prev) this.db.prepare('DELETE FROM lib_intake WHERE id = ?').run(prev.id);
     }
     const userId = userIdOf(scope);
@@ -155,12 +177,14 @@ export class IngestService {
         .run(channel, hints.channelRef ?? null, file.filename, 'pending', null, userId, Date.now(), JSON.stringify(hints))
         .lastInsertRowid,
     );
+    this.attempts.add(intakeId);
     let replaced: { id: number; library_id: number } | null;
     let libraryId: number;
     try {
       replaced = hints.replaces ? this.backend.editableRow(scope, hints.replaces) : null;
       libraryId = replaced ? replaced.library_id : this.backend.targetLibrary(scope, hints.libraryId);
     } catch (err) {
+      this.attempts.delete(intakeId);
       this.setIntake(intakeId, { status: 'rejected', error: describeError(err) });
       this.ctx.events.emitIntake({
         intakeId,
@@ -206,6 +230,8 @@ export class IngestService {
       return result;
     } catch (err) {
       return this.failed(o, file, channel, err);
+    } finally {
+      this.attempts.delete(o.intakeId);
     }
   }
 
@@ -213,7 +239,13 @@ export class IngestService {
   private failed(o: Opened, file: IngestFile, channel: IngestChannel, err: unknown): IngestResult {
     const status = statusOf(err);
     const rejected = status !== undefined && status < 500;
-    this.setIntake(o.intakeId, { status: rejected ? 'rejected' : 'failed', error: describeError(err) });
+    this.attempts.delete(o.intakeId);
+    try {
+      this.setIntake(o.intakeId, { status: rejected ? 'rejected' : 'failed', error: describeError(err) });
+    } catch (e) {
+      // Not even that can be written (a full disk): the attempt stays open and counts as failed.
+      log.warn(`The failed intake of "${file.filename}" could not be recorded: ${describeError(e)}`);
+    }
     this.ctx.events.emitIntake({
       intakeId: o.intakeId,
       status: rejected ? 'rejected' : 'failed',
@@ -224,7 +256,12 @@ export class IngestService {
     });
     log.warn(`Intake of "${file.filename}" (${channel}) failed: ${describeError(err)}`);
     if (status === 403 || status === 404) throw err;
-    return { status: rejected ? 'rejected' : 'failed', intakeId: o.intakeId, reason: describeError(err) };
+    return {
+      status: rejected ? 'rejected' : 'failed',
+      intakeId: o.intakeId,
+      reason: describeError(err),
+      ...(!rejected && isTemporary(err) ? { temporary: true } : {}),
+    };
   }
 
   /**
@@ -417,6 +454,7 @@ export class IngestService {
         libraryId,
         intakeId,
         null,
+        true,
       );
       if (res.status === 'duplicate') duplicates++;
       if (res.documentId) ids.push(res.documentId);
@@ -450,9 +488,14 @@ export class IngestService {
     libraryId: number,
     intakeId: number,
     replaces: number | null,
+    /** One of the documents of a split file: the attempt has the whole file and stays open until the last. */
+    part = false,
   ): Promise<IngestResult> {
+    const setIntake = (patch: Parameters<IngestService['setIntake']>[1]) => {
+      if (!part) this.setIntake(intakeId, patch);
+    };
     const blob = await this.backend.blobs.putBytes(bytes);
-    this.setIntake(intakeId, { status: 'pending', sha256: blob.sha256 });
+    setIntake({ status: 'pending', sha256: blob.sha256 });
 
     // Duplicate: the same original in the same library (unless the library allows it).
     const settings = this.ctx.repos.libraries.get(libraryId)?.settings ?? {};
@@ -464,7 +507,7 @@ export class IngestService {
         )
         .get(blob.sha256, libraryId) as { id: number } | undefined;
       if (dup) {
-        this.setIntake(intakeId, { status: 'duplicate', documentId: dup.id, error: `Identical to document ${dup.id}` });
+        setIntake({ status: 'duplicate', documentId: dup.id, error: `Identical to document ${dup.id}` });
         log.info(`"${file.filename}" is identical to document ${dup.id} – not stored again`);
         return { status: 'duplicate', documentId: dup.id, intakeId, reason: `Identical to document ${dup.id}` };
       }
@@ -502,7 +545,7 @@ export class IngestService {
     );
     const created = hints.created ? normalizeDate(hints.created) : (info.created ?? null);
 
-    const id = this.db.transaction(() => {
+    const write = this.db.transaction(() => {
       // The library may have been deleted while the file was read, e.g. by a mail check running then (#1159).
       const library = this.db.prepare('SELECT deleted_at FROM libraries WHERE id = ?').get(libraryId) as
         { deleted_at: number | null } | undefined;
@@ -573,7 +616,7 @@ export class IngestService {
           file: [row.original_filename, file.filename],
         });
         this.backend.refreshFts(replaces);
-        this.setIntake(intakeId, { status: 'stored', documentId: replaces });
+        setIntake({ status: 'stored', documentId: replaces });
         return replaces;
       }
       const docId = Number(
@@ -614,9 +657,12 @@ export class IngestService {
         channel: [null, channel],
       });
       this.backend.refreshFts(docId);
-      this.setIntake(intakeId, { status: 'stored', documentId: docId });
+      setIntake({ status: 'stored', documentId: docId });
       return docId;
-    })();
+    });
+    // The source (watch folder, mailbox) is deleted next: the document must survive a power failure.
+    const id = durably(this.db, write);
+    this.backend.blobs.recorded(blob.sha256, archive?.sha256);
 
     log.info(
       `Stored "${file.filename}" as document ${id} (${mime}${archive ? ', with a PDF' : ''}, ${info.pages ?? '?'} page(s), ${info.text ? `${info.text.length} characters of text` : 'no text layer'})`,
@@ -638,7 +684,7 @@ export class IngestService {
     const thumbnail = this.backend
       .renderThumbnail({ bytes, mime, archive: info.archive, text: info.text })
       .then((thumb) => {
-        if (thumb) fs.writeFileSync(this.backend.blobs.thumbPath(id, version), thumb);
+        if (thumb) this.backend.blobs.writeThumb(id, version, thumb);
       })
       .catch(() => undefined);
     // Then the PDF of an e-mail or HTML page (#1161), whose thumbnail replaces this one.
@@ -682,12 +728,58 @@ export class IngestService {
     return this.ingest(scope, { path: this.backend.blobs.pathOf(row.sha256), filename: row.filename }, row.channel, hints);
   }
 
-  /** Attempts that were running when the process stopped never finish: they count as failed (retryable). */
+  /**
+   * Attempts that were running when the process stopped. Uploads from the web interface that were
+   * taken already (`enqueue`) go on by themselves, once: a file that stopped the server twice is left
+   * alone. The others count as failed: their source sends them again (watch folder, mailbox, client).
+   */
   recoverInterrupted(): void {
     this.db
       .prepare(
-        "UPDATE lib_intake SET status = 'failed', error = 'Interrupted by a restart', finished_at = ? WHERE status = 'pending'",
+        `UPDATE lib_intake SET status = 'failed', error = @text, finished_at = @now
+         WHERE status = 'pending' AND (channel != 'upload' OR sha256 IS NULL OR library_id IS NULL OR error IS NOT NULL)`,
       )
-      .run(Date.now());
+      .run({ text: INTERRUPTED, now: Date.now() });
+    if (!this.interrupted().length) return;
+    this.resumeTimer = setTimeout(() => this.resumeInterrupted(), RESUME_AFTER_MS);
+    this.resumeTimer.unref();
+  }
+
+  private interrupted(): Interrupted[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM lib_intake WHERE status = 'pending' AND channel = 'upload' ORDER BY id")
+        .all() as Interrupted[]
+    ).filter((r) => !this.attempts.has(r.id));
+  }
+
+  /** Go on with the uploads a restart interrupted. */
+  resumeInterrupted(): void {
+    if (this.stopped) return;
+    const rows = this.interrupted();
+    for (const row of rows) {
+      const scope = row.created_by === null ? SYSTEM_SCOPE : userScope(this.ctx, row.created_by);
+      try {
+        const hints = row.hints ? (JSON.parse(row.hints) as IngestHints) : {};
+        if (!scope || !row.sha256 || !this.backend.blobs.has(row.sha256)) throw new Error(INTERRUPTED);
+        const o: Opened = {
+          intakeId: row.id,
+          libraryId: hints.replaces
+            ? this.backend.editableRow(scope, hints.replaces).library_id
+            : this.backend.targetLibrary(scope, row.library_id),
+          replaces: hints.replaces ?? null,
+          userId: row.created_by,
+        };
+        // The mark of the second attempt: when this one is interrupted as well, it is the last.
+        this.db.prepare('UPDATE lib_intake SET error = ? WHERE id = ?').run(INTERRUPTED, row.id);
+        this.attempts.add(row.id);
+        const file: IngestFile = { path: this.backend.blobs.pathOf(row.sha256), filename: row.filename };
+        this.jobs.push(() => this.complete(scope, file, row.channel, hints, o));
+      } catch (err) {
+        this.setIntake(row.id, { status: 'failed', error: describeError(err) });
+      }
+    }
+    if (this.jobs.length) log.info(`${this.jobs.length} upload(s) interrupted by the restart go on`);
+    this.pump();
   }
 }

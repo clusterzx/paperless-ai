@@ -11,6 +11,7 @@ import type {
   MigrationRule,
   MigrationState,
   MigrationStatus,
+  MigrationSyncResult,
   MigrationStrategy,
 } from '@shared/migration';
 import type { LibraryRole } from '@shared/api';
@@ -493,6 +494,11 @@ export default function MigrationPage() {
                     {s.running ? t('running') : (STATE_LABEL[s.state] ?? s.state)}
                     {s.lastSyncAt ? ` · ${t('last sync {date}', { date: formatDate(s.lastSyncAt, true) })}` : ''}
                   </p>
+                  {s.problem && !s.running && (
+                    <Alert tone="danger" title={t('The import stopped before its end')}>
+                      {s.problem}
+                    </Alert>
+                  )}
                   {s.errors.length > 0 && (
                     <Alert tone="danger">
                       {s.errors
@@ -529,7 +535,7 @@ export default function MigrationPage() {
                     {t('Pause')}
                   </Button>
                 )}
-                {started && !s.running && (s.state === 'paused' || s.state === 'failed') && (
+                {started && !s.running && (s.counts.pending > 0 || ['importing', 'paused', 'failed'].includes(s.state)) && (
                   <Button
                     icon={<Play className="size-4" />}
                     onClick={() => void run('resume', () => post('/api/migration/resume'))}
@@ -544,13 +550,25 @@ export default function MigrationPage() {
                     onClick={() =>
                       void run(
                         'sync',
-                        () => post<{ added: number; updated: number; deleted: number }>('/api/migration/sync'),
+                        () => post<MigrationSyncResult>('/api/migration/sync'),
                         (r) =>
-                          t('{added} new, {updated} changed, {deleted} deleted', {
-                            added: r.added,
-                            updated: r.updated,
-                            deleted: r.deleted,
-                          }),
+                          [
+                            t('{added} new, {updated} changed, {deleted} deleted', {
+                              added: r.added,
+                              updated: r.updated,
+                              deleted: r.deleted,
+                            }),
+                            r.missing
+                              ? t(
+                                  '{n} documents are not in Paperless-ngx any more. That many are hardly deletions: they stay here.',
+                                  {
+                                    n: r.missing,
+                                  },
+                                )
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · '),
                       )
                     }
                   >
@@ -647,16 +665,24 @@ export default function MigrationPage() {
                       if (
                         !(await confirm({
                           title: t('Switch to the built-in archive?'),
-                          message: t(
-                            'From now on documents are stored and changed in Paperless-AI. Paperless-ngx stays as it is.',
-                          ),
-                          confirmLabel: t('Switch'),
+                          message: [
+                            t('From now on documents are stored and changed in Paperless-AI. Paperless-ngx stays as it is.'),
+                            s.counts.failed
+                              ? t('{n} document(s) could not be imported and will be missing here. They stay in Paperless-ngx.', {
+                                  n: s.counts.failed,
+                                })
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' '),
+                          confirmLabel: s.counts.failed ? t('Switch without them') : t('Switch'),
+                          danger: s.counts.failed > 0,
                         }))
                       )
                         return;
                       await run(
                         'cutover',
-                        () => post('/api/migration/cutover', { analyze: analyzeUnprocessed }),
+                        () => post('/api/migration/cutover', { analyze: analyzeUnprocessed, leaveFailed: s.counts.failed > 0 }),
                         () => t('The built-in archive is in use now'),
                       );
                       await refresh();

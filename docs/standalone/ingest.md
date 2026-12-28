@@ -74,7 +74,10 @@ channel ─▶ lib_intake (pending) ─▶ stream to tmp + SHA-256 + size limit
   is not the same file, but the same blank form uploaded twice is).
 * **Errors:** the temp file is deleted, `lib_intake.status = 'failed'` with the reason. The watch
   folder moves the file to `<consumeDir>/.failed/` with a `.error.txt` next to it. The Inbox page
-  shows the last intake attempts with their status.
+  shows the last intake attempts with their status. Passing errors (a full disk, a locked database)
+  are not the file's fault: it stays in the watch folder or mailbox and is stored later.
+* **A stack split by barcodes** counts as stored when all its parts are. Interrupted before that, the
+  whole stack is taken again; parts already stored are recognised as duplicates.
 * **Thumbnails and text layer** are created during intake, before the AI analysis. The document
   appears in the list within seconds, and the AI fills in the rest in the background.
 * **Hints from the channel win over the AI** for the fields they set (e.g. a tag from the folder
@@ -110,8 +113,10 @@ nothing. Library names are unique (case ignored), as they address libraries in p
 * "Try again" keeps the hints of the first attempt (tags, title, mail sender and subject,
   "store only"). It is offered to those who can see the attempt and checks the target library
   before the attempt is replaced.
-* Attempts still `pending` when the process stopped count as `failed` after the next start (they
-  never finish otherwise, and the same channel reference must be storable again).
+* Attempts still `pending` when the process stopped are not finished by anyone else: after the next
+  start uploads whose file was kept are stored once more, the others count as `failed` (the same
+  channel reference must be storable again). One interrupted a second time counts as `failed`, so a
+  file that stops the server does not do so at every start.
 * `Idempotency-Key` counts per user: two users or apps sending the same key do not get each
   other's result. A refused or failed attempt with the same reference is tried again.
 

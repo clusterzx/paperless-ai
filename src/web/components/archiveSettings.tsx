@@ -678,6 +678,21 @@ function ExportCard() {
             })}
           </Alert>
         )}
+        {result && result.problems.length > 0 && (
+          <Alert tone="danger" title={t('{n} file(s) of the archive are missing or damaged', { n: result.problems.length })}>
+            {t(
+              'A missing file cannot be exported, a damaged one was exported as it is. Take these files from a backup or upload them again.',
+            )}
+            <ul className="mt-1 list-disc pl-5">
+              {result.problems.slice(0, 10).map((p, i) => (
+                <li key={i}>
+                  #{p.documentId} {p.title} ({p.problem === 'missing' ? t('file missing') : t('file damaged')})
+                </li>
+              ))}
+              {result.problems.length > 10 && <li>…</li>}
+            </ul>
+          </Alert>
+        )}
       </div>
     </Card>
   );

@@ -63,6 +63,8 @@ export interface MigrationStatus {
   finishedAt: number | null;
   lastSyncAt: number | null;
   cutoverAt: number | null;
+  /** Why the import stopped before its end (a full disk, Paperless-ngx is not reachable), until it goes on. */
+  problem: string | null;
   libraries: number[];
   /**
    * Documents of the built-in archive that did not come from this migration (added in the built-in
@@ -76,10 +78,20 @@ export interface MigrationStatus {
   ids: 'keep' | 'new';
 }
 
+export interface MigrationSyncResult {
+  added: number;
+  updated: number;
+  deleted: number;
+  /** Not listed by Paperless-ngx any more, but far too many for deletions: they stay in the archive. */
+  missing: number;
+}
+
 export interface ExportResult {
   format: 'ngx' | 'plain';
   directory: string;
   documents: number;
   files: number;
   bytes: number;
+  /** Documents whose file is not in the archive any more, or not as it was stored (damaged; exported as it is). */
+  problems: { documentId: number; title: string; problem: 'missing' | 'damaged' }[];
 }

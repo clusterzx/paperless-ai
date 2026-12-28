@@ -287,6 +287,8 @@ export interface IngestResult {
   /** Paperless-ngx consumption task (forwarded uploads). */
   taskId?: string;
   reason?: string;
+  /** failed: not because of the file (a full disk, a stop of the server) - it works once that is over. */
+  temporary?: boolean;
 }
 
 /** Lists and creation of tags, correspondents, document types and custom fields (one namespace). */

@@ -14,7 +14,9 @@ import { detectType, extensionFor, kindOf } from './formats.js';
 import { SYSTEM_SCOPE } from '../access/scope.js';
 import { open as openSecret, seal } from '../util/secretBox.js';
 import { describeError } from '../util/http.js';
+import { isTemporary } from '../util/temporary.js';
 import { globMatch } from '../util/patterns.js';
+import { tellAdmins } from '../adminNotice.js';
 import { OAuthError, PROVIDERS, refreshTokens, type OAuthProvider, type OAuthTokens } from './mailOAuth.js';
 import { logger } from '../logger.js';
 
@@ -83,7 +85,19 @@ export interface MailClient {
   logout(): Promise<void>;
   /** What the server announced after connecting (imapflow: e.g. MOVE, UIDPLUS). */
   capabilities?: Map<string, boolean | number>;
+  /** imapflow: false once the connection is lost. */
+  usable?: boolean;
 }
+
+/** How far a folder was read, and the messages before that which failed, with their attempts. */
+interface FolderState {
+  uidValidity: string;
+  lastUid: number;
+  failed?: Record<string, number>;
+}
+
+/** A message that fails this often (one attempt per check) is left alone. */
+const MAX_ATTEMPTS = 20;
 
 /**
  * How a processed message can be removed from its folder without touching any other message.
@@ -309,7 +323,7 @@ export class MailWatcher {
       MailAccountRow | undefined;
     const result: MailCheckResult = { messages: 0, stored: 0, duplicates: 0, ignored: 0, errors: [] };
     if (!row) return result;
-    const state = JSON.parse(row.state || '{}') as Record<string, { uidValidity: string; lastUid: number }>;
+    const state = JSON.parse(row.state || '{}') as Record<string, FolderState>;
     let client: MailClient | null = null;
     try {
       client = this.clientFactory(await this.login(row));
@@ -343,16 +357,33 @@ export class MailWatcher {
           continue;
         }
         // A new UIDVALIDITY means the folder was rebuilt: start over (the intake references prevent duplicates).
-        const after = prev && prev.uidValidity === validity ? prev.lastUid : 0;
-        const uids = ((await client.search({ uid: `${after + 1}:*` }, { uid: true })) || [])
+        const same = prev && prev.uidValidity === validity;
+        const after = same ? prev.lastUid : 0;
+        const failed: Record<string, number> = same ? { ...prev.failed } : {};
+        let last = after;
+        /** The message is dealt with (or noted as failed): the next check starts after it. */
+        const done = (uid: number) => {
+          last = Math.max(last, uid);
+          state[folder] = {
+            uidValidity: validity,
+            lastUid: last,
+            ...(Object.keys(failed).length ? { failed: { ...failed } } : {}),
+          };
+        };
+        const fresh = ((await client.search({ uid: `${after + 1}:*` }, { uid: true })) || [])
           .filter((u) => u > after)
           .sort((x, y) => x - y)
           .slice(0, MAX_PER_RUN);
-        for (const uid of uids) {
+        // First the messages that failed before.
+        for (const uid of [...Object.keys(failed).map(Number), ...fresh]) {
           result.messages++;
           try {
             const msg = await client.fetchOne(String(uid), { source: true }, { uid: true });
-            if (!msg || !msg.source) continue;
+            if (!msg || !msg.source) {
+              delete failed[uid]; // deleted or moved meanwhile
+              done(uid);
+              continue;
+            }
             const outcome = await this.storeMessage(
               row,
               rules,
@@ -377,17 +408,33 @@ export class MailWatcher {
               // flag (the mail client purges it later) and a move falls back to marking it read.
               if (row.after === 'delete' && safe.delete) await client.messageDelete(String(uid), { uid: true });
               else if (row.after === 'delete') await client.messageFlagsAdd(String(uid), ['\\Seen', '\\Deleted'], { uid: true });
-              else if (row.after === 'move' && row.after_folder && safe.move)
-                await client.messageMove(String(uid), row.after_folder, { uid: true });
-              else if (row.after !== 'leave') await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
+              else if (row.after === 'move' && row.after_folder && safe.move) {
+                // The server refuses (e.g. the folder does not exist any more): the answer is false, no error.
+                if (!(await client.messageMove(String(uid), row.after_folder, { uid: true })))
+                  throw new Error(`stored, but it could not be moved to "${row.after_folder}" - does the folder exist?`);
+              } else if (row.after !== 'leave') await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true });
             }
           } catch (err) {
             result.errors.push(`Message ${uid}: ${describeError(err)}`);
             log.warn(`E-mail account "${row.name}", ${folder} message ${uid}: ${describeError(err)}`);
-            // Not past a message that failed – it is tried again next time.
-            break;
+            // Not the message's fault (a full disk, the connection is lost): from here again next time.
+            if (isTemporary(err) || client.usable === false) break;
+            // Else the messages after it do not wait for this one, it is tried again with every check.
+            failed[uid] = (failed[uid] ?? 0) + 1;
+            if (failed[uid] >= MAX_ATTEMPTS) {
+              delete failed[uid];
+              await tellAdmins(
+                this.ctx,
+                'An e-mail could not be stored',
+                `Message ${uid} in the folder "${folder}" of the e-mail account "${row.name}" failed ${MAX_ATTEMPTS} times and is not tried again: ${describeError(err)}. It is still in the mailbox.`,
+                '/inbox',
+              );
+            }
+            done(uid);
+            continue;
           }
-          state[folder] = { uidValidity: validity, lastUid: uid };
+          delete failed[uid];
+          done(uid);
         }
       }
       // A keyword that is no IMAP atom (a space, an umlaut) or that the folder does not accept: never sent.
@@ -453,7 +500,12 @@ export class MailWatcher {
       if (res.status === 'stored') stored++;
       else if (res.status === 'duplicate') duplicates++;
       else if (res.status === 'failed')
-        throw new Error(`"${filename}" could not be stored (${res.reason ?? 'unknown error'}) – tried again with the next check`);
+        throw Object.assign(
+          new Error(`"${filename}" could not be stored (${res.reason ?? 'unknown error'}) - tried again with the next check`),
+          {
+            status: res.temporary ? 503 : undefined,
+          },
+        );
       else refused.push(`"${filename}" was refused (${res.reason ?? 'not accepted'})`);
     };
     for (const [i, att] of mail.attachments.entries()) {

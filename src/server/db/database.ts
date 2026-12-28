@@ -767,6 +767,20 @@ export function openDatabase(file: string): Db {
   return db;
 }
 
+/**
+ * Run something whose commit survives a power failure. Normally the last seconds of the write-ahead
+ * log may be lost with the power (synchronous = NORMAL), which is fine for most of what is stored,
+ * but not for a document whose source is deleted right after (watch folder, e-mail).
+ */
+export function durably<T>(db: Db, fn: () => T): T {
+  db.pragma('synchronous = FULL');
+  try {
+    return fn();
+  } finally {
+    db.pragma('synchronous = NORMAL');
+  }
+}
+
 export function migrate(db: Db): void {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT, applied_at INTEGER NOT NULL)`);
   const applied = new Set(
