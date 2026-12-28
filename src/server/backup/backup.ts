@@ -23,7 +23,7 @@ import type { AppContext } from '../context.js';
 import type { BackupKeptFor } from '../../shared/api.js';
 import { LocalBackend } from '../archive/backend.js';
 import { BlobStore } from '../archive/blobs.js';
-import { noteCorruptBlobs } from '../archive/maintenance.js';
+import { noteCorruptBlobs, noteDatabaseCheck } from '../archive/maintenance.js';
 import { logger } from '../logger.js';
 import { encryptStream } from './crypto.js';
 import { TarWriter } from './tar.js';
@@ -67,6 +67,32 @@ export interface BackupResult {
   affected: number[];
   encrypted: boolean;
   ms: number;
+}
+
+/**
+ * Verify that a SQLite database file is readable and passes SQLite's quick_check (#1188).
+ * Returns null when intact, or a concise description of the problem.
+ */
+export function checkDatabase(file: string): string | null {
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(file, { readonly: true, fileMustExist: true });
+    const res = db.pragma('quick_check(1)', { simple: true });
+    if (res !== 'ok') return String(res ?? '').replace(/\s+/g, ' ').trim() || 'integrity check failed';
+    const hasSchema = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
+      .get();
+    if (!hasSchema) return 'missing schema_migrations table';
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Already failing or closed.
+    }
+  }
 }
 
 /** The documents these files belong to (not those in the trash). */
@@ -192,6 +218,9 @@ export async function createBackup(
     // A consistent copy of the database, then the files it knows (the store keeps them meanwhile).
     const db = path.join(work, 'paperless-ai.db');
     await ctx.db.backup(db);
+    const dbProblem = checkDatabase(db);
+    noteDatabaseCheck(ctx.repos.kv, dbProblem);
+    if (dbProblem) throw new Error(`The database is damaged (${dbProblem})`);
     const index = opts.includeIndex ? path.join(work, 'index.db') : null;
     if (index) await ctx.indexDb.backup(index);
     let shas: string[] = [];

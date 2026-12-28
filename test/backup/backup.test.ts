@@ -9,7 +9,8 @@ import { pipeline } from 'node:stream/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TarWriter, readTar } from '../../src/server/backup/tar.js';
 import { BackupPasswordError, decryptStream, encryptStream } from '../../src/server/backup/crypto.js';
-import { backupLocation, createBackup, listBackups, pruneBackups, retention } from '../../src/server/backup/backup.js';
+import { backupLocation, checkDatabase, createBackup, listBackups, pruneBackups, retention } from '../../src/server/backup/backup.js';
+import { main as cliMain } from '../../src/server/cli.js';
 import { applyPendingRestore, pendingRestore, reportRestore, stageRestore } from '../../src/server/backup/restore.js';
 import { AppContext } from '../../src/server/context.js';
 import { BackupService } from '../../src/server/backup/service.js';
@@ -17,6 +18,7 @@ import { LocalBackend } from '../../src/server/archive/backend.js';
 import { BlobStore } from '../../src/server/archive/blobs.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import { createHarness, makeTempDir, type Harness } from '../helpers/appHarness.js';
+import { corruptTableLeaf, repackBackupWithDamagedDb, startWebhookCapture } from '../helpers/backup.js';
 import { makePdf } from '../helpers/pdf.js';
 
 async function collect(stream: AsyncIterable<Buffer | string>): Promise<Buffer> {
@@ -456,6 +458,149 @@ describe('backup and restore', () => {
       await expect(createBackup(h!.ctx, { dir: temp() })).rejects.toThrow(/EMFILE/);
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it('fails the backup when the database is damaged, tells the administrators and keeps the last intact backup (#1188)', async () => {
+    const data = temp();
+    const dir = temp();
+    const webhook = await startWebhookCapture();
+    let ctx: AppContext | null = null;
+    try {
+      fs.writeFileSync(
+        path.join(data, 'config.json'),
+        JSON.stringify({ archive: { mode: 'builtin' }, backup: { dir, keep: 1, webhookUrl: webhook.url } }),
+      );
+      ctx = new AppContext({ dataDir: data, env: {} });
+      const local = ctx.archive() as LocalBackend;
+      for (const title of ['Stromrechnung', 'Mietvertrag']) {
+        await local.ingest(SYSTEM_SCOPE, { data: makePdf([[`${title} 2024`]]), filename: `${title}.pdf` }, 'api', {
+          title,
+          skipAnalysis: true,
+        });
+      }
+      const admin = ctx.repos.users.create('chef', 'x', 'admin');
+      const user = ctx.repos.users.create('kind', 'x', 'member');
+      const good = await new BackupService(ctx).run('manual');
+      expect(fs.readdirSync(dir)).toEqual([good.file]);
+      await local.close();
+      ctx.close();
+      ctx = null;
+
+      corruptTableLeaf(path.join(data, 'paperless-ai.db'), 'lib_document_files');
+
+      ctx = new AppContext({ dataDir: data, env: {} });
+      const service = new BackupService(ctx);
+      await expect(service.run('manual')).rejects.toThrow(/database is damaged/i);
+      await expect(service.run('manual')).rejects.toThrow(/database is damaged/i);
+
+      // No damaged backup written, and the last intact backup stays untouched.
+      expect(fs.readdirSync(dir)).toEqual([good.file]);
+      const status = await service.status();
+      expect(status.lastSuccess?.file).toBe(good.file);
+      expect(status.lastError?.message).toMatch(/database is damaged/i);
+      expect(status.backups.map((b) => b.name)).toEqual([good.file]);
+
+      // Administrators were notified (app + webhook), non-admins were not, and quick_check reflects the damage.
+      const told = notes(ctx, admin);
+      expect(told).toHaveLength(2);
+      expect(told[0].title).toBe('Backup failed');
+      expect(told[0].body).toMatch(/database is damaged/i);
+      expect(notes(ctx, user)).toHaveLength(0);
+      expect(webhook.events).toHaveLength(2);
+      expect(webhook.events[0]).toMatchObject({ event: 'backup.failed', message: expect.stringMatching(/database is damaged/i) });
+      const quickCheck = ctx.repos.kv.get<string>('archive.quick_check');
+      expect(quickCheck).toBeTruthy();
+      expect(quickCheck).not.toBe('ok');
+    } finally {
+      ctx?.close();
+      webhook.close();
+    }
+  });
+
+  it('refuses to restore a backup whose database is damaged even when its checksum matches (#1188)', async () => {
+    const data = temp();
+    const dir = temp();
+    fs.writeFileSync(path.join(data, 'config.json'), JSON.stringify({ archive: { mode: 'builtin' } }));
+    const ctx = new AppContext({ dataDir: data, env: {} });
+    const local = ctx.archive() as LocalBackend;
+    await local.ingest(SYSTEM_SCOPE, { data: makePdf([['Invoice 2024']]), filename: 'invoice.pdf' }, 'api', {
+      title: 'Invoice',
+      skipAnalysis: true,
+    });
+    const version = ctx.version;
+    const { file } = await createBackup(ctx, { dir });
+    await local.close();
+    ctx.close();
+
+    const brokenCore = path.join(dir, 'damaged-paperless-ai.db.tar');
+    await repackBackupWithDamagedDb(path.join(dir, file), brokenCore, 'lib_document_files');
+
+    const fresh = temp();
+    fs.writeFileSync(path.join(fresh, 'config.json'), '{"setupCompleted": false}');
+    await expect(stageRestore({ dataDir: fresh, file: brokenCore, version })).rejects.toThrow(
+      /paperless-ai\.db.*damaged|damaged.*paperless-ai\.db/i,
+    );
+    expect(pendingRestore(fresh)).toBeNull();
+    expect(fs.readFileSync(path.join(fresh, 'config.json'), 'utf8')).toBe('{"setupCompleted": false}');
+
+    // CLI restore also refuses the damaged backup with a non-zero exit code.
+    const errSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      expect(await cliMain(['restore', brokenCore, '--data', fresh])).toBe(1);
+    } finally {
+      errSpy.mockRestore();
+    }
+    expect(pendingRestore(fresh)).toBeNull();
+  });
+
+  it('checks the database in paperless mode and still notifies webhooks when tables are unreadable (#1188)', async () => {
+    // Empty and non-SQLite files fail checkDatabase directly.
+    const scratch = temp();
+    const emptyFile = path.join(scratch, 'empty.db');
+    fs.writeFileSync(emptyFile, '');
+    expect(checkDatabase(emptyFile)).toMatch(/schema_migrations/);
+    const garbageFile = path.join(scratch, 'garbage.db');
+    fs.writeFileSync(garbageFile, Buffer.alloc(4096, 0xaa));
+    expect(checkDatabase(garbageFile)).toBeTruthy();
+
+    const data = temp();
+    const dir = temp();
+    const webhook = await startWebhookCapture();
+    let ctx: AppContext | null = null;
+    try {
+      fs.writeFileSync(
+        path.join(data, 'config.json'),
+        JSON.stringify({ archive: { mode: 'paperless' }, backup: { dir, keep: 1, webhookUrl: webhook.url } }),
+      );
+      ctx = new AppContext({ dataDir: data, env: {} });
+      ctx.repos.users.create('admin', 'x', 'admin');
+      ctx.repos.users.create('alice', 'x', 'member');
+      const good = await createBackup(ctx, { dir });
+      expect(fs.readdirSync(dir)).toEqual([good.file]);
+      ctx.close();
+      ctx = null;
+
+      // Damaged users table in paperless mode: createBackup fails, CLI returns 1, and webhook still fires
+      // even if reading users or writing notifications fails on the damaged database.
+      corruptTableLeaf(path.join(data, 'paperless-ai.db'), 'users');
+      ctx = new AppContext({ dataDir: data, env: {} });
+      await expect(new BackupService(ctx).run('manual')).rejects.toThrow(/database is damaged/i);
+      expect(webhook.events).toHaveLength(1);
+      expect(webhook.events[0]).toMatchObject({ event: 'backup.failed', message: expect.stringMatching(/database is damaged/i) });
+      expect(fs.readdirSync(dir)).toEqual([good.file]);
+      ctx.close();
+      ctx = null;
+
+      const errSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      try {
+        expect(await cliMain(['backup', '--data', data])).toBe(1);
+      } finally {
+        errSpy.mockRestore();
+      }
+    } finally {
+      ctx?.close();
+      webhook.close();
     }
   });
 

@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BackupStatus, RestoreResult, SetupBackups } from '../../src/shared/api.js';
 import { createHarness, makeTempDir, waitFor, withSetupCode, type Harness } from '../helpers/appHarness.js';
+import { repackBackupWithDamagedDb } from '../helpers/backup.js';
 import { makePdf } from '../helpers/pdf.js';
 import { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
@@ -196,5 +197,21 @@ describe('restoring in the setup', () => {
     expect(pendingRestore(fresh.dataDir)?.manifest.documents).toBe(1);
     // The upload itself is gone again.
     expect(fs.readdirSync(path.join(fresh.dataDir, 'restore')).filter((n) => n.startsWith('upload-'))).toEqual([]);
+  });
+
+  it('refuses a backup whose database is damaged in the setup API (#1188)', async () => {
+    const dir = temp();
+    const { h, cookie } = await archive(dir);
+    const s = await backupNow(h, cookie);
+    const brokenName = 'paperless-ai-backup-20261228-120000.tar';
+    await repackBackupWithDamagedDb(path.join(dir, s.lastSuccess!.file), path.join(dir, brokenName), 'lib_document_files');
+
+    const fresh = withSetupCode(await createHarness({ configured: false }));
+    harnesses.push(fresh);
+    fresh.ctx.config.update({ backup: { dir } });
+    const res = await fresh.inject({ method: 'POST', url: '/api/setup/restore', payload: { name: brokenName } });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatch(/paperless-ai\.db/i);
+    expect(pendingRestore(fresh.dataDir)).toBeNull();
   });
 });

@@ -88,10 +88,10 @@ export class ArchiveMaintenance {
       this.db.pragma('optimize');
       this.db.pragma('incremental_vacuum(2000)');
       const kv = this.backend.ctx.repos.kv;
-      if (Date.now() - (kv.get<number>('archive.quick_check_at') ?? 0) > 7 * DAY) {
+      if (Date.now() - (kv.get<number>(QUICK_CHECK_AT_KEY) ?? 0) > 7 * DAY) {
         const res = this.db.pragma('quick_check', { simple: true }) as string;
-        kv.set('archive.quick_check_at', Date.now());
-        kv.set('archive.quick_check', res);
+        kv.set(QUICK_CHECK_AT_KEY, Date.now());
+        kv.set(QUICK_CHECK_KEY, res);
         report.quickCheck = res;
         if (res !== 'ok') log.error(`Database integrity check failed: ${res}`);
         // The counters are kept by triggers; a recount catches anything that slipped past them.
@@ -189,8 +189,28 @@ export class ArchiveMaintenance {
 
 /** The files known to be missing or damaged (Settings → Archive & connection), until they are intact again. */
 const CORRUPT_KEY = 'archive.corrupt_blobs';
+const QUICK_CHECK_KEY = 'archive.quick_check';
+const QUICK_CHECK_AT_KEY = 'archive.quick_check_at';
 
 /** Files found missing or damaged elsewhere (a backup, a restore). */
 export function noteCorruptBlobs(kv: KvRepo, shas: string[]): void {
   if (shas.length) kv.set(CORRUPT_KEY, [...new Set([...(kv.get<string[]>(CORRUPT_KEY) ?? []), ...shas])]);
+}
+
+/** Database integrity result found elsewhere (e.g. a backup) so Settings → Archive & connection shows it. */
+export function noteDatabaseCheck(kv: KvRepo, problem: string | null): void {
+  try {
+    if (problem) {
+      kv.set(QUICK_CHECK_AT_KEY, Date.now());
+      kv.set(QUICK_CHECK_KEY, problem);
+    } else {
+      const prev = kv.get<string>(QUICK_CHECK_KEY);
+      if (prev && prev !== 'ok') {
+        kv.set(QUICK_CHECK_AT_KEY, Date.now());
+        kv.set(QUICK_CHECK_KEY, 'ok');
+      }
+    }
+  } catch {
+    // The kv table itself may be part of the damage.
+  }
 }

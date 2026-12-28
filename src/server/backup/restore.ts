@@ -19,7 +19,7 @@ import Database from 'better-sqlite3';
 import { overwriteDamaged, sha256Of } from '../archive/blobs.js';
 import { noteCorruptBlobs } from '../archive/maintenance.js';
 import type { AppContext } from '../context.js';
-import { BACKUP_FORMAT, documentList, documentsOf, type BackupFormat, type BackupManifest } from './backup.js';
+import { BACKUP_FORMAT, checkDatabase, documentList, documentsOf, type BackupFormat, type BackupManifest } from './backup.js';
 import { BackupPasswordError, decryptStream, ENCRYPTION_MAGIC } from './crypto.js';
 import { readTar } from './tar.js';
 
@@ -194,6 +194,8 @@ export async function stageRestore(opts: {
         throw new Error(`The backup file is damaged (${part} does not match its checksum)`);
     }
     if (files !== man.files) throw new Error('The backup file is incomplete (files of the archive are missing)');
+    const dbProblem = checkDatabase(path.join(dir, 'paperless-ai.db'));
+    if (dbProblem) throw new Error(`The backup file is damaged (paperless-ai.db: ${dbProblem})`);
     const affected = affectedDocuments(path.join(dir, 'paperless-ai.db'), [...damaged, ...man.missing]);
     if (damaged.length)
       log.warn(

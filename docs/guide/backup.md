@@ -51,6 +51,8 @@ docker compose exec paperless-ai node dist/server/cli.js backup
 
 A backup reads every file of the built-in archive and compares it with its checksum. A file that is damaged (e.g. by a disk error) or missing does not stop the backup, but it is reported: the backup page shows how many files and which documents, administrators are told in the app and by e-mail, and the webhook gets `backup.damaged`. The backup holds everything else, and **the last backup without damaged files is kept**, beyond the numbers above, until a new one has none.
 
+The backup also checks the integrity of its database copy (`PRAGMA quick_check`). If the database is damaged, the backup fails, administrators are told in the app, by e-mail and via the webhook (`backup.failed`), and older intact backups stay untouched.
+
 To repair a document, do one of these:
 
 - **Upload its original file again.** Paperless-AI recognises it and replaces the damaged copy; no second document is made.
@@ -110,7 +112,7 @@ To restore on a new server, mount the same folder there: the setup lists its bac
 
 ## Restoring
 
-A backup is checked completely before anything changes: format, version, the checksum of every part and of every file, and the password. A damaged or incomplete file, a wrong password or a backup of a newer Paperless-AI version is refused. A backup of an older version is fine: its database is brought up to date at the start.
+A backup is checked completely before anything changes: format, version, the checksum of every part and of every file, the integrity of the database, and the password. A damaged or incomplete file, a wrong password or a backup of a newer Paperless-AI version is refused. A backup of an older version is fine: its database is brought up to date at the start.
 
 ### In the setup of a fresh installation
 
