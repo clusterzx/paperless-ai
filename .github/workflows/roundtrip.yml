@@ -31,6 +31,7 @@ jobs:
           docker run --rm \
             -v "$RUNNER_TEMP/export:/export" \
             -v "$PWD/e2e/roundtrip/check.py:/check.py:ro" \
+            -e PAPERLESS_SECRET_KEY="$(openssl rand -hex 32)" \
             -e PAPERLESS_DATA_DIR=/tmp/data -e PAPERLESS_MEDIA_ROOT=/tmp/media -e PAPERLESS_CONSUMPTION_DIR=/tmp/consume \
             --entrypoint /bin/bash ghcr.io/paperless-ngx/paperless-ngx:latest -c '
               set -e
