@@ -265,6 +265,7 @@ export function DocumentSearchBox({
                 example2: <code>-werbung</code>,
               },
             )}
+            {withLibraries && ` ${t('Longer words are also found inside of others: "rechnung" finds "Stromrechnung". In quotes only the word itself.')}`}
           </p>
           <ul className="space-y-1.5 text-sm">
             {SEARCH_KEYS.filter((k) => k.key !== 'library' || withLibraries).map((k) => (

@@ -52,6 +52,8 @@ const fr: Record<string, string> = {
   'Search syntax': 'Syntaxe de recherche',
   'Words search title and text, the beginning of a word is enough. Combine them with filters below; {minus} leaves out ({example1}, {example2}), quotes find exactly these words together. Of a name, any part is enough.':
     'Les mots sont cherchés dans le titre et le texte, le début d’un mot suffit. Combinez-les avec les filtres ci-dessous ; {minus} exclut ({example1}, {example2}), les guillemets trouvent exactement ces mots ensemble. Pour un nom, n’importe quelle partie suffit.',
+  'Longer words are also found inside of others: "rechnung" finds "Stromrechnung". In quotes only the word itself.':
+    'Les mots plus longs sont aussi trouvés à l’intérieur d’autres mots : « rechnung » trouve « Stromrechnung ». Entre guillemets, seulement le mot lui-même.',
   'Search understood as': 'Recherche comprise comme',
   not: 'sauf',
 

@@ -8,7 +8,9 @@ Words search title and text; every word must be there. Add filters as `key:value
 
 With the built-in archive:
 
-- The beginning of a word is enough for the last word (`rec` finds "Rechnung", `20` finds "2024") and for words of four letters or more. Their endings do not count: `rechnungen` finds "Rechnung", `miller` also "million". The end of a word alone is not found: `rechnung` does not find "Stromrechnung".
+- The beginning of a word is enough for the last word (`rec` finds "Rechnung", `20` finds "2024") and for words of four letters or more. Their endings do not count: `rechnungen` finds "Rechnung", `miller` also "million".
+- Words of five letters or more are also found **inside of other words**: `rechnung` finds "Stromrechnung" and "Abrechnung", `vertrag` "Mietverträge". With four letters only at the end: `haus` finds "Krankenhaus". To find a word only on its own, put it in quotes. A `-` leaves out only what begins with the word: `-rechnung` keeps "Stromrechnung", `-stromrechnung` leaves it out.
+- Sorted by relevance, documents with all words in the title come first, then those with the words in the text, tags or notes, then those with only a part of a word.
 - **Quotes** find exactly these words next to each other: `"Example Ltd"`, `title:"Strom 2024"`, and `-"Example Ltd"` leaves out only documents with both words together. A single word in quotes is searched exactly as typed.
 - Names with single letters such as `A&B` or `E.ON` stay together.
 

@@ -12,7 +12,19 @@ import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
 import { withRetries } from '../workflows/notify.js';
 import type { BackupStatus } from '../../shared/api.js';
-import { backupDir, backupLocation, createBackup, documentList, listBackups, pruneBackups, retention, type BackupResult, type Retention } from './backup.js';
+import {
+  backupDir,
+  backupLocation,
+  backupsOfNewerState,
+  createBackup,
+  documentList,
+  listBackups,
+  noteOwnBackup,
+  pruneBackups,
+  retention,
+  type BackupResult,
+  type Retention,
+} from './backup.js';
 
 /** The retention of the settings (#1121): `keep` is the number of days. */
 export function retentionOf(b: AppConfig['backup']): Retention {
@@ -147,7 +159,7 @@ export class BackupService {
       // With the reasons they stay for under the settings as they are now (#1121).
       backups: await (async () => {
         const files = await listBackups(dir);
-        const kept = retention(files, retentionOf(this.ctx.cfg.backup), this.flawed);
+        const kept = retention(files, retentionOf(this.ctx.cfg.backup), this.flawed, backupsOfNewerState(this.ctx.repos.kv, files));
         return files.map((f) => ({ ...f, keptFor: kept.get(f.name) ?? [] }));
       })(),
     };
@@ -195,9 +207,11 @@ export class BackupService {
       this.ctx.repos.kv.delete('backup.error');
       // The last backup without damaged or missing files stays while the newer ones have some (#1180).
       const problems = result.damaged + result.missing;
-      const names = new Set((await listBackups(dir)).map((f) => f.name));
+      noteOwnBackup(this.ctx.repos.kv, result.file);
+      const files = await listBackups(dir);
+      const names = new Set(files.map((f) => f.name));
       this.ctx.repos.kv.set('backup.flawed', [...this.flawed, ...(problems ? [result.file] : [])].filter((n) => names.has(n)));
-      const removed = await pruneBackups(dir, retentionOf(b), this.flawed);
+      const removed = await pruneBackups(dir, retentionOf(b), this.flawed, backupsOfNewerState(this.ctx.repos.kv, files));
       log.info(
         `Backup ${result.file} written: ${result.documents ?? 0} document(s), ${result.files} file(s), ${(result.bytes / 1024 / 1024).toFixed(1)} MB in ${(result.ms / 1000).toFixed(1)} s${removed.length ? `; ${removed.length} older backup(s) deleted` : ''}`,
       );

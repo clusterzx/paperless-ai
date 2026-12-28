@@ -81,9 +81,10 @@ Built-in archive at scale (`archive/backend.ts`, measured with `npm run perf` on
 * `lib_counters` holds document counts per library, tag, correspondent and type, maintained by SQLite
   triggers in the writing transaction (`archive/counters.ts`); unfiltered facets and the metadata lists
   read them, the weekly maintenance compares them with a recount.
-* Full text: `lib_fts` (FTS5, prefix indexes for 3 and 4 characters). A term that matches more than
-  `rankCandidates` (5,000) documents is ranked by bm25 among its newest matches only, unless the
-  other conditions leave too few of them.
+* Full text: `lib_fts` (FTS5, prefix indexes for 3 and 4 characters). Of a search that matches more than
+  `rankCandidates` (5,000) documents only the newest matches are ranked by bm25, the others follow.
+  Parts of words ("rechnung" in "Stromrechnung") are found with `lib_words`, a list of all longer words
+  written along with the index; the weekly maintenance removes the words of deleted documents.
 
 Libraries and access (`access/`, `http/policy.ts`, `db/scoped.ts`):
 

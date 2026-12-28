@@ -26,6 +26,7 @@ import {
   documentList,
   documentsOf,
   fsyncFile,
+  noteRestored,
   type BackupFormat,
   type BackupManifest,
 } from './backup.js';
@@ -360,6 +361,7 @@ async function placeFiles(dir: string, root: string, repair: Set<string>): Promi
 
 /** After the start with the restored database: tell the administrators which documents lack their files. */
 export function reportRestore(ctx: AppContext, staged: StagedRestore): void {
+  noteRestored(ctx.repos.kv, staged.format.createdAt);
   const shas = [...(staged.damaged ?? []), ...staged.manifest.missing];
   if (!shas.length) return;
   noteCorruptBlobs(ctx.repos.kv, shas);

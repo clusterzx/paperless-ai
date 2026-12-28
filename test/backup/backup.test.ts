@@ -662,6 +662,14 @@ describe('keeping backups per day, week, month and year (#1121)', () => {
     expect(kept([0, 1, 2, 3])).toEqual(['20261214', '20261213']);
   });
 
+  it('keeps all backups newer than the restored one, and the others as set (#1193)', () => {
+    // Made every day at noon until the 14th; the one of the 11th was restored on the 14th at one.
+    const backups = [at(2026, 12, 14, 13), ...[14, 13, 12, 11, 10, 9].map((d) => at(2026, 12, d, 12))];
+    const newer = new Set(backups.slice(1, 4).map((b) => b.name));
+    const kept = retention(backups, { daily: 2, weekly: 0, monthly: 0, yearly: 0 }, new Set(), newer);
+    expect(backups.map((b) => kept.get(b.name))).toEqual([['newest', 'daily'], ['restored'], ['restored'], ['restored'], ['daily'], undefined, undefined]);
+  });
+
   it('skips periods without a backup instead of counting them', () => {
     // Nothing in weeks 47 and 48: the backup of week 46 stands in.
     const backups = [at(2026, 12, 14), at(2026, 12, 1), at(2026, 11, 10), at(2026, 11, 2)];

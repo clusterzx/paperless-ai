@@ -54,6 +54,8 @@ const de: Record<string, string> = {
   'Search syntax': 'Suchsyntax',
   'Words search title and text, the beginning of a word is enough. Combine them with filters below; {minus} leaves out ({example1}, {example2}), quotes find exactly these words together. Of a name, any part is enough.':
     'Wörter suchen in Titel und Text, der Anfang eines Wortes genügt. Mit den Filtern unten kombinieren; {minus} schließt aus ({example1}, {example2}), Anführungszeichen finden genau diese Wörter zusammen. Bei Namen genügt ein beliebiger Teil.',
+  'Longer words are also found inside of others: "rechnung" finds "Stromrechnung". In quotes only the word itself.':
+    'Längere Wörter werden auch in anderen gefunden: „rechnung“ findet „Stromrechnung“. In Anführungszeichen nur das Wort selbst.',
   'Search understood as': 'Suche verstanden als',
   not: 'nicht',
 

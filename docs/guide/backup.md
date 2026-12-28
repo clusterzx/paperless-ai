@@ -110,7 +110,7 @@ rclone mount nextcloud:Backups/paperless-ai /srv/backups/paperless-ai --vfs-cach
 
 Or keep the default folder and copy it after each backup, e.g. with a nightly `rclone copy /path/to/data/backups/archive nextcloud:Backups/paperless-ai`. Nextcloud keeps deleted files in its trash bin, so old backups that Paperless-AI removes still count towards the quota there until the trash is emptied.
 
-To restore on a new server, mount the same folder there: the setup lists its backups.
+To restore on a new server, mount the same folder there: the setup lists its backups. If the old instance goes on running, give one of the two a folder of its own: both delete old backups by their own settings, and do not know which instance a file is from.
 
 ## Restoring
 
@@ -145,6 +145,7 @@ The password comes from `BACKUP_PASSWORD` or from a file (`--password-file /run/
 - **Files of the built-in archive** go into the storage folder of the restored settings (or `PAPERLESS_AI_STORAGE_DIR`). A damaged file of this instance is replaced by the one of the backup.
 - **Damaged files in the backup** do not stop the restore: all other documents come back, and the setup lists the documents whose files are missing (the command line as `affected`). The damaged copies are in `data/restore/damaged-<time>`. A damaged database does stop it.
 - **Files of newer documents:** after going back to an older backup, the files of documents added since then stay in the storage folder for 30 days, in `unknown/<date>`. If it was the wrong backup, stop Paperless-AI, move `paperless-ai.db` and `config.json` (and the `-wal` and `-shm` files, if there are any) from `data/restore/replaced-<time>` back to `data/` in place of the ones there, and start it: the files are taken back by themselves.
+- **Newer backups in the folder:** after going back to an older backup, the backups made after it hold documents this instance does not have. They stay for 30 days, whatever the numbers under *Backups kept* say; the list shows them as *newer than the restored one*. After that they are treated like the others, so copy one you want to keep for longer.
 - **Without the search index** in the backup, *Ask your archive* embeds the archive again in the background.
 
 ## Environment variables

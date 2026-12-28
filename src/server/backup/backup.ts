@@ -26,6 +26,7 @@ import { BlobStore } from '../archive/blobs.js';
 import { noteCorruptBlobs, noteDatabaseCheck } from '../archive/maintenance.js';
 import { resetFts } from '../archive/schema.js';
 import { ReadPool } from '../db/readers.js';
+import type { KvRepo } from '../db/repos.js';
 import { logger } from '../logger.js';
 import { encryptStream } from './crypto.js';
 import { TarWriter } from './tar.js';
@@ -178,7 +179,7 @@ export function backupDir(ctx: AppContext): string {
   return path.resolve(ctx.cfg.backup.dir || path.join(ctx.dataDir, 'backups', 'archive'));
 }
 
-function stamp(d = new Date()): string {
+function stamp(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
@@ -243,6 +244,35 @@ export async function fsyncFile(file: string): Promise<void> {
 }
 
 /**
+ * A free name for a backup and its temporary file, opened. Another instance may use the same folder
+ * and start in the same second (#1193): whoever has the temporary file has the name, the other one
+ * takes the next second.
+ */
+async function reserveName(dir: string, ending: string): Promise<{ name: string; at: Date; part: string; file: fsp.FileHandle }> {
+  for (;;) {
+    const at = new Date();
+    const name = `paperless-ai-backup-${stamp(at)}${ending}`;
+    const part = path.join(dir, `.${name}.part`);
+    const taken = () => fs.existsSync(path.join(dir, name));
+    if (!taken()) {
+      const file = await inFolder(dir, () =>
+        fsp.open(part, 'wx', 0o600).catch((err: NodeJS.ErrnoException) => {
+          if (err.code === 'EEXIST') return null;
+          throw err;
+        }),
+      );
+      // Asked again: the other one may have finished between the question and the opening.
+      if (file && !taken()) return { name, at, part, file };
+      if (file) {
+        await file.close();
+        await fsp.rm(part, { force: true });
+      }
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+/**
  * Write a backup into `dir`. `password`: encrypt it. Progress: files written of all files.
  */
 export async function createBackup(
@@ -256,14 +286,6 @@ export async function createBackup(
   // written (by the command line tool) is younger.
   await removeParts(opts.dir, HOUR);
   await removeWorkFolders(ctx.dataDir);
-  let name = `paperless-ai-backup-${stamp()}.tar${encrypted ? '.enc' : ''}`;
-  // Two backups within one second: the second waits for its own name.
-  while (fs.existsSync(path.join(opts.dir, name))) {
-    await new Promise((r) => setTimeout(r, 1000));
-    name = `paperless-ai-backup-${stamp()}.tar${encrypted ? '.enc' : ''}`;
-  }
-  const target = path.join(opts.dir, name);
-  const part = path.join(opts.dir, `.${name}.part`);
   const work = await fsp.mkdtemp(path.join(ctx.dataDir, '.backup-'));
   // The store of the running archive, so that its cleanup waits; a command line tool reads the folder
   // (a file the server removes meanwhile is noted as missing).
@@ -275,7 +297,13 @@ export async function createBackup(
         ? loaded.blobs
         : new BlobStore(ctx.cfg.archive.builtin.storageDir || path.join(ctx.dataDir, 'library'));
   const release = store?.hold();
+  let reserved: Awaited<ReturnType<typeof reserveName>> | null = null;
   try {
+    // Opened here, not by a stream: a folder that cannot be written to is an error of this function,
+    // not an event nobody listens to yet (it ended the whole server, #1187).
+    reserved = await reserveName(opts.dir, `.tar${encrypted ? '.enc' : ''}`);
+    const { name, at, part } = reserved;
+    const target = path.join(opts.dir, name);
     // A consistent copy of the database, then the files it knows (the store keeps them meanwhile).
     const db = path.join(work, 'paperless-ai.db');
     await ctx.db.backup(db);
@@ -308,9 +336,7 @@ export async function createBackup(
 
     const cipher = encrypted ? await encryptStream(opts.password!) : null;
     const tarStream = new PassThrough();
-    // Opened here: a folder that cannot be written to is an error of this function, not an event of a
-    // stream nobody listens to yet (it ended the whole server, #1187).
-    const out = (await inFolder(opts.dir, () => fsp.open(part, 'w', 0o600))).createWriteStream();
+    const out = reserved.file.createWriteStream();
     let writeError: unknown = null;
     out.once('error', (err) => (writeError = err));
     const written = cipher ? pipeline(tarStream, cipher, out) : pipeline(tarStream, out);
@@ -325,7 +351,8 @@ export async function createBackup(
         format: BACKUP_FORMAT,
         app: 'paperless-ai',
         version: ctx.version,
-        createdAt: new Date().toISOString(),
+        // As in the name: a restore compares it with the names of the other backups.
+        createdAt: at.toISOString(),
         mode: ctx.cfg.archive.mode,
       };
       await tar.addBuffer('format.json', Buffer.from(JSON.stringify(format, null, 2)));
@@ -396,7 +423,10 @@ export async function createBackup(
     };
   } catch (err) {
     // The error of the backup is the one to report, not that of the cleanup.
-    await fsp.rm(part, { force: true }).catch(() => undefined);
+    if (reserved) {
+      await reserved.file.close().catch(() => undefined);
+      await fsp.rm(reserved.part, { force: true }).catch(() => undefined);
+    }
     throw err;
   } finally {
     release?.();
@@ -497,6 +527,38 @@ function existingRealPath(p: string): string {
   }
 }
 
+/** After a restore, the backups with a newer state stay this long, like the files of newer documents (#1181). */
+const KEEP_NEWER_MS = 30 * DAY;
+
+/** Which backup this instance was restored from, and the backups it has made since then (#1193). */
+interface RestoredFrom {
+  /** When the restored backup was made. */
+  backupAt: string;
+  restoredAt: string;
+  own: string[];
+}
+
+/** Remember what was restored: the folder may hold backups with a newer state. */
+export function noteRestored(kv: KvRepo, backupAt: string): void {
+  kv.set('backup.restored', { backupAt, restoredAt: new Date().toISOString(), own: [] } satisfies RestoredFrom);
+}
+
+/** A backup of this instance, made after the restore: it follows the numbers of the settings. */
+export function noteOwnBackup(kv: KvRepo, name: string): void {
+  const from = kv.get<RestoredFrom>('backup.restored');
+  if (!from) return;
+  if (Date.now() - Date.parse(from.restoredAt) > KEEP_NEWER_MS) kv.delete('backup.restored');
+  else kv.set('backup.restored', { ...from, own: [...from.own, name] } satisfies RestoredFrom);
+}
+
+/** The backups that are newer than the restored one and not of this instance (names). */
+export function backupsOfNewerState(kv: KvRepo, backups: BackupFileInfo[]): Set<string> {
+  const from = kv.get<RestoredFrom>('backup.restored');
+  if (!from || Date.now() - Date.parse(from.restoredAt) > KEEP_NEWER_MS) return new Set();
+  const own = new Set(from.own);
+  return new Set(backups.filter((b) => b.createdAt > from.backupAt && !own.has(b.name)).map((b) => b.name));
+}
+
 /** How many backups to keep per period (#1121); 0 switches a period off. */
 export interface Retention {
   daily: number;
@@ -527,16 +589,21 @@ const PERIODS: [keyof Retention, (d: Date) => string][] = [
  * off on that day or in that week) is skipped, not counted, so the next older backup stands in for
  * it. One file can count for several periods; the newest backup always stays. The rest is deleted.
  * `flawed`: backups with damaged or missing files (#1180). While the newest is one, the last without stays.
+ * `ofNewerState`: backups that are newer than the restored one (#1193). They all stay and take no
+ * place of the others: a backup of the restored state is younger, but does not replace them.
  */
 export function retention(
   backups: BackupFileInfo[],
   keep: Retention,
   flawed: ReadonlySet<string> = new Set(),
+  ofNewerState: ReadonlySet<string> = new Set(),
 ): Map<string, BackupKeptFor[]> {
-  const newestFirst = [...backups].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.name.localeCompare(a.name));
+  const all = [...backups].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.name.localeCompare(a.name));
+  const newestFirst = all.filter((b) => !ofNewerState.has(b.name));
   const kept = new Map<string, BackupKeptFor[]>();
   const add = (name: string, why: BackupKeptFor) => kept.set(name, [...(kept.get(name) ?? []), why]);
   if (newestFirst[0]) add(newestFirst[0].name, 'newest');
+  for (const b of all) if (ofNewerState.has(b.name)) add(b.name, 'restored');
   for (const [why, periodOf] of PERIODS) {
     const n = keep[why];
     let last: string | null = null;
@@ -556,10 +623,15 @@ export function retention(
 }
 
 /** Delete the backups the retention does not keep; also half-written files of crashed runs. */
-export async function pruneBackups(dir: string, keep: Retention, flawed?: ReadonlySet<string>): Promise<string[]> {
+export async function pruneBackups(
+  dir: string,
+  keep: Retention,
+  flawed?: ReadonlySet<string>,
+  ofNewerState?: ReadonlySet<string>,
+): Promise<string[]> {
   const removed: string[] = [];
   const backups = await listBackups(dir);
-  const kept = retention(backups, keep, flawed);
+  const kept = retention(backups, keep, flawed, ofNewerState);
   for (const b of backups) {
     if (kept.has(b.name)) continue;
     await fsp.rm(path.join(dir, b.name), { force: true });

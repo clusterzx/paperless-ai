@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ftsHighlight, ftsMatch } from '../../src/server/archive/ftsQuery.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
+import { migrate } from '../../src/server/db/database.js';
+import type { DocumentFilter } from '../../src/server/backend/types.js';
 import type { DocumentListResponse } from '../../src/shared/api.js';
 import { createHarness, type Harness } from '../helpers/appHarness.js';
 
@@ -55,7 +57,9 @@ describe('the condition for the full text index', () => {
 
   it('marks what was found', () => {
     const mark = (query: string, text: string) => text.replace(ftsHighlight(query)!, '<$&>');
-    expect(mark('rechnungen', 'Rechnung und Berechnung')).toBe('<Rechnung> und Berechnung');
+    expect(mark('rechnungen', 'Rechnung und Stromrechnungen, gerechnet')).toBe('<Rechnung> und <Stromrechnungen>, gerechnet');
+    expect(mark('haus', 'Hausrat im Krankenhaus, nicht zuhause')).toBe('<Hausrat> im <Krankenhaus>, nicht zuhause');
+    expect(mark('"rechnung"', 'Rechnung, Stromrechnung')).toBe('<Rechnung>, Stromrechnung');
     expect(mark('"Example Ltd"', 'Example Ltd or Ltd example')).toBe('<Example Ltd> or Ltd example');
     expect(mark('A&B', 'Contract with A&B')).toBe('Contract with <A&B>');
     expect(mark('"mill"', 'mill, million')).toBe('<mill>, million');
@@ -144,6 +148,124 @@ describe('the search of the built-in archive', () => {
       }
     }
     expect(lost).toEqual([]);
+    // The pickers (workflow test, playground) find parts of words, too.
+    const res = await h.inject({ method: 'GET', url: '/api/documents?query=beitrag&page=1&pageSize=20', headers: { cookie } });
+    expect((res.json() as DocumentListResponse).results.map((d) => d.title)).toEqual(['ADAC Mitgliedsbeitrag']);
+  });
+});
+
+describe('parts of words in the built-in archive', () => {
+  let h: Harness;
+  const local = () => h.ctx.archive() as LocalBackend;
+  let n = 0;
+  // The same file twice would be one document.
+  const add = async (title: string, text = 'nothing') =>
+    (
+      await local().ingest(SYSTEM_SCOPE, { data: Buffer.from(`${text} ${++n}`), filename: 'note.txt' }, 'api', {
+        title,
+        skipAnalysis: true,
+      })
+    ).documentId!;
+  const find = async (filter: DocumentFilter) => {
+    const res = await local().queryDocuments(SYSTEM_SCOPE, { filter, withCount: true });
+    expect(res.count).toBe(res.results.length);
+    return res.results.map((d) => d.title);
+  };
+  beforeEach(async () => {
+    h = await createHarness({ archive: 'builtin' });
+    local().ensureDefaultLibrary();
+  });
+  afterEach(() => h.close());
+
+  it('finds a word inside of another one, in the title, the text and the tags', async () => {
+    await add('Stromrechnung');
+    await add('Juli', 'Anbei die Gasrechnungen');
+    await add('Schreiben', 'Rechnungsnummer');
+    await add('Mietverträge');
+    await add('Werkvertragsentwurf');
+    await add('Übergröße', 'ÉLECTRICITÉ');
+    for (const q of ['rechnung', 'Rechnungen', 'RECHNUNG'])
+      expect((await find({ query: q })).sort(), q).toEqual(['Juli', 'Schreiben', 'Stromrechnung']);
+    expect(await find({ titleQuery: 'rechnung' })).toEqual(['Stromrechnung']);
+    expect(await find({ contentQuery: 'rechnung' }).then((t) => t.sort())).toEqual(['Juli', 'Schreiben']);
+    expect(await find({ query: 'größe' })).toEqual(['Übergröße']);
+    expect(await find({ query: 'grosse' })).toEqual([]);
+    expect(await find({ query: 'lectricite' })).toEqual(['Übergröße']);
+    expect((await find({ query: 'vertrag' })).sort()).toEqual(['Mietverträge', 'Werkvertragsentwurf']);
+    expect(await find({ query: 'rechnung juli' })).toEqual(['Juli']);
+    expect(await find({ query: 'rechnung vertrag' })).toEqual([]);
+    // Exactly as typed in quotes, and left out is only what begins with it.
+    expect(await find({ query: '"rechnung"' })).toEqual([]);
+    expect((await find({ query: 'rechnung', notQuery: 'strom' })).sort()).toEqual(['Juli', 'Schreiben']);
+    expect((await find({ notQuery: 'rechnung' })).sort()).toEqual([
+      'Juli',
+      'Mietverträge',
+      'Stromrechnung',
+      'Werkvertragsentwurf',
+      'Übergröße',
+    ]);
+  });
+
+  it('finds words of four letters at the end of another one only, and shorter ones not', async () => {
+    await add('Krankenhaus');
+    await add('Zuhause');
+    await add('Erdgas');
+    expect(await find({ query: 'haus' })).toEqual(['Krankenhaus']);
+    expect(await find({ query: 'hause' })).toEqual(['Zuhause']);
+    expect(await find({ query: 'gas' })).toEqual([]);
+  });
+
+  it('lists titles first, then whole words, then parts', async () => {
+    const part = await add('Brief A', 'Stromrechnung');
+    const text = await add('Brief B', 'Rechnung');
+    const compound = await add('Stromrechnung');
+    const title = await add('Rechnung');
+    const newerPart = await add('Brief C', 'Gasrechnung');
+    const newerCompound = await add('Gasrechnung', 'Rechnung');
+    const order = [title, newerCompound, compound, text, newerPart, part];
+    for (const rankCandidates of [1, 5000]) {
+      local().rankCandidates = rankCandidates;
+      for (const limit of [1, 2, 4, 5, 20]) {
+        const byCursor: number[] = [];
+        let cursor: string | null = null;
+        do {
+          const page = await local().queryDocuments(SYSTEM_SCOPE, { filter: { query: 'rechnung' }, limit, cursor });
+          byCursor.push(...page.results.map((d) => d.id));
+          cursor = page.nextCursor;
+        } while (cursor);
+        expect(byCursor, `pages of ${limit}`).toEqual(order);
+        const byPage: number[] = [];
+        for (let page = 1; page <= 7; page++)
+          byPage.push(
+            ...(await local().queryDocuments(SYSTEM_SCOPE, { filter: { query: 'rechnung' }, limit, page })).results.map(
+              (d) => d.id,
+            ),
+          );
+        expect(byPage, `page numbers of ${limit}`).toEqual(order);
+      }
+    }
+  });
+
+  it('has the words of an archive from before, and forgets those of deleted documents', async () => {
+    const words = () =>
+      (h.ctx.db.prepare('SELECT word FROM lib_words ORDER BY word').all() as { word: string }[]).map((r) => r.word);
+    const id = await add('Stromrechnung', 'Élan vital, Straße 12345, ŁÓDŹ, a1b2c3, abc, 2024Sommer');
+    await add('Gasrechnung');
+    const all = words();
+    expect(all).toEqual(['2024sommer', 'gasrechnung', 'nothing', 'straße', 'stromrechnung', 'vital']);
+    // From the full text index: the same words.
+    h.ctx.db.exec('DELETE FROM lib_words; DELETE FROM schema_migrations WHERE version = 34');
+    migrate(h.ctx.db);
+    expect(words()).toEqual(all);
+
+    // The weekly upkeep adds what is missing, and removes the words of deleted documents.
+    h.ctx.db.exec("DELETE FROM lib_words WHERE word IN ('stromrechnung', 'straße')");
+    expect(await local().maintenance.tidyWords()).toBe(0);
+    expect(words()).toEqual(all);
+    local().purgeRow(local().row(id)!, { actor: 'system', ref: 'test' });
+    expect(await local().maintenance.tidyWords()).toBe(4);
+    expect(words()).toEqual(['gasrechnung', 'nothing']);
+    expect(await find({ query: 'rechnung' })).toEqual(['Gasrechnung']);
   });
 });
 

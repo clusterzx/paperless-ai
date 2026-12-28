@@ -1,4 +1,5 @@
 import { ARCHIVE_SCHEMA, resetFts } from '../archive/schema.js';
+import { fillWords, LIB_WORDS } from '../archive/words.js';
 import { COUNTER_TRIGGERS, rebuildCounters, SORT_INDEXES } from '../archive/counters.js';
 import { WORKFLOW_SCHEMA } from '../workflows/storage.js';
 import { MIGRATION_SCHEMA } from '../migration/schema.js';
@@ -746,6 +747,19 @@ const MIGRATIONS: Migration[] = [
               WHERE channel = 'mail' AND instr(channel_ref, ':') > 1
           );
       `),
+  },
+  {
+    version: 34,
+    name: 'words of the archive, to find parts of them',
+    up: (db) => {
+      db.exec(LIB_WORDS);
+      try {
+        fillWords(db);
+      } catch {
+        // A damaged full text index is no reason not to start: it is built again, and the list with it.
+        resetFts(db);
+      }
+    },
   },
 ];
 

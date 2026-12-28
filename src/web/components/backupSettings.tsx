@@ -58,6 +58,7 @@ function KeptFor({ reasons }: { reasons?: BackupKeptFor[] }) {
   const label: Record<BackupKeptFor, string> = {
     newest: t('newest'),
     intact: t('last without damaged files'),
+    restored: t('newer than the restored one'),
     daily: t('daily'),
     weekly: t('weekly'),
     monthly: t('monthly'),
