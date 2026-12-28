@@ -68,7 +68,10 @@ For each document, oldest first, with a configurable concurrency (default 4):
    (`source = 'ocr'`). One change log event `created` with `actor_type = 'import'`,
    `ref = 'ngx:<id>'`.
 4. Progress in `migration_items`: pause, resume and restart are possible at any time. Errors are
-   listed and do not stop the import.
+   listed and do not stop the import - except those every document would fail with (a full disk,
+   Paperless-ngx does not answer): then it stops with the reason, and the documents stay `pending`.
+   After a restart of the server an import that was running goes on (one paused by hand does not).
+   Notes are stored in the transaction of their document.
 
 ```sql
 CREATE TABLE migration_items (
@@ -116,14 +119,19 @@ re-embedding.
 * Lists all ngx documents with id and `modified` and compares them with `migration_items`:
   * new → import
   * `modified` changed → update metadata and text; a changed checksum → new file version
-  * missing → move to the built-in trash
+  * missing → move to the built-in trash - unless more than half of the imported documents are
+    missing at once (and more than 5): that is another or an empty Paperless-ngx or a token that
+    sees less, not deletions. Then nothing is moved and the result says how many are missing.
+  * documents not imported yet → import; notes missing in the archive are added (before the cutover)
 * Can run as often as needed, for example nightly during a trial period. Only the built-in tables
   are written. The built-in archive is not in use yet, so there are no conflicts.
 
 ### 2.5 Cutover
 
 1. Pause processing and intake.
-2. Final incremental sync.
+2. Final incremental sync. With documents that are still not imported the cutover stops here. With
+   documents that failed it does too, unless they are to be left behind
+   (`{ "leaveFailed": true }`, `migrate cutover --leave-failed`; the page asks and names the number).
 3. Switch `archive.mode` to `builtin` (config change, the backend is rebuilt without a restart).
    With "Analyse documents never analysed" off (`POST /api/migration/cutover { "analyze": false }`,
    `migrate cutover --no-analyze`), the imported documents without a processing state – e.g.
@@ -163,7 +171,7 @@ re-embedding.
 | owner | `owner_id` (mapped user) |
 | permissions (view / change for users and groups) | library membership, see §4 |
 | users, groups | matched / created, see §2.2 |
-| notes | not in the model yet (Q9). Exported to `data/migration/notes.json` and listed in the report. |
+| notes | notes of the document, with author and time; stored together with it |
 | workflows, mail rules, matching rules | not transferred; listed with a summary. Matching rules and workflows can be rebuilt as workflows; the report links the editor. |
 | saved views | not transferred in the first version (could map to saved views later) |
 | share links, trash | not transferred |
@@ -191,7 +199,7 @@ before the import:
 Two exports, both from Settings → Archive & connection (admins; owners for their libraries):
 
 1. **Paperless-ngx exporter format:** `manifest.json` with the model objects (documents, tags,
-   correspondents, types, custom fields and their instances, storage paths, users, groups) plus the
+   correspondents, types, custom fields and their instances, storage paths, notes, users, groups) plus the
    files, the way `document_exporter` writes them, so that `document_importer` can read it into a
    fresh Paperless-ngx. The format depends on the Paperless-ngx version. The export targets the
    current major version, and a CI job checks the round trip against the official Paperless-ngx
@@ -199,8 +207,11 @@ Two exports, both from Settings → Archive & connection (admins; owners for the
    Checksums: SHA-256 as current Paperless-ngx computes them, MD5 for older versions (option; the
    importer stores the values as they are and the sanity checker compares them with the files).
 2. **Plain export:** folders `library/correspondent/year/` with the original files named after
-   their titles, plus `metadata.json` and `metadata.csv`. Readable without any software, and a
-   guarantee that the data is never locked in.
+   their titles, plus `metadata.json` (with texts and notes) and `metadata.csv`. Readable without any
+   software, and a guarantee that the data is never locked in.
+
+Both list files that are missing or damaged in the archive (`problems`) instead of stopping at the
+first one, and leave a file `EXPORT-INCOMPLETE.txt` in the folder until they are finished.
 
 ## 6. Tests
 
@@ -234,7 +245,7 @@ mode), *Settings → Archive & connection → Export*. Tests: `test/integration/
   `analyze: false` (§2.5); nothing else is queued again.
 * "Switch back" (rollback) changes the mode and reports how many changes were made in the
   built-in archive since the switch; writing them back to Paperless-ngx is not automated yet.
-* CLI: `paperless-ai migrate analyse | plan | start | sync | status | cutover [--no-analyze] | discard` and
+* CLI: `paperless-ai migrate analyse | plan | start | sync | status | cutover [--no-analyze] [--leave-failed] | discard` and
   `paperless-ai export --format ngx|plain --out <dir>` (`npm run cli -- …` from a checkout; the
   data directory is `PAPERLESS_AI_DATA_DIR` or `--data`). Stop the server before a cutover from
   the command line – the web assistant does it without a restart.

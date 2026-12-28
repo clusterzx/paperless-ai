@@ -31,6 +31,8 @@ class FakeImap {
     ['MOVE', true],
     ['UIDPLUS', true],
   ]);
+  /** The server refuses to move messages (the folder does not exist any more). */
+  refuseMoves = false;
   private nextUid = 1;
 
   add(source: string, folder = 'INBOX', flags: string[] = []): number {
@@ -87,6 +89,8 @@ class FakeImap {
       },
       messageMove: async (uid, dest) => {
         writable();
+        // As imapflow: a refusal of the server is no error, only the answer false.
+        if (this.refuseMoves) return false;
         const m = box().messages.get(Number(uid))!;
         box().messages.delete(Number(uid));
         this.folders.get(dest)!.messages.set(Number(uid), m);
@@ -652,6 +656,78 @@ describe('e-mail intake: failures, only new mails, several libraries', () => {
       }[]
     ).map((d) => d.original_filename);
     expect(files).toEqual(['one.pdf', 'two.pdf']);
+  });
+
+  describe('a message that cannot be stored', () => {
+    const one = (name: string) =>
+      message({ from: 'a@example.com', subject: name, attachments: [{ name: `${name}.pdf`, data: makePdf([[name]]), type: 'application/pdf' }] });
+    const stored = () =>
+      (h.ctx.db.prepare("SELECT original_filename AS n FROM lib_documents WHERE source = 'mail' ORDER BY n").all() as { n: string }[]).map((r) => r.n);
+    const fails = (name: string, error: () => Error) => {
+      const real = local().refreshFts.bind(local());
+      return vi.spyOn(local(), 'refreshFts').mockImplementation((id: number) => {
+        if (local().row(id)?.original_filename === `${name}.pdf`) throw error();
+        real(id);
+      });
+    };
+
+    it('does not keep the messages after it waiting, and is tried again', async () => {
+      const lib = local().ensureDefaultLibrary();
+      for (const n of ['alpha', 'beta', 'gamma']) imap.add(one(n));
+      const account = await createAccount(lib);
+      const spy = fails('beta', () => new Error('cannot be read'));
+      const first = await check(account.id);
+      expect(first.errors).toEqual([expect.stringMatching(/beta\.pdf/)]);
+      expect(stored()).toEqual(['alpha.pdf', 'gamma.pdf']);
+      expect(imap.folders.get('INBOX')!.messages.size).toBe(1);
+      // Later messages are read, and the failed one with them, as long as it takes.
+      imap.add(one('delta'));
+      expect((await check(account.id)).errors).toHaveLength(1);
+      expect(stored()).toEqual(['alpha.pdf', 'delta.pdf', 'gamma.pdf']);
+      spy.mockRestore();
+      expect((await check(account.id)).errors).toEqual([]);
+      expect(stored()).toEqual(['alpha.pdf', 'beta.pdf', 'delta.pdf', 'gamma.pdf']);
+      expect(imap.folders.get('INBOX')!.messages.size).toBe(0);
+    });
+
+    it('is left alone after many attempts, and the administrators are told once', async () => {
+      const lib = local().ensureDefaultLibrary();
+      imap.add(one('beta'));
+      const account = await createAccount(lib);
+      fails('beta', () => new Error('cannot be read'));
+      for (let i = 0; i < 25; i++) await check(account.id);
+      expect((await check(account.id)).messages).toBe(0);
+      expect(imap.folders.get('INBOX')!.messages.size).toBe(1);
+      const admin = h.ctx.repos.users.list().find((u) => u.role === 'admin')!;
+      expect(h.ctx.repos.notifications.list(admin.id).map((n) => n.title)).toEqual(['An e-mail could not be stored']);
+    });
+
+    it('stops the check on a full disk: the messages are read again when there is room', async () => {
+      const lib = local().ensureDefaultLibrary();
+      for (const n of ['alpha', 'beta', 'gamma']) imap.add(one(n));
+      const account = await createAccount(lib);
+      const spy = fails('alpha', () => Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }));
+      for (let i = 0; i < 25; i++) expect((await check(account.id)).messages).toBe(1);
+      expect(stored()).toEqual([]);
+      spy.mockRestore();
+      await check(account.id);
+      expect(stored()).toEqual(['alpha.pdf', 'beta.pdf', 'gamma.pdf']);
+    });
+
+    it('says when a message could not be moved, and goes on with the others', async () => {
+      const lib = local().ensureDefaultLibrary();
+      for (const n of ['alpha', 'beta']) imap.add(one(n));
+      const account = await createAccount(lib, { after: 'move', afterFolder: 'Archived' });
+      imap.refuseMoves = true; // e.g. the folder was renamed at the provider
+      const first = await check(account.id);
+      expect(stored()).toEqual(['alpha.pdf', 'beta.pdf']);
+      expect(first.errors[0]).toMatch(/could not be moved to "Archived"/);
+      imap.refuseMoves = false;
+      expect((await check(account.id)).errors).toEqual([]);
+      expect(imap.folders.get('INBOX')!.messages.size).toBe(0);
+      expect(imap.folders.get('Archived')!.messages.size).toBe(2);
+      expect(stored()).toEqual(['alpha.pdf', 'beta.pdf']);
+    });
   });
 
   it('leaves a message with a refused attachment in the mailbox', async () => {

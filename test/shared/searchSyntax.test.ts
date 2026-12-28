@@ -2,7 +2,7 @@
  * Search syntax of the document list: tokens, aliases, quotes, negation, dates.
  */
 import { describe, expect, it } from 'vitest';
-import { hasSearchSyntax, parseDateRange, parseSearch, searchValue, tokenAt } from '../../src/shared/searchSyntax.js';
+import { hasSearchSyntax, parseDateRange, parseSearch, searchValue, splitWords, termText, tokenAt } from '../../src/shared/searchSyntax.js';
 
 describe('search syntax', () => {
   it('splits free words, phrases, excluded words and key:value terms', () => {
@@ -10,7 +10,7 @@ describe('search syntax', () => {
       text: 'rechnung "genau so"',
       exclude: ['werbung'],
       terms: [
-        { key: 'title', value: 'Strom 2024', negate: false },
+        { key: 'title', value: 'Strom 2024', negate: false, quotes: 'closed' },
         { key: 'tag', value: 'steuer', negate: false },
         { key: 'tag', value: 'erledigt', negate: true },
         { key: 'correspondent', value: 'adac', negate: false },
@@ -20,6 +20,22 @@ describe('search syntax', () => {
     expect(parseSearch('Titel:Miete Typ:Vertrag Datum:2024').terms.map((t) => t.key)).toEqual(['title', 'type', 'created']);
     expect(parseSearch('https://example.com Strom - Gas')).toEqual({ text: 'https://example.com Strom - Gas', exclude: [], terms: [] });
     expect(parseSearch('tag:').terms).toEqual([]);
+  });
+
+  it('keeps the quotes of excluded phrases, and says when one is still being typed (#1186)', () => {
+    expect(parseSearch('contract -"Example Ltd" -title:"Old one"')).toEqual({
+      text: 'contract',
+      exclude: ['"Example Ltd"'],
+      terms: [{ key: 'title', value: 'Old one', negate: true, quotes: 'closed' }],
+    });
+    expect(parseSearch('contract "Example Lt').text).toBe('contract "Example Lt');
+    expect(parseSearch('title:"Example Lt').terms.map(termText)).toEqual(['"Example Lt']);
+    expect(splitWords('contract "Example Ltd" 19" "Exa')).toEqual([
+      { value: 'contract', quoted: false, closed: false },
+      { value: 'Example Ltd', quoted: true, closed: true },
+      { value: '19"', quoted: false, closed: false },
+      { value: 'Exa', quoted: true, closed: false },
+    ]);
   });
 
   it('knows when the syntax is used', () => {

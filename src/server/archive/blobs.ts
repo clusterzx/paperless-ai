@@ -65,6 +65,8 @@ export class BlobStore {
   readonly unknownDir: string;
 
   private holds = 0;
+  /** Files just stored whose document is not recorded yet, with the time: no clean-up takes them. */
+  private readonly fresh = new Map<string, number>();
   /** Said once that most files are unknown (see gc). */
   private saidForeign = false;
 
@@ -132,6 +134,8 @@ export class BlobStore {
   }
 
   private async commit(tmp: string, sha256: string, size: number): Promise<StoredBlob> {
+    // From here on, before anything is awaited: an unused file with this content must not be removed.
+    this.fresh.set(sha256, Date.now());
     const target = this.pathOf(sha256);
     const existed = fs.existsSync(target);
     // A stored file that is damaged is replaced by the good one that arrives (#1180).
@@ -206,11 +210,34 @@ export class BlobStore {
     return this.holds > 0;
   }
 
-  async remove(sha256: string): Promise<void> {
-    if (this.held) return;
+  /** The document of a stored file is in the database: from now on that keeps the file. */
+  recorded(...shas: (string | undefined)[]): void {
+    for (const sha of shas) if (sha) this.fresh.delete(sha);
+  }
+
+  /** Stored a moment ago (less than `withinMs`), its document is not recorded yet. */
+  private isFresh(sha256: string, withinMs: number): boolean {
+    const at = this.fresh.get(sha256);
+    if (at === undefined) return false;
+    if (Date.now() - at < withinMs) return true;
+    this.fresh.delete(sha256);
+    return false;
+  }
+
+  /**
+   * Delete a file nobody uses. `unused` is asked right before, and nothing is awaited in between:
+   * the same file may have been uploaded again since the caller looked.
+   */
+  remove(sha256: string, unused: () => boolean = () => true, minAgeMs = 3_600_000): boolean {
+    if (this.held || this.isFresh(sha256, minAgeMs) || !unused()) return false;
     const file = this.pathOf(sha256);
-    await fsp.chmod(file, 0o640).catch(() => undefined);
-    await fsp.rm(file, { force: true });
+    try {
+      fs.chmodSync(file, 0o640);
+    } catch {
+      /* gone already, or not ours: rmSync tells */
+    }
+    fs.rmSync(file, { force: true });
+    return true;
   }
 
   // ---------------------------------------------------------------- thumbnails
@@ -224,9 +251,35 @@ export class BlobStore {
     return file;
   }
 
-  async removeThumbs(documentId: number): Promise<void> {
-    const prefix = `${documentId}-v`;
-    for (const f of await fsp.readdir(this.thumbsDir).catch(() => [] as string[])) if (f.startsWith(prefix)) await fsp.rm(path.join(this.thumbsDir, f), { force: true });
+  /** The kept thumbnail, or null when there is none or only half of one (written on a full disk). */
+  readThumb(documentId: number, version: number): Buffer | null {
+    let data: Buffer;
+    try {
+      data = fs.readFileSync(this.thumbPath(documentId, version));
+    } catch {
+      return null;
+    }
+    // A WebP file starts with "RIFF" and the length of what follows.
+    const whole = data.length > 12 && data.toString('latin1', 0, 4) === 'RIFF' && data.readUInt32LE(4) + 8 <= data.length;
+    return whole ? data : null;
+  }
+
+  /** Keep a thumbnail: all of it or nothing. It can be made again, so a failure is no error. */
+  writeThumb(documentId: number, version: number, data: Buffer): void {
+    const target = this.thumbPath(documentId, version);
+    const tmp = path.join(this.tmpDir, `thumb-${randomUUID()}`);
+    try {
+      fs.writeFileSync(tmp, data);
+      fs.renameSync(tmp, target);
+    } catch (err) {
+      fs.rmSync(tmp, { force: true });
+      log.debug(`The thumbnail of document ${documentId} was not kept: ${(err as Error).message}`);
+    }
+  }
+
+  /** The thumbnails of versions 1 to `versions`. By name: the folder has a file for every document. */
+  removeThumbs(documentId: number, versions: number): void {
+    for (let v = 1; v <= versions; v++) fs.rmSync(this.thumbPath(documentId, v), { force: true });
   }
 
   // ---------------------------------------------------------------- garbage collection
@@ -278,10 +331,7 @@ export class BlobStore {
     } else {
       for (const sha of unknown) {
         // Asked again right before: it may have been uploaded (and recorded) since the listing.
-        if (this.held || known(sha)) continue;
-        if (opts.remove) await this.remove(sha);
-        else if (!(await this.putAside(sha, new Date(now)))) continue;
-        orphans++;
+        if (opts.remove ? this.remove(sha, () => !known(sha), minAgeMs) : !known(sha) && this.putAside(sha, new Date(now), minAgeMs)) orphans++;
       }
     }
     for (const name of await fsp.readdir(this.tmpDir).catch(() => [] as string[])) {
@@ -299,12 +349,13 @@ export class BlobStore {
     return { orphans, tmp };
   }
 
-  private async putAside(sha256: string, day: Date): Promise<boolean> {
+  private putAside(sha256: string, day: Date, minAgeMs: number): boolean {
+    if (this.held || this.isFresh(sha256, minAgeMs)) return false;
     const p = (n: number) => String(n).padStart(2, '0');
     const dir = path.join(this.unknownDir, `${day.getFullYear()}-${p(day.getMonth() + 1)}-${p(day.getDate())}`);
     try {
-      await fsp.mkdir(dir, { recursive: true });
-      await fsp.rename(this.pathOf(sha256), path.join(dir, sha256));
+      fs.mkdirSync(dir, { recursive: true });
+      fs.renameSync(this.pathOf(sha256), path.join(dir, sha256));
       return true;
     } catch (err) {
       log.warn(`Could not put the unknown file ${sha256} aside, it stays: ${(err as Error).message}`);

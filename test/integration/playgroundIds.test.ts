@@ -37,7 +37,9 @@ describe('typed document ids (#1169)', () => {
     h.paperless.addDocument({ id: 7, title: 'Gas', content: 'gas' });
     h.paperless.addDocument({ id: 9, title: 'Power', content: 'power' });
     expect(await search('7', headers)).toEqual([7, 1]);
-    expect(await search('#7', headers, 1)).toEqual([7]);
+    // With the number sign it can only be the id.
+    expect(await search('#7', headers)).toEqual([7]);
+    expect(await search('#55', headers)).toEqual([]);
     expect(await search('9, 1, 55', headers)).toEqual([9, 1]);
     expect(await search('power', headers)).toEqual([9]);
     expect((await search('', headers)).length).toBe(3);

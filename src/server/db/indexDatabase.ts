@@ -55,10 +55,42 @@ const INDEX_MIGRATIONS: { version: number; name: string; sql: string }[] = [
   },
 ];
 
+/**
+ * Open the search index. A damaged one must not keep the server from starting, everything in it can
+ * be made again: it is put aside and an empty one takes its place, filled in the background.
+ */
 export function openIndexDatabase(file: string): Db {
+  try {
+    return open(file);
+  } catch (err) {
+    const code = String((err as { code?: string }).code);
+    if (file === ':memory:' || !(code.startsWith('SQLITE_CORRUPT') || code === 'SQLITE_NOTADB')) throw err;
+    const aside = `${file}.damaged`;
+    // Its write-ahead log belongs to it and must not be applied to the new one.
+    for (const ext of ['', '-wal', '-shm']) {
+      fs.rmSync(aside + ext, { force: true });
+      if (fs.existsSync(file + ext)) fs.renameSync(file + ext, aside + ext);
+    }
+    log.error(
+      `The search index of "Ask your archive" is damaged (${(err as Error).message}) and is built again. The damaged file is kept as ${aside}. Check the disk.`,
+    );
+    return open(file);
+  }
+}
+
+function open(file: string): Db {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const fresh = file === ':memory:' || !fs.existsSync(file);
   const db = new BetterSqlite3(file);
+  try {
+    return prepare(db, file, fresh);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+}
+
+function prepare(db: Db, file: string, fresh: boolean): Db {
   if (fresh) db.pragma('auto_vacuum = INCREMENTAL');
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = NORMAL');

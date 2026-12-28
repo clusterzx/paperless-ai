@@ -14,6 +14,7 @@ import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import { hashPassword, issueSession, SESSION_COOKIE } from '../../src/server/auth.js';
 import { retryDelays } from '../../src/server/workflows/notify.js';
 import type { DryRunResult, Workflow, WorkflowDefinition, WorkflowRun } from '../../src/shared/workflows.js';
+import { emptyOverrides } from '../../src/shared/promptRules.js';
 import type { DocumentDetail } from '../../src/shared/api.js';
 
 let h: Harness;
@@ -146,6 +147,64 @@ describe('workflows in the built-in archive', () => {
     expect(h.llm.chatRequests()).toHaveLength(1);
     // The dry run wrote nothing.
     expect((await doc(real, cookie)).tags).toEqual([]);
+  });
+
+  it('really analyses in a test and shows what would change, without writing anything (#1190)', async () => {
+    h = await createHarness({ archive: 'builtin' });
+    const cookie = await h.login();
+    const id = (await local().ingest(SYSTEM_SCOPE, { data: makePdf([['Rechnung der Stadtwerke über 84,20 EUR']]), filename: 'scan.pdf' }, 'upload', { title: 'scan', tags: ['Post'], skipAnalysis: true })).documentId!;
+    await settle();
+    const prompt = h.ctx.repos.prompts.create({ name: 'Bills', useCase: 'City', prompt: 'You read bills of the city.' });
+    h.llm.clearRequests();
+    h.llm.reply(() => analysisJson({ title: 'Stromrechnung', tags: ['Rechnung'], correspondent: 'Stadtwerke', document_type: 'Bill', document_date: '2024-03-31' }));
+    const dry = async (wf: Parameters<typeof def>[0]) => {
+      const res = await h.inject({ method: 'POST', url: '/api/workflows/dry-run', headers: { cookie }, payload: { documentId: id, workflow: def(wf) } });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json() as DryRunResult;
+    };
+    const analyze = (p: number | null = null) => ({ type: 'analyze' as const, prompt: p, overrides: emptyOverrides() });
+
+    for (const trigger of [{ type: 'analysis.before' as const }, { type: 'manual' as const }]) {
+      h.llm.clearRequests();
+      const res = await dry({ trigger, actions: [analyze(prompt)] });
+      expect(res.matched).toBe(true);
+      expect(h.llm.chatRequests()).toHaveLength(1);
+      expect(JSON.stringify(h.llm.chatRequests()[0].body)).toContain('You read bills of the city.');
+      expect(res.steps.at(-1)).toMatchObject({ status: 'done', details: { prompt: 'Bills', tokens: res.tokens } });
+      expect(res.tokens).toBeGreaterThan(0);
+      expect(res.changes).toEqual([
+        { field: 'title', before: 'scan', after: 'Stromrechnung' },
+        { field: 'tags', before: ['Post'], after: ['Post', 'Rechnung'] },
+        { field: 'correspondent', before: null, after: 'Stadtwerke' },
+        { field: 'document_type', before: null, after: 'Bill' },
+        { field: 'created', before: null, after: '2024-03-31' },
+      ]);
+    }
+
+    // The analysis comes after the changes of the workflow, once, and not when it is skipped.
+    h.llm.clearRequests();
+    const chained = await dry({ trigger: { type: 'manual' }, actions: [{ type: 'set_title', template: 'Neu' }, analyze(), analyze(prompt)] });
+    expect(h.llm.chatRequests()).toHaveLength(1);
+    expect(chained.changes.filter((c) => c.field === 'title')).toEqual([
+      { field: 'title', before: 'scan', after: 'Neu' },
+      { field: 'title', before: 'Neu', after: 'Stromrechnung' },
+    ]);
+    const skipped = await dry({ trigger: { type: 'analysis.before' }, actions: [{ type: 'skip_analysis' }] });
+    expect(skipped.changes).toEqual([]);
+    expect(h.llm.chatRequests()).toHaveLength(1);
+
+    // An error of the AI is shown at the step.
+    h.llm.reply(() => 'no idea');
+    const failed = await dry({ trigger: { type: 'manual' }, actions: [analyze()] });
+    expect(failed.steps.at(-1)).toMatchObject({ status: 'failed', details: { error: expect.any(String) } });
+
+    // Nothing was written: not the document, and no tag, correspondent or type.
+    expect(await doc(id, cookie)).toMatchObject({ title: 'scan', correspondent: null });
+    const meta = await h.ctx.metadata(local().ensureDefaultLibrary()).snapshot(true);
+    expect(meta.tags.map((t) => t.name)).toEqual(['Post']);
+    expect(meta.correspondents).toEqual([]);
+    expect(meta.documentTypes).toEqual([]);
+    expect(h.ctx.repos.documents.get(id)?.status).not.toBe('processed');
   });
 
   it('stops loops: own changes, chains deeper than 3 and too many runs per hour', async () => {

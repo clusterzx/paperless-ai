@@ -2,15 +2,27 @@
  * A minimal tar (ustar) writer and reader for backups: regular files only, names below 100
  * characters, sizes above 8 GiB in the base-256 form of GNU tar. Readable by any tar program.
  */
-import { once } from 'node:events';
 import type { Writable } from 'node:stream';
 
 const BLOCK = 512;
 const MAX_OCTAL_SIZE = 0o77777777777;
 
-/** Write a chunk, waiting when the destination is full. */
+/**
+ * Write a chunk, waiting while the destination is busy. A destination that failed (full disk) is
+ * destroyed and never says "drain": that is an error here, not a wait without end (#1187).
+ */
 async function write(out: Writable, chunk: Buffer): Promise<void> {
-  if (!out.write(chunk)) await once(out, 'drain');
+  if (!out.destroyed && out.write(chunk)) return;
+  if (!out.destroyed)
+    await new Promise<void>((resolve) => {
+      const events = ['drain', 'error', 'close'] as const;
+      const done = () => {
+        for (const e of events) out.off(e, done);
+        resolve();
+      };
+      for (const e of events) out.on(e, done);
+    });
+  if (out.destroyed) throw out.errored ?? new Error('tar: the destination was closed');
 }
 
 function octal(value: number, length: number): string {

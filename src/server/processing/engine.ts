@@ -827,6 +827,11 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     return pause;
   }
 
+  /** The text of a document as the analysis gets it, when OCR read a better one than the archive has. */
+  textOf(doc: ArchiveDocument): string | null {
+    return this.ocr?.storedText(doc) ?? null;
+  }
+
   /** Wait until the queue is empty (used by tests and the synchronous scan endpoint). */
   async drain(timeoutMs = 600_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;

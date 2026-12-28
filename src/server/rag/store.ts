@@ -210,17 +210,21 @@ export class RagStore {
   }
 
   /** BM25 keyword search. Lower bm25 = better; returned score is negated (higher = better). */
-  ftsSearch(match: string, limit: number, libs?: LibraryFilter): { id: number; documentId: number; score: number }[] {
+  ftsSearch(match: string, limit: number, libs?: LibraryFilter, docs?: ReadonlySet<number> | null): { id: number; documentId: number; score: number }[] {
     try {
-      // With a library restriction, only passages of those libraries compete for the top ranks.
-      const scoped = libs ? `AND c.document_id IN (SELECT id FROM rag_documents WHERE ${IN_LIBS})` : '';
+      // With a restriction to libraries or documents, only their passages compete for the top ranks:
+      // taken out of the best hits afterwards, a filter could leave nothing of them (#1185).
+      const scoped = [
+        libs ? `AND c.document_id IN (SELECT id FROM rag_documents WHERE ${IN_LIBS})` : '',
+        docs ? 'AND c.document_id IN (SELECT value FROM json_each(?))' : '',
+      ].join(' ');
       return this.db
         .prepare(
           `SELECT f.rowid AS id, c.document_id AS documentId, -bm25(rag_fts, 2.0, 1.0) AS score
-           FROM rag_fts f JOIN rag_chunks c ON c.id = f.rowid
+           FROM rag_fts f CROSS JOIN rag_chunks c ON c.id = f.rowid
            WHERE rag_fts MATCH ? ${scoped} ORDER BY bm25(rag_fts, 2.0, 1.0) LIMIT ?`,
         )
-        .all(match, ...(libs ? [JSON.stringify(libs)] : []), limit) as { id: number; documentId: number; score: number }[];
+        .all(match, ...(libs ? [JSON.stringify(libs)] : []), ...(docs ? [JSON.stringify([...docs])] : []), limit) as { id: number; documentId: number; score: number }[];
     } catch {
       return [];
     }
@@ -304,7 +308,7 @@ export class RagStore {
       params.push(JSON.stringify(filter.libraryIds));
     }
     return this.db
-      .prepare(`SELECT id, created FROM rag_documents WHERE ${where.join(' AND ')} ORDER BY created DESC LIMIT 500`)
+      .prepare(`SELECT id, created FROM rag_documents WHERE ${where.join(' AND ')} ORDER BY created DESC`)
       .all(...params) as { id: number; created: string | null }[];
   }
 

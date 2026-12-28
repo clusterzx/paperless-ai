@@ -12,6 +12,8 @@ import type { ArchiveDocument, DocumentFilter } from '../backend/types.js';
 import type { PromptRow } from '../db/promptsRepo.js';
 import { isAdmin, roleIn, type AccessScope } from '../access/scope.js';
 import { userScope } from '../access/context.js';
+import { analyzeContent } from '../processing/analyzer.js';
+import { describeUpdate, planAutomaticUpdate } from '../processing/applier.js';
 import type { RunSubject } from './evaluate.js';
 import { workflowScope, type ActionEnv, type ActionHooks } from './actions.js';
 import { graphOf, mapActions, runGraph, type GraphRunResult, type GraphState } from './graph.js';
@@ -50,6 +52,8 @@ const SETTLE_TIMEOUT_MS = 60_000;
 /** What the engine needs from the processing engine (queue an analysis or OCR). */
 export interface ProcessingHooks {
   enqueue(documentId: number, opts: { source: 'workflow'; force: boolean; ocr?: boolean; analysis?: { prompt: PromptRow | null; overrides: PromptRuleOverrides; workflow: string } }): boolean;
+  /** The text the analysis gets when a better one than the archive's is known (OCR), else null. */
+  textOf(doc: ArchiveDocument): string | null;
 }
 
 /** What an incoming webhook brings: the documents it names and its data (`{{trigger.body…}}`). */
@@ -615,6 +619,41 @@ export class WorkflowEngine {
 
   // ------------------------------------------------------------ dry run
 
+  /** The analysis a tested workflow asks for (#1190): really made, its changes are only shown. */
+  private async testAnalysis(env: ActionEnv): Promise<void> {
+    if (!env.analysis || env.analysis.plan.skip) return;
+    const { plan, steps } = env.analysis;
+    const { doc } = env.subject;
+    const step = steps.at(-1)!;
+    const started = Date.now();
+    try {
+      const result = await analyzeContent(this.ctx, this.processing?.textOf(doc) ?? doc.content ?? '', {
+        feature: 'playground',
+        documentId: doc.id,
+        customPrompt: plan.prompt?.prompt,
+        filename: doc.original_file_name,
+        processing: plan.processing,
+        model: plan.model ?? undefined,
+        libraryId: doc.library_id ?? null,
+      });
+      env.tokens.used += result.usage.totalTokens;
+      const update = await planAutomaticUpdate(this.ctx, doc, result.suggestion, plan.processing, true);
+      env.changes.push(...describeUpdate(this.ctx, doc, update));
+      for (const s of steps) s.status = 'done';
+      step.details = {
+        ...step.details,
+        model: result.model,
+        tokens: result.usage.totalTokens,
+        ...(plan.processing.functions.events && result.suggestion.events?.length ? { events: result.suggestion.events } : {}),
+        ...(update.notes.length ? { notes: update.notes } : {}),
+      };
+    } catch (err) {
+      step.status = 'failed';
+      step.details = { ...step.details, error: describeError(err) };
+    }
+    step.durationMs = Date.now() - started;
+  }
+
   /** Evaluate a (saved or unsaved) workflow against a document without writing anything. */
   async dryRun(
     def: WorkflowDefinition & { id?: number },
@@ -651,6 +690,7 @@ export class WorkflowEngine {
       // The failing step is in the list; whatever ran before it matched.
       matched = steps.some((s) => s.kind === 'action');
     }
+    await this.testAnalysis(env);
     return { matched, steps, changes, tokens: tokens.used, outputs: env.run.nodes, vars: env.run.vars };
   }
 }

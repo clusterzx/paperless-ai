@@ -129,17 +129,17 @@ Administrators of an installation that uses Paperless-ngx find *Move to built-in
 
 1. **Analyse** – what is in Paperless-ngx, how much space it needs, what cannot be taken over.
 2. **Plan** – how permissions become libraries and people; a preview shows who will see what.
-3. **Import** – documents keep their Paperless-ngx ids, so the AI history, OCR results, calendar and *Ask your archive* stay valid (no new analysis, no new costs). Paperless-ngx is only read. The API token should see all documents (a superuser).
-4. **Sync** – changes in Paperless-ngx can be taken over as often as needed.
-5. **Switch to the built-in archive** – without a restart. Switching back is possible as long as Paperless-ngx exists. Documents Paperless-AI never processed (e.g. automatic processing was off) are analysed after the switch, unless *Analyse documents never analysed* is turned off: then they keep the metadata from Paperless-ngx, as do the documents later syncs bring in (*Analyse* in the document list analyses them when wanted).
+3. **Import** (can be paused; after a restart of the server it goes on by itself, and it stops with the reason when the disk is full or Paperless-ngx does not answer) - documents keep their Paperless-ngx ids, so the AI history, OCR results, calendar and *Ask your archive* stay valid (no new analysis, no new costs). Paperless-ngx is only read. The API token should see all documents (a superuser).
+4. **Sync** - changes in Paperless-ngx can be taken over as often as needed. Documents deleted there go to the trash here - unless more than half of all documents are gone at once: then something else is wrong (another or an empty Paperless-ngx, a token that sees less), and they stay.
+5. **Switch to the built-in archive** - without a restart, and only when every document is imported. If some could not be imported (e.g. their file is damaged in Paperless-ngx), you are told how many and can switch without them. Switching back is possible as long as Paperless-ngx exists. Documents Paperless-AI never processed (e.g. automatic processing was off) are analysed after the switch, unless *Analyse documents never analysed* is turned off: then they keep the metadata from Paperless-ngx, as do the documents later syncs bring in (*Analyse* in the document list analyses them when wanted).
 
 Links to document pages of Paperless-ngx (`/documents/12/details`, `…/notes` and its other tabs) open the same document in Paperless-AI once it answers at their address. That holds after this move, which keeps the ids; after *Import from Paperless-ngx* (new ids, below) the same number is a different document.
 
-An installation that already uses the built-in archive gets *Import from Paperless-ngx* instead: documents are imported with new ids and are not analysed again unless chosen. On the command line: `paperless-ai migrate analyse | plan | start | sync | status | cutover [--no-analyze] | discard`.
+An installation that already uses the built-in archive gets *Import from Paperless-ngx* instead: documents are imported with new ids and are not analysed again unless chosen. On the command line: `paperless-ai migrate analyse | plan | start | sync | status | cutover [--no-analyze] [--leave-failed] | discard`.
 
 ## Export
 
-*Settings → Archive & connection → Export* writes everything in the format of the Paperless-ngx exporter (to import into Paperless-ngx) or as plain folders, below `data/exports` or `PAPERLESS_AI_EXPORT_DIR`. On the command line:
+*Settings → Archive & connection → Export* writes everything in the format of the Paperless-ngx exporter (to import into Paperless-ngx) or as plain folders, below `data/exports` or `PAPERLESS_AI_EXPORT_DIR`. Both contain the notes. Files that are missing in the archive or damaged are listed at the end; the other documents are exported all the same. A folder with a file `EXPORT-INCOMPLETE.txt` is from an export that did not get to its end (e.g. a full disk): delete it and export again. On the command line:
 
 ```bash
 docker compose exec paperless-ai node dist/server/cli.js export --format plain --out /app/data/exports/all

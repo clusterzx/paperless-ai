@@ -4,7 +4,8 @@
  * Polling instead of inotify: changes written through SMB/NFS mounts – how scanners deliver – are not
  * reported by inotify. A file is taken only when its size and mtime did not change between two polls.
  * After the intake it is deleted or moved to .done/<date>/; files that were refused go to .failed/
- * with a .error.txt next to them.
+ * with a .error.txt next to them. When the file is not to blame (a full disk), it stays and is tried
+ * again.
  */
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -13,6 +14,7 @@ import { systemScope, type AccessScope } from '../access/scope.js';
 import type { IngestHints } from '../backend/types.js';
 import type { AppConfig } from '../config/schema.js';
 import { describeError } from '../util/http.js';
+import { isTemporary } from '../util/temporary.js';
 import { logger } from '../logger.js';
 import type { LocalBackend } from './backend.js';
 import { localDay } from '../../shared/dates.js';
@@ -81,6 +83,8 @@ interface Seen {
   size: number;
   mtimeMs: number;
   stableSince: number;
+  /** Stored, but it cannot be removed from the folder. */
+  stays?: boolean;
 }
 
 export class FolderWatcher {
@@ -207,6 +211,7 @@ export class FolderWatcher {
     const present = new Set<string>();
     const ready: string[] = [];
     const unreadable: string[] = [];
+    let fresh = 0;
     for await (const file of this.files(folder.path, skip)) {
       present.add(file);
       const st = await fsp.stat(file).catch(() => null);
@@ -220,7 +225,9 @@ export class FolderWatcher {
       if (st.size === 0) continue;
       if (await this.readable(file)) ready.push(file);
       else unreadable.push(path.relative(folder.path, file));
-      if (ready.length >= PER_POLL) break;
+      // Files that stay do not count: in a read-only folder nothing after the first ones would be read.
+      if (!prev.stays) fresh++;
+      if (fresh >= PER_POLL) break;
     }
     // Forget files that are gone – but not those of a nested watch folder (they were not listed here).
     const prefix = folder.path.endsWith(path.sep) ? folder.path : folder.path + path.sep;
@@ -235,6 +242,8 @@ export class FolderWatcher {
       const r = await this.take(folder, file);
       if (r.stored) taken++;
       if (r.problem) kept.push(r.problem);
+      // The disk is full or the like: the others would fail as well.
+      if (r.stop) break;
     }
     // Paperless-AI runs without the right to override file permissions (cap_drop: ALL): a file of
     // another user that is not readable for others stays where it is – say so instead of waiting.
@@ -268,8 +277,9 @@ export class FolderWatcher {
     return systemScope(task);
   }
 
-  private async take(folder: FolderConfig, file: string): Promise<{ stored: boolean; problem: string | null }> {
-    const st = await fsp.stat(file);
+  private async take(folder: FolderConfig, file: string): Promise<{ stored: boolean; problem: string | null; stop?: boolean }> {
+    const st = await fsp.stat(file).catch(() => null);
+    if (!st) return { stored: false, problem: null }; // taken away meanwhile
     const rel = path.relative(folder.path, file);
     const parts = rel.split(path.sep).slice(0, -1);
     const hints: IngestHints = {
@@ -295,15 +305,18 @@ export class FolderWatcher {
     try {
       res = await this.backend.ingest(this.scopeFor(folder), { path: file, filename: path.basename(file) }, 'folder', hints);
     } catch (err) {
-      res = { status: 'rejected', reason: describeError(err) };
+      res = { status: 'rejected', reason: describeError(err), temporary: isTemporary(err) };
     }
     log.info(`Watch folder: "${rel}" → ${res.status}${res.documentId ? ` (document ${res.documentId})` : ''}${res.reason ? ` (${res.reason})` : ''}`);
+    if (res.temporary) return { stored: false, stop: true, problem: `"${rel}" could not be stored and stays in the folder until it works: ${res.reason}` };
     try {
       if (res.status === 'rejected' || res.status === 'failed') await this.moveTo(folder, file, '.failed', res.reason ?? 'refused');
       else if (folder.after === 'move') await this.moveTo(folder, file, path.join('.done', localDay()));
       else await fsp.rm(file, { force: true });
       this.seen.delete(file);
     } catch (err) {
+      const seen = this.seen.get(file);
+      if (seen) seen.stays = true;
       // Stored, but the file stays (the folder is not writable): it is not stored twice (same
       // reference), but the folder shows why it does not empty.
       return { stored: res.status === 'stored', problem: `"${rel}" ${res.status === 'stored' || res.status === 'duplicate' ? 'was stored but' : 'was refused and'} cannot be removed from the folder (${describeError(err)}) – make the folder writable, e.g. chmod -R a+rwX on the host folder` };
@@ -320,6 +333,7 @@ export class FolderWatcher {
       await fsp.copyFile(file, target);
       await fsp.rm(file, { force: true });
     });
-    if (error) await fsp.writeFile(`${target}.error.txt`, `${new Date().toISOString()}\n${error}\n`);
+    // The file is where it belongs already; the inbox has the reason as well.
+    if (error) await fsp.writeFile(`${target}.error.txt`, `${new Date().toISOString()}\n${error}\n`).catch(() => undefined);
   }
 }

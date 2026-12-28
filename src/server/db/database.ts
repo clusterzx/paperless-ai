@@ -1,4 +1,4 @@
-import { ARCHIVE_SCHEMA, LIB_FTS } from '../archive/schema.js';
+import { ARCHIVE_SCHEMA, resetFts } from '../archive/schema.js';
 import { COUNTER_TRIGGERS, rebuildCounters, SORT_INDEXES } from '../archive/counters.js';
 import { WORKFLOW_SCHEMA } from '../workflows/storage.js';
 import { MIGRATION_SCHEMA } from '../migration/schema.js';
@@ -419,11 +419,7 @@ const MIGRATIONS: Migration[] = [
       // lib_fts of the first archive schema had only the 3-letter prefix index: recreate it, the
       // archive refills it in the background on its next start (LocalBackend.rebuildFts).
       const fts = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'lib_fts'").get() as { sql: string } | undefined;
-      if (fts && !fts.sql.includes("prefix = '3 4'")) {
-        db.exec(`DROP TABLE lib_fts; ${LIB_FTS};`);
-        if (db.prepare('SELECT 1 FROM lib_documents LIMIT 1').get())
-          db.prepare("INSERT OR REPLACE INTO kv (key, value) VALUES ('archive.fts_rebuild', 'true')").run();
-      }
+      if (fts && !fts.sql.includes("prefix = '3 4'")) resetFts(db);
     },
   },
   {
@@ -769,6 +765,20 @@ export function openDatabase(file: string): Db {
   if (file !== ':memory:') db.pragma('mmap_size = 268435456');
   migrate(db);
   return db;
+}
+
+/**
+ * Run something whose commit survives a power failure. Normally the last seconds of the write-ahead
+ * log may be lost with the power (synchronous = NORMAL), which is fine for most of what is stored,
+ * but not for a document whose source is deleted right after (watch folder, e-mail).
+ */
+export function durably<T>(db: Db, fn: () => T): T {
+  db.pragma('synchronous = FULL');
+  try {
+    return fn();
+  } finally {
+    db.pragma('synchronous = NORMAL');
+  }
 }
 
 export function migrate(db: Db): void {

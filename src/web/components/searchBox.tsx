@@ -258,7 +258,7 @@ export function DocumentSearchBox({
           <div className="mb-2 text-sm font-semibold">{t('Search syntax')}</div>
           <p className="mb-3 text-xs text-muted">
             {tr(
-              'Words search title and text. Combine them with filters below; {minus} leaves out ({example1}, {example2}), quotes keep words together. Parts of names are enough.',
+              'Words search title and text, the beginning of a word is enough. Combine them with filters below; {minus} leaves out ({example1}, {example2}), quotes find exactly these words together. Of a name, any part is enough.',
               {
                 minus: <code>-</code>,
                 example1: <code>-tag:erledigt</code>,

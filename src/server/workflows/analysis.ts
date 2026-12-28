@@ -30,6 +30,16 @@ export interface AnalysisPlan {
   skip: string | null;
 }
 
+/** An "analyze" action on top of those before it (`analysis.before`: several add up). */
+export function addToPlan(cur: AnalysisPlan, prompt: PromptRow | null, overrides: PromptRuleOverrides): AnalysisPlan {
+  return {
+    ...cur,
+    prompt: prompt ?? cur.prompt,
+    processing: processingWith(cur.processing, overrides, prompt?.prompt ?? null),
+    model: overrides.model || cur.model,
+  };
+}
+
 /** The analysis with an explicit prompt and overrides (an "analyze" action of another trigger). */
 export function planFromAction(ctx: AppContext, prompt: PromptRow | null, overrides: PromptRuleOverrides, workflow: string): AnalysisPlan {
   return {
@@ -74,13 +84,7 @@ export async function planAnalysis(ctx: AppContext, doc: ArchiveDocument, opts: 
           break;
         }
         const cur: AnalysisPlan = plan ?? base(ctx);
-        plan = {
-          source: { workflowId: wf.id, name: wf.name, index },
-          prompt: prompt ?? cur.prompt,
-          processing: processingWith(cur.processing, action.overrides, prompt?.prompt ?? null),
-          model: action.overrides.model || cur.model,
-          skip: cur.skip,
-        };
+        plan = { ...addToPlan(cur, prompt, action.overrides), source: { workflowId: wf.id, name: wf.name, index } };
         step.details = { prompt: prompt?.name ?? 'system prompt', model: action.overrides.model || null };
         applied = true;
       }

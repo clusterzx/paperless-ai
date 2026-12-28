@@ -310,8 +310,8 @@ describe('versions, change log and trash', () => {
   it('empties the trash after the retention of the library', async () => {
     const [r] = await upload([{ name: 'doc.pdf', data: invoice }], { skipAnalysis: 'true' });
     await h.inject({ method: 'DELETE', url: `/api/documents/${r.documentId}`, headers: { cookie } });
-    expect(local().maintenance.purgeTrash()).toBe(0);
-    expect(local().maintenance.purgeTrash(Date.now() + 31 * 86_400_000)).toBe(1);
+    expect(await local().maintenance.purgeTrash()).toBe(0);
+    expect(await local().maintenance.purgeTrash(Date.now() + 31 * 86_400_000)).toBe(1);
   });
 });
 

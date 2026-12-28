@@ -24,11 +24,16 @@ import type { BackupKeptFor } from '../../shared/api.js';
 import { LocalBackend } from '../archive/backend.js';
 import { BlobStore } from '../archive/blobs.js';
 import { noteCorruptBlobs, noteDatabaseCheck } from '../archive/maintenance.js';
+import { resetFts } from '../archive/schema.js';
+import { ReadPool } from '../db/readers.js';
 import { logger } from '../logger.js';
 import { encryptStream } from './crypto.js';
 import { TarWriter } from './tar.js';
 
 const log = logger.child({ module: 'backup' });
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
 export const BACKUP_FORMAT = 1;
 /** Names of backup files: paperless-ai-backup-20261202-030000.tar(.enc). */
@@ -73,12 +78,12 @@ export interface BackupResult {
  * Verify that a SQLite database file is readable and passes SQLite's quick_check (#1188).
  * Returns null when intact, or a concise description of the problem.
  */
-export function checkDatabase(file: string): string | null {
+export async function checkDatabase(file: string): Promise<string | null> {
   let db: Database.Database | undefined;
   try {
     db = new Database(file, { readonly: true, fileMustExist: true });
-    const res = db.pragma('quick_check(1)', { simple: true });
-    if (res !== 'ok') return String(res ?? '').replace(/\s+/g, ' ').trim() || 'integrity check failed';
+    const problem = await ReadPool.quickCheck(db);
+    if (problem) return problem;
     const hasSchema = db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'")
       .get();
@@ -92,6 +97,58 @@ export function checkDatabase(file: string): string | null {
     } catch {
       // Already failing or closed.
     }
+  }
+}
+
+/**
+ * Like checkDatabase, for a copy that may be changed: damage in nothing but the full text index is no
+ * reason to refuse it, the documents are intact and the archive fills the emptied index at its start.
+ */
+export async function checkCopy(file: string): Promise<{ problem: string | null; indexEmptied: boolean }> {
+  const problem = await checkDatabase(file);
+  if (!problem) return { problem, indexEmptied: false };
+  try {
+    const db = new Database(file, { fileMustExist: true });
+    try {
+      resetFts(db);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return { problem, indexEmptied: false };
+  }
+  return (await checkDatabase(file)) ? { problem, indexEmptied: false } : { problem: null, indexEmptied: true };
+}
+
+/** Errors of the backup folder name it: "ENOSPC: no space left on device, write" alone helps nobody. */
+function folderError(dir: string, err: unknown): Error {
+  return new Error(`Cannot write to the backup folder ${dir}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+}
+
+async function inFolder<T>(dir: string, action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (err) {
+    throw folderError(dir, err);
+  }
+}
+
+/** Half-written backups of runs that ended without cleaning up (crash, power failure). */
+async function removeParts(dir: string, olderThanMs: number): Promise<void> {
+  for (const name of await fsp.readdir(dir).catch(() => [] as string[])) {
+    if (!/^\.paperless-ai-backup-.*\.part$/.test(name)) continue;
+    const st = await fsp.stat(path.join(dir, name)).catch(() => null);
+    if (st && Date.now() - st.mtimeMs > olderThanMs) await fsp.rm(path.join(dir, name), { force: true }).catch(() => undefined);
+  }
+}
+
+/** Copies of the database in the data folder that such runs left behind. */
+async function removeWorkFolders(dataDir: string): Promise<void> {
+  for (const name of await fsp.readdir(dataDir).catch(() => [] as string[])) {
+    if (!/^\.backup-[A-Za-z0-9]{6}$/.test(name)) continue;
+    const st = await fsp.stat(path.join(dataDir, name)).catch(() => null);
+    if (st?.isDirectory() && Date.now() - st.mtimeMs > DAY)
+      await fsp.rm(path.join(dataDir, name), { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -176,7 +233,7 @@ async function* readBlob(file: string, size: number, onDone: (sha256: string) =>
   onDone(hash.digest('hex'));
 }
 
-async function fsyncFile(file: string): Promise<void> {
+export async function fsyncFile(file: string): Promise<void> {
   const fh = await fsp.open(file, 'r+');
   try {
     await fh.sync();
@@ -194,7 +251,11 @@ export async function createBackup(
 ): Promise<BackupResult> {
   const started = Date.now();
   const encrypted = Boolean(opts.password);
-  await fsp.mkdir(opts.dir, { recursive: true });
+  await inFolder(opts.dir, () => fsp.mkdir(opts.dir, { recursive: true }));
+  // Before this backup: after it is too late when they are what fills the disk. A file still being
+  // written (by the command line tool) is younger.
+  await removeParts(opts.dir, HOUR);
+  await removeWorkFolders(ctx.dataDir);
   let name = `paperless-ai-backup-${stamp()}.tar${encrypted ? '.enc' : ''}`;
   // Two backups within one second: the second waits for its own name.
   while (fs.existsSync(path.join(opts.dir, name))) {
@@ -218,9 +279,13 @@ export async function createBackup(
     // A consistent copy of the database, then the files it knows (the store keeps them meanwhile).
     const db = path.join(work, 'paperless-ai.db');
     await ctx.db.backup(db);
-    const dbProblem = checkDatabase(db);
-    noteDatabaseCheck(ctx.repos.kv, dbProblem);
-    if (dbProblem) throw new Error(`The database is damaged (${dbProblem})`);
+    const { problem, indexEmptied } = await checkCopy(db);
+    noteDatabaseCheck(ctx.repos.kv, problem);
+    if (problem) throw new Error(`The database is damaged (${problem})`);
+    if (indexEmptied) {
+      log.warn('The full text index of the archive is damaged: the backup is made without it, a restore builds it again');
+      if (loaded instanceof LocalBackend) void loaded.repairFts();
+    }
     const index = opts.includeIndex ? path.join(work, 'index.db') : null;
     if (index) await ctx.indexDb.backup(index);
     let shas: string[] = [];
@@ -241,9 +306,16 @@ export async function createBackup(
       }
     }
 
+    const cipher = encrypted ? await encryptStream(opts.password!) : null;
     const tarStream = new PassThrough();
-    const out = fs.createWriteStream(part, { mode: 0o600 });
-    const written = encrypted ? pipeline(tarStream, await encryptStream(opts.password!), out) : pipeline(tarStream, out);
+    // Opened here: a folder that cannot be written to is an error of this function, not an event of a
+    // stream nobody listens to yet (it ended the whole server, #1187).
+    const out = (await inFolder(opts.dir, () => fsp.open(part, 'w', 0o600))).createWriteStream();
+    let writeError: unknown = null;
+    out.once('error', (err) => (writeError = err));
+    const written = cipher ? pipeline(tarStream, cipher, out) : pipeline(tarStream, out);
+    // Awaited at the end; when it fails before (full disk), the tar writer notices and reports it.
+    written.catch(() => undefined);
     const tar = new TarWriter(tarStream);
     const checksums: Record<string, string> = {};
     const missing: string[] = [];
@@ -291,13 +363,16 @@ export async function createBackup(
       tarStream.end();
       await written;
     } catch (err) {
+      const full = writeError;
       tarStream.destroy(err as Error);
       await written.catch(() => undefined);
-      throw err;
+      throw full ? folderError(opts.dir, full) : err;
     }
     // Complete and on disk before it gets its real name.
-    await fsyncFile(part);
-    await fsp.rename(part, target);
+    await inFolder(opts.dir, async () => {
+      await fsyncFile(part);
+      await fsp.rename(part, target);
+    });
     const dirHandle = await fsp.open(opts.dir, 'r').catch(() => null);
     await dirHandle?.sync().catch(() => undefined);
     await dirHandle?.close();
@@ -320,11 +395,14 @@ export async function createBackup(
       ms: Date.now() - started,
     };
   } catch (err) {
-    await fsp.rm(part, { force: true });
+    // The error of the backup is the one to report, not that of the cleanup.
+    await fsp.rm(part, { force: true }).catch(() => undefined);
     throw err;
   } finally {
     release?.();
-    await fsp.rm(work, { recursive: true, force: true });
+    await fsp
+      .rm(work, { recursive: true, force: true })
+      .catch((err: unknown) => log.warn(`Could not remove ${work}: ${err instanceof Error ? err.message : String(err)}`));
   }
 }
 
@@ -487,10 +565,6 @@ export async function pruneBackups(dir: string, keep: Retention, flawed?: Readon
     await fsp.rm(path.join(dir, b.name), { force: true });
     removed.push(b.name);
   }
-  for (const name of await fsp.readdir(dir).catch(() => [] as string[])) {
-    if (!/^\.paperless-ai-backup-.*\.part$/.test(name)) continue;
-    const st = await fsp.stat(path.join(dir, name)).catch(() => null);
-    if (st && Date.now() - st.mtimeMs > 24 * 3_600_000) await fsp.rm(path.join(dir, name), { force: true });
-  }
+  await removeParts(dir, DAY);
   return removed;
 }

@@ -1,6 +1,6 @@
 {
   "name": "paperless-ai",
-  "version": "4.13.1",
+  "version": "4.13.2",
   "description": "AI-powered document classification, tagging and RAG chat for Paperless-ngx",
   "type": "module",
   "bin": {
@@ -60,7 +60,7 @@
     "html-to-text": "^10.0.1",
     "imapflow": "^2.10.2",
     "jose": "^6.2.12",
-    "mailparser": "^3.14.2",
+    "mailparser": "^3.15.11",
     "nodemailer": "^10.3.1",
     "openid-client": "^6.8.9",
     "pdf-lib": "^1.17.1",
@@ -109,5 +109,10 @@
     "vite": "^8.3.7",
     "vitest": "^5.0.3",
     "wouter": "^3.13.0"
+  },
+  "overrides": {
+    "htmlparser2": {
+      "domutils": "^4.1.2"
+    }
   }
 }

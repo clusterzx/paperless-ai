@@ -4,7 +4,13 @@
 
 ## Search syntax (Documents)
 
-Words search title and text. Add filters as `key:value`; a `-` in front leaves out (`-tag:erledigt`, `-werbung`), quotes keep words together (`title:"Strom 2024"`). Parts of names are enough. The search box completes keys and names, has a help panel (**?**), and shows below it what was understood – or that a name does not exist (“No tag …”).
+Words search title and text; every word must be there. Add filters as `key:value`; a `-` in front leaves out (`-tag:erledigt`, `-werbung`). The search box completes keys and names, has a help panel (**?**), and shows below it what was understood, or that a name does not exist ("No tag ...").
+
+With the built-in archive:
+
+- The beginning of a word is enough for the last word (`rec` finds "Rechnung", `20` finds "2024") and for words of four letters or more. Their endings do not count: `rechnungen` finds "Rechnung", `miller` also "million". The end of a word alone is not found: `rechnung` does not find "Stromrechnung".
+- **Quotes** find exactly these words next to each other: `"Example Ltd"`, `title:"Strom 2024"`, and `-"Example Ltd"` leaves out only documents with both words together. A single word in quotes is searched exactly as typed.
+- Names with single letters such as `A&B` or `E.ON` stay together.
 
 ```
 rechnung tag:steuer -tag:erledigt from:adac type:vertrag title:"Strom 2024" created:2024-03 asn:17

@@ -27,32 +27,55 @@ const scopeOf = (libraryId: number): AccessScope => ({
 });
 
 describe('full text ranking of frequent terms', () => {
-  it('ranks only the newest candidates, but falls back when filters leave too few', async () => {
+  it('ranks only the newest candidates, and lists the others after them', async () => {
     const main = local().ensureDefaultLibrary();
     const other = h.ctx.repos.libraries.create('Other', null, {});
     // The older documents belong to "Other"; the newest ones (largest ids) to the main library.
     const old = [await add(other, ['Rechnung Wasser']), await add(other, ['Rechnung Gas'])];
-    for (let i = 0; i < 6; i++) await add(main, [`Rechnung Strom ${i}`]);
+    const newer: number[] = [];
+    for (let i = 0; i < 6; i++) newer.push(await add(main, [`Rechnung Strom ${i}`]));
     local().rankCandidates = 3;
 
-    const all = await local().queryDocuments(SYSTEM_SCOPE, { filter: { query: 'Rechnung' }, sort: 'relevance', limit: 2 });
-    expect(all.results).toHaveLength(2);
-    expect(all.nextCursor).toBeTruthy();
+    // Every match is on some page, none of them twice (#1185: the list ended after the candidates).
+    for (const limit of [1, 2, 3, 4, 5, 20]) {
+      const seen: number[] = [];
+      let cursor: string | null = null;
+      do {
+        const page = await local().queryDocuments(SYSTEM_SCOPE, { filter: { query: 'Rechnung' }, limit, cursor, withCount: true });
+        expect(page.count).toBe(8);
+        seen.push(...page.results.map((d) => d.id));
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect(seen, `pages of ${limit}`).toHaveLength(8);
+      expect(new Set(seen).size).toBe(8);
+      expect(seen.slice(0, 3).sort()).toEqual(newer.slice(-3).sort());
+      expect(seen.slice(3)).toEqual([...newer.slice(0, 3).reverse(), ...old.reverse()]);
+      old.reverse();
+      // The same with page numbers (pickers, the API of Paperless-ngx).
+      const byPage: number[] = [];
+      for (let page = 1; page <= Math.ceil(8 / limit); page++)
+        byPage.push(...(await local().queryDocuments(SYSTEM_SCOPE, { filter: { query: 'Rechnung' }, limit, page })).results.map((d) => d.id));
+      expect(byPage, `page numbers of ${limit}`).toEqual(seen);
+    }
 
-    // All pages use the ranking chosen on the first one: no document twice.
-    const seen: number[] = [];
-    let cursor: string | null = null;
-    do {
-      const page = await local().queryDocuments(SYSTEM_SCOPE, { filter: { query: 'Rechnung' }, sort: 'relevance', limit: 2, cursor });
-      seen.push(...page.results.map((d) => d.id));
-      cursor = page.nextCursor;
-    } while (cursor);
-    expect(new Set(seen).size).toBe(seen.length);
-    expect(seen).toHaveLength(3);
-
-    // None of the newest three matches is in "Other": the unbounded ranking still finds them.
+    // None of the newest three matches is in "Other".
     const member = await local().queryDocuments(scopeOf(other), { filter: { query: 'Rechnung' }, sort: 'relevance', limit: 10 });
     expect(member.results.map((d) => d.id).sort()).toEqual(old.sort());
+  });
+
+  it('lists every match of a filter, however many documents match without it (#1185)', async () => {
+    const main = local().ensureDefaultLibrary();
+    const wanted = [await add(main, ['Rechnung'], ['Haus']), await add(main, ['Etwas anderes, dann die Rechnung'], ['Haus'])];
+    // All of these are better hits.
+    for (let i = 0; i < 6; i++) await add(main, ['Rechnung Rechnung Rechnung']);
+    const tag = (await h.ctx.metadata(main).resolveTag('Haus', false)).id!;
+    for (const candidates of [1, 2, 3, 5000]) {
+      local().rankCandidates = candidates;
+      const res = await local().queryDocuments(SYSTEM_SCOPE, { filter: { query: 'Rechnung', tagsAll: [tag] }, withCount: true });
+      expect(res.count).toBe(2);
+      expect(res.results.map((d) => d.id).sort()).toEqual(wanted);
+      expect(res.nextCursor).toBeNull();
+    }
   });
 });
 

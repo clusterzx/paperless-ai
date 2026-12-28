@@ -38,8 +38,9 @@ import {
   type MetadataUpdate,
 } from '../backend/types.js';
 import { cleanName, normalizeName } from '../backend/metadata.js';
-import { buildFtsQuery, queryTerms, stem } from '../rag/text.js';
+import { ftsHighlight, ftsMatch } from './ftsQuery.js';
 import { BlobStore } from './blobs.js';
+import { resetFts } from './schema.js';
 import { displayValue, fromColumns, parseOptions, toColumns, type FieldColumns } from './fields.js';
 import { customFieldSql } from './customFieldSql.js';
 import { selectOptionObjects } from '../paperless/selectOptions.js';
@@ -150,7 +151,7 @@ export class LocalBackend implements DocumentBackend {
   readonly office: OfficeService;
   /** Heavy reads (lists, full text, counts, facets) in worker threads. */
   readonly reader: ReadPool;
-  /** Above this many full text matches only the newest are ranked by bm25 (see queryDocuments). */
+  /** Of more full text matches than this only the newest are ranked by bm25, the others follow (see queryDocuments). */
   rankCandidates = 5000;
   private readonly sources = new Map<number, LibraryMetadataSource>();
 
@@ -236,6 +237,18 @@ export class LocalBackend implements DocumentBackend {
       log.info(`Full text index rebuilt: ${done} documents in ${((Date.now() - started) / 1000).toFixed(1)} s`);
     }
     return done;
+  }
+
+  /** A damaged full text index: empty it and fill it again from the documents. False when that is not possible. */
+  async repairFts(): Promise<boolean> {
+    try {
+      resetFts(this.db);
+      await this.rebuildFts();
+      return true;
+    } catch (err) {
+      log.error(`The full text index could not be repaired: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
   }
 
   private readonly onConfig = (next: AppConfig) => {
@@ -564,35 +577,31 @@ export class LocalBackend implements DocumentBackend {
       conds.push(c.sql);
       params.push(...c.params);
     }
-    const match = f.query ? ftsMatch(f.query) : null;
-    if (f.query && !match) conds.push('0');
+    const words = [f.query, f.partQuery].filter(Boolean).join(' ');
+    const match = words ? ftsMatch(words) : null;
+    if (words && !match) conds.push('0');
     if (match) {
       conds.push('d.id IN (SELECT rowid FROM lib_fts WHERE lib_fts MATCH ?)');
       params.push(match);
     }
     // Search syntax: words in one column (all of them), words that leave documents out (any of them).
-    const fts = (q: string | undefined, col: 'title' | 'body' | null, mode: 'all' | 'any') => {
-      const m = q ? ftsMatch(q) : null;
-      if (!m) return q ? '' : null;
-      const parts = m.split(' AND ').map((t) => (col ? `${col} : ${t}` : t));
-      return parts.join(mode === 'all' ? ' AND ' : ' OR ');
-    };
-    for (const [q, col] of [
+    for (const [q, column] of [
       [f.titleQuery, 'title'],
       [f.contentQuery, 'body'],
     ] as const) {
-      const m = fts(q, col, 'all');
-      if (m === '') conds.push('0');
-      else if (m) {
+      if (!q) continue;
+      const m = ftsMatch(q, { column });
+      if (!m) conds.push('0');
+      else {
         conds.push('d.id IN (SELECT rowid FROM lib_fts WHERE lib_fts MATCH ?)');
         params.push(m);
       }
     }
-    for (const [q, col] of [
-      [f.notQuery, null],
+    for (const [q, column] of [
+      [f.notQuery, undefined],
       [f.notTitle, 'title'],
     ] as const) {
-      const m = fts(q, col, 'any');
+      const m = q ? ftsMatch(q, { column, any: true }) : null;
       if (m) {
         conds.push('d.id NOT IN (SELECT rowid FROM lib_fts WHERE lib_fts MATCH ?)');
         params.push(m);
@@ -644,43 +653,46 @@ export class LocalBackend implements DocumentBackend {
     let nextCursor: string | null = null;
     if (relevance) {
       const match = ftsMatch(q.filter.query!);
-      // The full text condition is the ranked join itself.
+      // The full text condition is the outer loop itself. CROSS JOIN keeps it there: looked up from
+      // the documents instead, the whole search would run again for each of them.
       const rest = this.whereOf(scope, { ...q.filter, query: undefined });
-      // Cursor of relevance pages: `o:<offset>:<bound>` – the bound chosen on the first page.
-      const [, cursorOffset, cursorBound] = q.cursor?.startsWith('o:') ? q.cursor.split(':') : [];
-      const offset = cursorOffset !== undefined ? Number(cursorOffset) || 0 : ((q.page ?? 1) - 1) * limit;
-      const ranked = (bound: number, from: number) =>
-        this.reader.all<DocRow>(
-          `SELECT d.* FROM lib_documents d
-           JOIN (SELECT rowid, bm25(lib_fts, 3.0, 1.0, 2.0) AS rank FROM lib_fts WHERE lib_fts MATCH ? AND rowid >= ? ORDER BY rank LIMIT 1000) r ON r.rowid = d.id
-           WHERE ${rest.sql} ORDER BY r.rank, d.id LIMIT ? OFFSET ?`,
-          [match, bound, ...rest.params, limit + 1, from],
-        );
+      const from = `FROM lib_fts CROSS JOIN lib_documents d ON d.id = lib_fts.rowid WHERE lib_fts MATCH ? AND ${rest.sql}`;
       // Rank only the best candidates: bm25 over a stop-word-like term that matches most of the
-      // archive costs ~0.7 µs per match. Above `rankCandidates` matches only the newest ones are
-      // ranked – unless the other conditions leave less than a page of them, then all are. The
-      // choice depends on the first page only, so all pages of a search use the same ranking.
-      let bound = 0;
-      if (cursorBound !== undefined) bound = Number(cursorBound) || 0;
-      else if (match)
-        bound =
-          (
-            await this.reader.get<{ rowid: number }>(
-              'SELECT rowid FROM lib_fts WHERE lib_fts MATCH ? ORDER BY rowid DESC LIMIT 1 OFFSET ?',
-              [match, this.rankCandidates - 1],
-            )
-          )?.rowid ?? 0;
-      rows = match ? await ranked(bound, offset) : [];
-      if (match && cursorBound === undefined && bound > 0 && rows.length <= limit) {
-        const first = offset === 0 ? rows : await ranked(bound, 0);
-        if (first.length <= limit) {
-          bound = 0;
-          rows = await ranked(0, offset);
-        }
+      // archive costs ~0.7 µs per match. Above `rankCandidates` matches (of the search and all its
+      // filters, #1185) the newest ones are ranked, the others follow after them, newest first.
+      const ranked = (bound: number, offset: number, n: number) =>
+        this.reader.all<DocRow>(
+          `SELECT d.* ${from} AND lib_fts.rowid >= ? ORDER BY bm25(lib_fts, 3.0, 1.0, 2.0), d.id LIMIT ? OFFSET ?`,
+          [match, ...rest.params, bound, n, offset],
+        );
+      const older = (bound: number, offset: number, n: number) =>
+        this.reader.all<DocRow>(
+          `SELECT d.* ${from} AND lib_fts.rowid < ? ORDER BY lib_fts.rowid DESC LIMIT ? OFFSET ?`,
+          [match, ...rest.params, bound, n, offset],
+        );
+      // Cursor of relevance pages: `o:<offset>:<bound>`, `a:<offset>:<bound>` among those after the
+      // ranked ones. The bound is chosen on the first page: all pages use the same ranking.
+      const [phase, cursorOffset, cursorBound] = /^[oa]:/.test(q.cursor ?? '') ? q.cursor!.split(':') : [];
+      let offset = phase ? Number(cursorOffset) || 0 : ((q.page ?? 1) - 1) * limit;
+      const bound = !match
+        ? 0
+        : phase
+          ? Number(cursorBound) || 0
+          : ((
+              await this.reader.get<{ id: number }>(
+                `SELECT d.id ${from} ORDER BY lib_fts.rowid DESC LIMIT 1 OFFSET ?`,
+                [match, ...rest.params, this.rankCandidates - 1],
+              )
+            )?.id ?? 0);
+      rows = match && phase !== 'a' ? await ranked(bound, offset, limit + 1) : [];
+      const best = rows.length;
+      if (match && bound > 0 && best <= limit) {
+        if (phase !== 'a') offset = Math.max(0, offset - this.rankCandidates);
+        rows = [...rows, ...(await older(bound, offset, limit + 1 - best))];
       }
       if (rows.length > limit) {
         rows = rows.slice(0, limit);
-        nextCursor = `o:${offset + limit}:${bound}`;
+        nextCursor = best > limit ? `o:${offset + limit}:${bound}` : `a:${offset + limit - best}:${bound}`;
       }
     } else {
       const key = SORT_KEYS[sort === 'relevance' ? '-created' : sort];
@@ -720,26 +732,18 @@ export class LocalBackend implements DocumentBackend {
 
   /** Short passages around the first match, with <mark> highlights (the FTS table keeps no text). */
   private snippets(ids: number[], query: string): Record<number, string> {
-    const terms = queryTerms(query).map((t) => stem(t).toLowerCase());
-    if (!terms.length) return {};
+    const words = ftsHighlight(query);
+    if (!words) return {};
     const out: Record<number, string> = {};
     for (const [id, text] of this.contentOf(ids)) {
-      const lower = text.toLowerCase();
-      let pos = -1;
-      for (const t of terms) {
-        const p = lower.indexOf(t);
-        if (p >= 0 && (pos < 0 || p < pos)) pos = p;
-      }
+      const pos = text.search(words);
       if (pos < 0) continue;
       const start = Math.max(0, pos - 60);
       let snippet = text
         .slice(start, start + 200)
         .replace(/\s+/g, ' ')
         .trim();
-      const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      snippet = snippet
-        .replace(/<|>/g, ' ')
-        .replace(new RegExp(`(${terms.map(esc).join('|')})[\\p{L}\\p{N}]*`, 'giu'), '<mark>$&</mark>');
+      snippet = snippet.replace(/<|>/g, ' ').replace(words, '<mark>$&</mark>');
       out[id] = `${start > 0 ? '…' : ''}${snippet}${start + 200 < text.length ? '…' : ''}`;
     }
     return out;
@@ -1154,6 +1158,7 @@ export class LocalBackend implements DocumentBackend {
   }
 
   purgeRow(row: DocRow, origin: ChangeOrigin): void {
+    const versions = this.lastVersion(row);
     this.db.transaction(() => {
       this.db.prepare('DELETE FROM lib_fts WHERE rowid = ?').run(row.id);
       this.db.prepare('DELETE FROM lib_documents WHERE id = ?').run(row.id);
@@ -1167,7 +1172,13 @@ export class LocalBackend implements DocumentBackend {
         this.db.prepare(sql).run(row.id);
       this.logEvent(row, 'purged', origin);
     })();
-    void this.blobs.removeThumbs(row.id);
+    this.blobs.removeThumbs(row.id, versions);
+  }
+
+  /** The highest version number a document has (or its current one). */
+  lastVersion(doc: { id: number; current_version: number }): number {
+    const { v } = this.db.prepare('SELECT MAX(version) AS v FROM lib_document_files WHERE document_id = ?').get(doc.id) as { v: number | null };
+    return Math.max(v ?? 1, doc.current_version);
   }
 
   // ---------------------------------------------------------------- files
@@ -1260,6 +1271,7 @@ export class LocalBackend implements DocumentBackend {
         .run(id, version, blob.sha256, filename, blob.size, pages ?? row.page_count ?? null, Date.now());
       this.logEvent(row, 'updated', origin, { archive_file: [before?.original_filename ?? null, filename] });
     })();
+    this.blobs.recorded(blob.sha256);
     return blob.sha256;
   }
 
@@ -1320,8 +1332,8 @@ export class LocalBackend implements DocumentBackend {
 
   async thumbnail(scope: AccessScope, id: number): Promise<FileData> {
     const row = this.readableRow(scope, id);
-    const cached = this.blobs.thumbPath(id, row.current_version);
-    if (fs.existsSync(cached)) return { data: fs.readFileSync(cached), contentType: 'image/webp' };
+    const cached = this.blobs.readThumb(id, row.current_version);
+    if (cached) return { data: cached, contentType: 'image/webp' };
     const file = this.fileRow(id, row.current_version, 'original');
     if (file) {
       const archive = this.fileRow(id, row.current_version, 'archive');
@@ -1333,7 +1345,7 @@ export class LocalBackend implements DocumentBackend {
         text: kind === 'text' || kind === 'html' || kind === 'mail' ? this.versionTextOf(id, row.current_version) : '',
       });
       if (thumb) {
-        fs.writeFileSync(cached, thumb);
+        this.blobs.writeThumb(id, row.current_version, thumb);
         return { data: thumb, contentType: 'image/webp' };
       }
     }
@@ -1420,6 +1432,8 @@ export class LocalBackend implements DocumentBackend {
       this.db.prepare('DELETE FROM lib_document_text WHERE document_id = ? AND version = ?').run(row.id, version);
       this.logEvent(row, 'version_deleted', origin, { version: [version, null] });
     })();
+    // Its number may be used again: no thumbnail of the deleted file may be shown then.
+    fs.rmSync(this.blobs.thumbPath(row.id, version), { force: true });
   }
 
   /** Text of a version (diffs between versions). */
@@ -1968,13 +1982,6 @@ function decodeCursor(cursor: string): { s: string; v: string; id: number } | nu
   } catch {
     return null;
   }
-}
-
-/** FTS MATCH expression: all terms must match (prefix search for longer words). */
-export function ftsMatch(query: string): string | null {
-  const terms = queryTerms(query);
-  const q = buildFtsQuery(terms.length ? terms : query.toLowerCase().split(/\s+/).filter(Boolean));
-  return q ? q.split(' OR ').join(' AND ') : null;
 }
 
 /** No condition except (perhaps) the libraries – the counters answer it. */

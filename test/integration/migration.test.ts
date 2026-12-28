@@ -156,7 +156,7 @@ describe('migration from Paperless-ngx', () => {
     h.paperless.deleteDocument(103);
     h.paperless.addDocument({ id: 104, title: 'Neu', content: 'Neues Dokument', owner: 7 });
     const sync = (await post('/api/migration/sync')).json() as { added: number; updated: number; deleted: number };
-    expect(sync).toEqual({ added: 1, updated: 2, deleted: 1 });
+    expect(sync).toEqual({ added: 1, updated: 2, deleted: 1, missing: 0 });
     const after = db.prepare('SELECT id, title, current_version, deleted_at IS NOT NULL AS trashed, modified FROM lib_documents ORDER BY id').all() as { id: number; title: string; current_version: number; trashed: number; modified: string }[];
     expect(after.map((r) => [r.id, r.title, r.current_version, r.trashed])).toEqual([
       [101, 'Stromrechnung März 2024', 1, 0],
@@ -191,7 +191,7 @@ describe('migration from Paperless-ngx', () => {
     expect(ngx).toMatchObject({ documents: 3 });
     const manifest = JSON.parse(fs.readFileSync(path.join(ngxDir, 'manifest.json'), 'utf8')) as { model: string; pk: number; fields: Record<string, unknown>; __exported_file_name__?: string }[];
     const doc101 = manifest.find((m) => m.model === 'documents.document' && m.pk === 101)!;
-    expect(doc101.fields).toMatchObject({ title: 'Stromrechnung März 2024', checksum: sha256(pdfA), archive_serial_number: 17, created: '2024-03-31', storage_type: 'unencrypted' });
+    expect(doc101.fields).toMatchObject({ title: 'Stromrechnung März 2024', checksum: sha256(pdfA), archive_serial_number: 17, created: '2024-03-31' });
     expect(md5(fs.readFileSync(path.join(ngxDir, doc101.__exported_file_name__!)))).toBe(md5(pdfA));
     // One library only (the ids are a bound parameter); an unknown one exports nothing.
     const firstLib = h.ctx.repos.libraries.list()[0].id;

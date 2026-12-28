@@ -31,6 +31,9 @@ de het een en van ik je hij zij wij jullie zij is zijn was op aan met voor`
     .filter(Boolean),
 );
 
+/** Words like "the" and "der", which nearly every document has. */
+export const isStopWord = (word: string): boolean => STOPWORDS.has(word);
+
 export function tokenize(text: string): string[] {
   return (text.toLowerCase().normalize('NFC').match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []).map(trimTrailingMarks);
 }

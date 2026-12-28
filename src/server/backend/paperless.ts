@@ -34,6 +34,7 @@ import {
   type MetadataUpdate,
 } from './types.js';
 import fs from 'node:fs/promises';
+import { splitWords } from '../../shared/searchSyntax.js';
 
 const CAPABILITIES: BackendCapabilities = Object.freeze({
   upload: 'forward',
@@ -352,10 +353,15 @@ export class PaperlessBackend implements DocumentBackend {
       q.checksum__iexact = f.sha256;
     }
     // Words to leave out: Paperless-ngx's full text search understands NOT (next to other words).
-    const exclude = (f.notQuery ?? '').split(/\s+/).filter(Boolean);
-    if (f.query?.trim()) q.query = [f.query.trim(), ...exclude.map((w) => `NOT ${w.replace(/["()]/g, '')}`)].join(' ');
-    if (f.titleQuery) q.title__icontains = f.titleQuery;
-    if (f.contentQuery) q.content__icontains = f.contentQuery;
+    const exclude = splitWords(f.notQuery ?? '').map((w) => {
+      const plain = w.value.replace(/["()]/g, '').trim();
+      return w.quoted ? `"${plain}"` : plain;
+    });
+    if (f.query?.trim()) q.query = [f.query.trim(), ...exclude.filter((w) => /[^"]/.test(w)).map((w) => `NOT ${w}`)].join(' ');
+    if (f.partQuery?.trim()) q[v >= 10 ? 'text' : 'title_content'] = f.partQuery.trim();
+    // "Contains" there: the words stay together with or without quotes, which are not part of the text.
+    if (f.titleQuery) q.title__icontains = f.titleQuery.replace(/"/g, '');
+    if (f.contentQuery) q.content__icontains = f.contentQuery.replace(/"/g, '');
     if (f.correspondentsNone?.length) q.correspondent__id__none = list(f.correspondentsNone);
     if (f.documentTypesNone?.length) q.document_type__id__none = list(f.documentTypesNone);
     if (f.asn !== undefined) q.archive_serial_number = f.asn;

@@ -57,13 +57,30 @@ export class ReadPool {
     }
   }
 
-  /** A pool for the database file of `db` (none for in-memory databases or with PAPERLESS_AI_READERS=0). */
-  static for(db: Db): ReadPool {
+  /**
+   * A pool for the database file of `db` (none for in-memory databases or with PAPERLESS_AI_READERS=0).
+   * `threads`: at most this many, e.g. one of its own for a check that takes seconds.
+   */
+  static for(db: Db, threads = 4): ReadPool {
     const file = db.memory || db.name === ':memory:' ? null : db.name;
     const configured = process.env.PAPERLESS_AI_READERS;
     const inTests = Boolean(process.env.VITEST) && configured === undefined;
     const size = configured !== undefined ? Number(configured) : Math.min(4, Math.max(1, os.availableParallelism() - 1));
-    return new ReadPool(db, inTests || !Number.isFinite(size) || size <= 0 ? null : file, inTests ? 0 : size);
+    return new ReadPool(db, inTests || !Number.isFinite(size) || size <= 0 ? null : file, inTests ? 0 : Math.min(size, threads));
+  }
+
+  /** Null when SQLite finds no damage in the file of `db`, else what it says. Takes seconds for a large archive: off the main thread. */
+  static async quickCheck(db: Db): Promise<string | null> {
+    const pool = ReadPool.for(db, 1);
+    try {
+      const row = await pool.get<{ quick_check: string | null }>('SELECT quick_check FROM pragma_quick_check LIMIT 1');
+      if (row?.quick_check === 'ok') return null;
+      return row?.quick_check?.replace(/\s+/g, ' ').trim() || 'integrity check failed';
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    } finally {
+      await pool.close();
+    }
   }
 
   get threads(): number {

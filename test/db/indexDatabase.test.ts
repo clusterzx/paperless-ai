@@ -16,6 +16,31 @@ afterEach(() => {
 const hasTable = (db: ReturnType<typeof openDatabase>, name: string) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(name));
 
 describe('index.db', () => {
+  it.each([
+    ['its beginning', (b: Buffer) => b.fill(0x41, 0, 100)],
+    ['everything after the first page', (b: Buffer) => b.fill(0x41, 4096)],
+    ['its end is missing', (b: Buffer) => b.subarray(0, 5000)],
+  ])('starts with an empty index when the file is damaged: %s', (_name, damage) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pai-index-'));
+    dirs.push(dir);
+    const file = path.join(dir, 'index.db');
+    const first = openIndexDatabase(file);
+    first.prepare("INSERT INTO rag_documents (id, content_hash, title, indexed_at) VALUES (1, 'h', ?, 1)").run('x'.repeat(20_000));
+    first.close();
+    const broken = damage(fs.readFileSync(file));
+    fs.writeFileSync(file, broken);
+
+    const db = openIndexDatabase(file);
+    expect(new RagStore(db).stats()).toEqual({ documents: 0, chunks: 0, embedded: 0 });
+    db.prepare("INSERT INTO rag_documents (id, content_hash, indexed_at) VALUES (2, 'h', 1)").run();
+    db.close();
+    expect(fs.readFileSync(`${file}.damaged`).equals(broken)).toBe(true);
+    // The next start finds an intact one.
+    const again = openIndexDatabase(file);
+    expect(new RagStore(again).stats().documents).toBe(1);
+    again.close();
+  });
+
   it('moves the search index out of the core database, converting embeddings to int8', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pai-index-'));
     dirs.push(dir);

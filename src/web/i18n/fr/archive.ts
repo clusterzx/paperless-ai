@@ -120,6 +120,11 @@ const fr: Record<string, string> = {
     'Calculées comme le fait le Paperless-ngx de destination : sa vérification d’intégrité les compare aux fichiers.',
   'SHA-256 (current Paperless-ngx)': 'SHA-256 (Paperless-ngx actuel)',
   'MD5 (older Paperless-ngx)': 'MD5 (ancien Paperless-ngx)',
+  '{n} file(s) of the archive are missing or damaged': '{n} fichier(s) de l’archive manquent ou sont endommagés',
+  'A missing file cannot be exported, a damaged one was exported as it is. Take these files from a backup or upload them again.':
+    'Un fichier manquant ne peut pas être exporté, un fichier endommagé a été exporté tel quel. Reprenez ces fichiers d’une sauvegarde ou envoyez-les à nouveau.',
+  'file missing': 'fichier manquant',
+  'file damaged': 'fichier endommagé',
   'Export now': 'Exporter maintenant',
   'Migration from Paperless-ngx': 'Migration depuis Paperless-ngx',
   '{documents} document(s), {files} file(s), {size} in {directory}':
@@ -372,6 +377,12 @@ const fr: Record<string, string> = {
   'All imported documents and files are removed from the built-in archive. Paperless-ngx is not affected.':
     'Tous les documents et fichiers importés sont retirés de l’archive intégrée. Paperless-ngx n’est pas touché.',
   'Discard the import?': 'Abandonner l’import ?',
+  'The import stopped before its end': 'L’importation s’est arrêtée avant la fin',
+  '{n} documents are not in Paperless-ngx any more. That many are hardly deletions: they stay here.':
+    '{n} documents ne sont plus dans Paperless-ngx. Il ne s’agit sans doute pas de suppressions : ils restent ici.',
+  '{n} document(s) could not be imported and will be missing here. They stay in Paperless-ngx.':
+    '{n} document(s) n’ont pas pu être importés et manqueront ici. Ils restent dans Paperless-ngx.',
+  'Switch without them': 'Basculer sans eux',
   'Import discarded': 'Import abandonné',
   '4. Switch': '4. Basculer',
   'Processing pauses, a last sync runs, then Paperless-AI uses the built-in archive.':

@@ -2,6 +2,8 @@
  * Schema of the built-in archive (docs/standalone/data-model.md). Created complete in one
  * migration: libraries, file versions and the change log are there from the start.
  */
+import type { Database } from 'better-sqlite3';
+
 /**
  * Full text of the documents. Prefix indexes for 3 and 4 characters: queries end in `*` from four
  * letters on (rag/text.ts), and a 4-letter prefix without its own index merges the posting lists
@@ -13,6 +15,15 @@ export const LIB_FTS = `CREATE VIRTUAL TABLE lib_fts USING fts5(
   tokenize = 'unicode61 remove_diacritics 2',
   prefix = '3 4'
 )`;
+
+/** Empty the full text index (damaged, or of an older form); the archive fills it again (LocalBackend.rebuildFts). */
+export function resetFts(db: Database): void {
+  db.transaction(() => {
+    db.exec(`DROP TABLE lib_fts; ${LIB_FTS};`);
+    if (db.prepare('SELECT 1 FROM lib_documents LIMIT 1').get())
+      db.prepare("INSERT OR REPLACE INTO kv (key, value) VALUES ('archive.fts_rebuild', 'true')").run();
+  })();
+}
 
 export const ARCHIVE_SCHEMA = `
 CREATE TABLE blobs (

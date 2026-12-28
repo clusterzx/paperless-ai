@@ -615,6 +615,7 @@ function DryRunModal({
         <div className="min-w-0 space-y-3">
           <p className="text-xs text-muted">
             {t('Nothing is changed. AI questions are really asked (and cached for this version of the document).')}{' '}
+            {t('An analysis is really made, and what it would change is shown.')}{' '}
             {t('Code runs and HTTP requests that only read (GET, HEAD) are sent.')}
           </p>
           {admin && sends && (
@@ -636,7 +637,7 @@ function DryRunModal({
                 tone={result.matched ? 'success' : 'info'}
                 title={result.matched ? t('The workflow applies') : t('The workflow does not apply')}
               >
-                {result.tokens ? t('{n} tokens for AI questions.', { n: result.tokens }) : undefined}
+                {result.tokens ? t('{n} tokens used by the AI.', { n: result.tokens }) : undefined}
               </Alert>
               <StepList steps={result.steps} />
               {result.changes.length > 0 && (
@@ -651,6 +652,9 @@ function DryRunModal({
                     ))}
                   </ul>
                 </div>
+              )}
+              {result.matched && !result.changes.length && !result.steps.some((s) => s.status === 'failed') && (
+                <p className="text-sm text-muted">{t('No field of the document would change.')}</p>
               )}
               {result.outputs && Object.keys(result.outputs).length > 0 && (
                 <details>

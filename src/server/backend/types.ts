@@ -114,6 +114,8 @@ export interface DocumentFilter {
   /** Built-in archive: a checked `custom_field_query` of the Paperless-ngx compatible API. */
   customFieldQuery?: CustomFieldCondition;
   /** Search syntax (title:, text:, -word, -tag: …): words in the title / in the text. */
+  /** Parts of words are enough, for a list that is narrowed down while typing (Paperless-ngx; the built-in archive always does). */
+  partQuery?: string;
   titleQuery?: string;
   contentQuery?: string;
   /** Documents with any of these words are left out (anywhere / in the title). */
@@ -285,6 +287,8 @@ export interface IngestResult {
   /** Paperless-ngx consumption task (forwarded uploads). */
   taskId?: string;
   reason?: string;
+  /** failed: not because of the file (a full disk, a stop of the server) - it works once that is over. */
+  temporary?: boolean;
 }
 
 /** Lists and creation of tags, correspondents, document types and custom fields (one namespace). */
