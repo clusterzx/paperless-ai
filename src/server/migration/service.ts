@@ -512,10 +512,12 @@ export class MigrationService {
   }
 
   resume(): MigrationStatus {
-    if (!this.loop && this.stored().state !== 'cutover') {
+    const switched = this.stored().state === 'cutover';
+    // After the switch only for documents that were not imported before it (possible up to 4.13.1).
+    if (!this.loop && (!switched || this.open())) {
       // "Continue" is also the way to retry documents that failed three times (e.g. after an update).
       this.ctx.db.prepare("UPDATE migration_items SET attempts = 0 WHERE status = 'failed'").run();
-      this.save({ state: 'importing' });
+      if (!switched) this.save({ state: 'importing' });
       this.run();
     }
     return this.status();

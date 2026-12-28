@@ -197,3 +197,24 @@ describe('the move from Paperless-ngx, interrupted', () => {
     expect(shas.filter((r) => !local.blobs.has(r.s))).toEqual([]);
   });
 });
+
+describe('a switch by 4.13.1 before all documents were imported', () => {
+  it.each(['resume', 'sync'])('brings in the others with "%s" and keeps what was changed since', async (how) => {
+    await seed();
+    await post('/api/migration/start', { strategy, options });
+    await stopped();
+    h.ctx.db.exec(`DELETE FROM lib_documents WHERE id > 4;
+      UPDATE migration_items SET status = 'pending', attempts = 0, imported_modified = NULL WHERE ngx_id > 4`);
+    const { kv } = h.ctx.repos;
+    kv.set('migration.paperless', { ...kv.get<object>('migration.paperless'), state: 'cutover', cutoverAt: Date.now() });
+    h.ctx.config.update({ archive: { mode: 'builtin' } });
+    h.ctx.db.prepare("UPDATE lib_documents SET title = 'Changed here' WHERE id = 1").run();
+    expect(documents()).toBe(4);
+
+    expect((await post(`/api/migration/${how}`)).statusCode).toBe(200);
+    expect(await stopped()).toMatchObject({ state: 'cutover', mode: 'builtin', counts: { pending: 0, imported: COUNT } });
+    expect(documents()).toBe(COUNT);
+    expect(notes()).toBe(COUNT);
+    expect(count("SELECT COUNT(*) AS c FROM lib_documents WHERE title = 'Changed here'")).toBe(1);
+  });
+});
