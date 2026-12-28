@@ -24,6 +24,11 @@ jobs:
           - paperless: '2.20'
             checksums: md5
     name: Paperless-ngx ${{ matrix.paperless }}
+    services:
+      # Paperless-ngx 2.x wants to reach it at the end of an import.
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
     env:
       ONNXRUNTIME_NODE_INSTALL: skip
     steps:
@@ -38,7 +43,7 @@ jobs:
       - name: Import it with document_importer and check the result
         run: |
           chmod -R a+rwX "$RUNNER_TEMP/export"
-          docker run --rm \
+          docker run --rm --network host \
             -v "$RUNNER_TEMP/export:/export" \
             -v "$PWD/e2e/roundtrip/check.py:/check.py:ro" \
             -e PAPERLESS_SECRET_KEY="$(openssl rand -hex 32)" \

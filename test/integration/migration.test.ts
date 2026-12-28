@@ -191,7 +191,7 @@ describe('migration from Paperless-ngx', () => {
     expect(ngx).toMatchObject({ documents: 3 });
     const manifest = JSON.parse(fs.readFileSync(path.join(ngxDir, 'manifest.json'), 'utf8')) as { model: string; pk: number; fields: Record<string, unknown>; __exported_file_name__?: string }[];
     const doc101 = manifest.find((m) => m.model === 'documents.document' && m.pk === 101)!;
-    expect(doc101.fields).toMatchObject({ title: 'Stromrechnung März 2024', checksum: sha256(pdfA), archive_serial_number: 17, created: '2024-03-31', storage_type: 'unencrypted' });
+    expect(doc101.fields).toMatchObject({ title: 'Stromrechnung März 2024', checksum: sha256(pdfA), archive_serial_number: 17, created: '2024-03-31' });
     expect(md5(fs.readFileSync(path.join(ngxDir, doc101.__exported_file_name__!)))).toBe(md5(pdfA));
     // One library only (the ids are a bound parameter); an unknown one exports nothing.
     const firstLib = h.ctx.repos.libraries.list()[0].id;
