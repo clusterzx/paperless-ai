@@ -24,6 +24,7 @@ import {
   Monitor,
   ChevronLeft,
   ChevronRight,
+  CircleHelp,
   Moon,
   ScanText,
   Search,
@@ -39,6 +40,7 @@ import {
 import type { ProcessingStatus, SavedView } from '@shared/api';
 import { searchFromState } from './documents';
 import { errorMessage, get, post } from '../lib/api';
+import { guideUrl } from '../lib/guide';
 import { cn } from '../lib/format';
 import { lang, LANGUAGES, setLanguage, t } from '../lib/i18n';
 import { hasUnsavedChanges, useInterval, useLocalStorage } from '../lib/hooks';
@@ -256,6 +258,15 @@ function UserMenu({
                   {l.icon} {l.label}
                 </button>
               ))}
+              <a
+                className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-muted transition hover:bg-surface-2 hover:text-fg"
+                href={guideUrl(session?.version)}
+                target="_blank"
+                rel="noreferrer"
+                onClick={close}
+              >
+                <CircleHelp className="size-4" /> {t('Help')}
+              </a>
               <button
                 onClick={() => {
                   close();
@@ -563,9 +574,17 @@ export function Layout({ children }: { children: ReactNode }) {
     }
   }, [toast]);
 
+  // The guides are on GitHub: in the account menu and ⌘K (#1182).
+  const help: NavItem = {
+    href: guideUrl(session?.version),
+    label: t('Help'),
+    icon: <CircleHelp />,
+    external: true,
+    keywords: 'guide documentation docs manual handbook',
+  };
   const pageCommands: Command[] = useMemo(
     () =>
-      [...nav, ...automation, ...administration, ...elsewhere, ...settingsTargets]
+      [...nav, ...automation, ...administration, ...elsewhere, ...settingsTargets, help]
         .filter((n) => !n.hidden)
         .map((n) => ({
           id: `page-${n.href}`,

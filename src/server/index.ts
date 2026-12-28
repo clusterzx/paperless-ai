@@ -16,7 +16,7 @@ import { resetTwoFactorFromEnv } from './twoFactor.js';
 import { createAdminFromEnv, warnOnFailedConnections } from './firstAccount.js';
 import { wireDocumentEvents } from './wiring.js';
 import { WorkflowEngine } from './workflows/engine.js';
-import { applyPendingRestore } from './backup/restore.js';
+import { applyPendingRestore, reportRestore, type StagedRestore } from './backup/restore.js';
 import { onRestartRequest } from './restart.js';
 
 const log = logger.child({ module: 'main' });
@@ -26,12 +26,13 @@ interface Running {
 }
 
 /** Start the services and the web server on `dataDir`; `stop` ends them again (also for a restart). */
-async function boot(dataDir: string, root: string, here: string): Promise<Running> {
+async function boot(dataDir: string, root: string, here: string, restored: StagedRestore | null): Promise<Running> {
   const port = Number(process.env.PAPERLESS_AI_PORT ?? process.env.PORT ?? 3000);
   const host = process.env.PAPERLESS_AI_HOST ?? '0.0.0.0';
 
   const ctx = new AppContext({ dataDir });
   log.info(`Paperless-AI ${ctx.version} starting (data directory: ${dataDir})`);
+  if (restored) reportRestore(ctx, restored);
   resetTwoFactorFromEnv(ctx);
   const fromEnv = await createAdminFromEnv(ctx);
 
@@ -77,8 +78,7 @@ async function main(): Promise<void> {
   const dataDir = path.resolve(process.env.PAPERLESS_AI_DATA_DIR ?? path.join(process.cwd(), 'data'));
 
   // A backup that was checked and unpacked goes in place before the database is opened (#1076).
-  await applyPendingRestore(dataDir);
-  let running = await boot(dataDir, root, here);
+  let running = await boot(dataDir, root, here, await applyPendingRestore(dataDir));
 
   let busy = false;
   onRestartRequest(async () => {
@@ -87,8 +87,7 @@ async function main(): Promise<void> {
     try {
       log.info('Restarting to put the restored backup in place');
       await running.stop();
-      await applyPendingRestore(dataDir);
-      running = await boot(dataDir, root, here);
+      running = await boot(dataDir, root, here, await applyPendingRestore(dataDir));
     } catch (err) {
       logger.fatal({ err }, 'Restart failed - start Paperless-AI again');
       process.exit(1);

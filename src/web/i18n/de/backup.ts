@@ -10,7 +10,14 @@ const de: Record<string, string> = {
   'Last backup': 'Letztes Backup',
   '{date}: {documents} documents, {size}': '{date}: {documents} Dokumente, {size}',
   'none yet': 'noch keins',
-  '{n} files of the archive were missing': '{n} Dateien des Archivs fehlten',
+  '{n} file(s) of the archive are damaged or missing': '{n} Datei(en) des Archivs sind beschädigt oder fehlen',
+  'The last backup holds everything else. Upload the original files again, or take them from an older backup. The last backup without damaged files is kept until then.':
+    'Das letzte Backup enthält alles andere. Lade die Originaldateien erneut hoch oder hole sie aus einem älteren Backup. Bis dahin bleibt das letzte Backup ohne beschädigte Dateien erhalten.',
+  '{n} file(s) are damaged or missing in this backup': '{n} Datei(en) sind in diesem Backup beschädigt oder fehlen',
+  'Everything else is restored. Upload the original files of these documents again, or take them from another backup:':
+    'Alles andere wird wiederhergestellt. Lade die Originaldateien dieser Dokumente erneut hoch oder hole sie aus einem anderen Backup:',
+  'Done.': 'Fertig.',
+  'On to the sign-in': 'Weiter zur Anmeldung',
   'Next backup': 'Nächstes Backup',
   'not scheduled': 'nicht geplant',
   'Backup files': 'Backup-Dateien',
@@ -71,6 +78,7 @@ const de: Record<string, string> = {
     'Starte Paperless-AI neu (z. B. docker restart paperless-ai), um das Backup einzuspielen.',
   'Download {name}': '{name} herunterladen',
   newest: 'neuestes',
+  'last without damaged files': 'letztes ohne beschädigte Dateien',
   daily: 'täglich',
   weekly: 'wöchentlich',
   monthly: 'monatlich',

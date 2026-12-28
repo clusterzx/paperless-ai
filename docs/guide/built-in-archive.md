@@ -10,6 +10,8 @@ What it brings: upload, watch folders, e-mail (IMAP), a WebDAV inbox and sharing
 
 Files are stored content-addressed in `data/library`, or on another disk with `PAPERLESS_AI_STORAGE_DIR`; the database stays in `data/` (keep it on a local disk). *Settings → Archive & connection* shows the storage, runs the maintenance (integrity check, cleanup) and sets the defaults (largest file, days in the trash).
 
+Files the database does not know, e.g. after going back to an older [backup](backup.md#after-a-restore), are not deleted at once: the maintenance puts them into `unknown/<date>` of the storage folder and deletes them 30 days later. If more than half of the files are unknown, they all stay where they are and the log says so. **Give every instance a storage folder of its own**: with one shared by two instances, e.g. a test instance started with the same `PAPERLESS_AI_STORAGE_DIR`, each one regards the files of the other as unknown.
+
 ## Notes
 
 *Notes* on the document page: short remarks with author and time (“paid on 2 April”, “cancellation period 3 months”). Editors of the library add them; the author, owners of the library and administrators delete them. Notes are found by the search, shown in the apps for Paperless-ngx (`/ngx/api/documents/:id/notes/`) and taken over when moving from Paperless-ngx.

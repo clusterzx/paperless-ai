@@ -39,7 +39,7 @@ One file per backup, named `paperless-ai-backup-<date>-<time>.tar` (or `.tar.enc
 - **Backups kept**, per period: *Daily*, *Weekly*, *Monthly* and *Yearly* keep the newest backup of each of the last days, weeks, months and years that have a backup (default 7 / 0 / 0 / 0). A period without a backup, e.g. a week the computer was off, is skipped and does not count, so an older backup stands in for it. One file counts for several periods (the newest backup of a month is also the one of its week and day), and the newest backup always stays. With daily backups, 7 / 4 / 12 / 2 keeps about two years of history in about 20 files. The others are deleted after a successful backup; several backups of one day leave the newest of that day. The list shows why each file stays (*newest*, *daily*, *weekly* …) and the total size, and the settings an estimate of the space from the size of the last backup. Only files named like a backup are ever touched.
 - **Password** (optional): encrypts the backup (AES-256-GCM, key from the password with scrypt). **Without the password a backup cannot be restored**: keep it outside Paperless-AI, e.g. in a password manager. Without a password, anyone who has a backup file can read your documents and the keys of this instance.
 - **Include the search index** (default off): the backup gets larger; after a restore *Ask your archive* works at once instead of embedding the archive again.
-- **Webhook when a backup fails** (optional): a `POST` with `{"event": "backup.failed", "at": "…", "message": "…"}`, e.g. to [ntfy](https://ntfy.sh) or Home Assistant. Administrators are also told in the app and, when an [e-mail server](configuration.md) is set up, by e-mail.
+- **Webhook when a backup fails** (optional): a `POST` with `{"event": "backup.failed", "at": "…", "message": "…"}` (or `backup.damaged`, see [Damaged files](#damaged-files)), e.g. to [ntfy](https://ntfy.sh) or Home Assistant. Administrators are also told in the app and, when an [e-mail server](configuration.md) is set up, by e-mail.
 
 On the command line (uses the settings of the backup page):
 
@@ -47,7 +47,22 @@ On the command line (uses the settings of the backup page):
 docker compose exec paperless-ai node dist/server/cli.js backup
 ```
 
-A file the database knows but the archive no longer has is noted in the backup (*… files of the archive were missing*) instead of failing it.
+### Damaged files
+
+A backup reads every file of the built-in archive and compares it with its checksum. A file that is damaged (e.g. by a disk error) or missing does not stop the backup, but it is reported: the backup page shows how many files and which documents, administrators are told in the app and by e-mail, and the webhook gets `backup.damaged`. The backup holds everything else, and **the last backup without damaged files is kept**, beyond the numbers above, until a new one has none.
+
+To repair a document, do one of these:
+
+- **Upload its original file again.** Paperless-AI recognises it and replaces the damaged copy; no second document is made.
+- **Take the file from an older backup** without a password: the files in it are named by their checksum. *Settings → Archive & connection* says when files are damaged, the log names them:
+
+  ```bash
+  tar -xf paperless-ai-backup-20261202-031500.tar files/ab/cd/abcd…
+  ```
+
+  Upload the extracted file with its extension, e.g. `.pdf`, or copy it into `library/blobs/ab/cd/` of the storage folder.
+
+The hourly maintenance checks 50 files per run as well, and damaged ones again until they are repaired.
 
 ### On a NAS or in Nextcloud
 
@@ -121,7 +136,9 @@ The password comes from `BACKUP_PASSWORD` or from a file (`--password-file /run/
 
 - **Environment variables:** settings that came from environment variables on the old instance are not in the backup. The setup shows their names (the command line prints them as `environment`): set them again in `docker-compose.yml`.
 - **The previous state** of the instance (database, settings, search index) is kept in `data/restore/replaced-<time>`. Delete that folder once everything works.
-- **Files of the built-in archive** go into the storage folder of the restored settings (or `PAPERLESS_AI_STORAGE_DIR`).
+- **Files of the built-in archive** go into the storage folder of the restored settings (or `PAPERLESS_AI_STORAGE_DIR`). A damaged file of this instance is replaced by the one of the backup.
+- **Damaged files in the backup** do not stop the restore: all other documents come back, and the setup lists the documents whose files are missing (the command line as `affected`). The damaged copies are in `data/restore/damaged-<time>`. A damaged database does stop it.
+- **Files of newer documents:** after going back to an older backup, the files of documents added since then stay in the storage folder for 30 days, in `unknown/<date>`. If it was the wrong backup, stop Paperless-AI, move `paperless-ai.db` and `config.json` (and the `-wal` and `-shm` files, if there are any) from `data/restore/replaced-<time>` back to `data/` in place of the ones there, and start it: the files are taken back by themselves.
 - **Without the search index** in the backup, *Ask your archive* embeds the archive again in the background.
 
 ## Environment variables

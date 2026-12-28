@@ -46,7 +46,8 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
           if (!s.setupRequired) {
             setBack(true);
             clearInterval(timer);
-            setTimeout(() => window.location.assign('/'), 1500);
+            // With damaged files the list stays until it has been read.
+            if (!result.damaged) setTimeout(() => window.location.assign('/'), 1500);
           }
         })
         .catch(() => undefined);
@@ -86,6 +87,18 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
               version: result.version,
             })}
           </p>
+          {result.damaged > 0 && (
+            <Alert tone="warn" title={t('{n} file(s) are damaged or missing in this backup', { n: formatNumber(result.damaged) })}>
+              <p>{t('Everything else is restored. Upload the original files of these documents again, or take them from another backup:')}</p>
+              <ul className="mt-2 max-h-48 list-disc overflow-y-auto pl-5">
+                {result.affected.map((d) => (
+                  <li key={d.id}>
+                    #{d.id} {d.title}
+                  </li>
+                ))}
+              </ul>
+            </Alert>
+          )}
           {result.environment.length > 0 && (
             <Alert tone="warn" title={t('Set these environment variables again')}>
               <p className="mb-2">{t('On the old instance these settings came from environment variables; they are not in the backup:')}</p>
@@ -96,12 +109,17 @@ export function RestoreBackup({ onBack }: { onBack: () => void }) {
             <Alert tone="info">
               <span className="flex items-center gap-2">
                 {!back && <Spinner className="size-4" />}
-                {back ? t('Done. On to the sign-in…') : t('Paperless-AI restarts and puts the backup in place…')}
+                {!back
+                  ? t('Paperless-AI restarts and puts the backup in place…')
+                  : result.damaged
+                    ? t('Done.')
+                    : t('Done. On to the sign-in…')}
               </span>
             </Alert>
           ) : (
             <Alert tone="info">{t('Restart Paperless-AI (e.g. docker restart paperless-ai) to put the backup in place.')}</Alert>
           )}
+          {back && result.damaged > 0 && <Button onClick={() => window.location.assign('/')}>{t('On to the sign-in')}</Button>}
         </div>
       </AuthShell>
     );

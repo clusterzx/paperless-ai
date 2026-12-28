@@ -4,6 +4,7 @@
  * keep SQLite's query planner statistics fresh and run a weekly integrity check.
  */
 import type { LocalBackend } from './backend.js';
+import type { KvRepo } from '../db/repos.js';
 import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
 import { checkCounters, rebuildCounters } from './counters.js';
@@ -77,7 +78,10 @@ export class ArchiveMaintenance {
       const waiting = new Set(
         (this.db.prepare("SELECT DISTINCT sha256 FROM lib_intake WHERE sha256 IS NOT NULL AND (status = 'pending' OR (status = 'failed' AND created_at > ?))").all(Date.now() - 30 * 86_400_000) as { sha256: string }[]).map((r) => r.sha256),
       );
-      report.orphanFiles = (await this.backend.blobs.gc((sha) => waiting.has(sha) || Boolean(this.db.prepare('SELECT 1 FROM blobs WHERE sha256 = ?').get(sha)))).orphans;
+      const known = (sha: string) => waiting.has(sha) || Boolean(this.db.prepare('SELECT 1 FROM blobs WHERE sha256 = ?').get(sha));
+      this.backend.blobs.takeBack(known);
+      report.orphanFiles = (await this.backend.blobs.gc(known)).orphans;
+      await this.backend.blobs.purgeUnknown();
       const verify = await this.verifySome();
       report.verified = verify.verified;
       report.corrupt = verify.corrupt;
@@ -160,18 +164,33 @@ export class ArchiveMaintenance {
     return rows.length;
   }
 
-  /** Recompute the checksums of the least recently verified blobs. */
+  /** Recompute the checksums of the least recently verified blobs, and of those found damaged before. */
   async verifySome(limit = VERIFY_PER_RUN): Promise<{ verified: number; corrupt: string[] }> {
-    const rows = this.db.prepare('SELECT sha256 FROM blobs ORDER BY COALESCE(verified_at, 0), created_at LIMIT ?').all(limit) as { sha256: string }[];
+    const kv = this.backend.ctx.repos.kv;
+    const exists = this.db.prepare('SELECT 1 FROM blobs WHERE sha256 = ?');
+    const before = (kv.get<string[]>(CORRUPT_KEY) ?? []).filter((sha) => exists.get(sha));
+    const again = before.slice(0, limit);
+    const due = this.db.prepare('SELECT sha256 FROM blobs ORDER BY COALESCE(verified_at, 0), created_at LIMIT ?').all(limit + before.length) as { sha256: string }[];
+    const fresh = due.map((r) => r.sha256).filter((sha) => !before.includes(sha)).slice(0, limit);
     const corrupt: string[] = [];
-    for (const r of rows) {
-      if (await this.backend.blobs.verify(r.sha256)) this.db.prepare('UPDATE blobs SET verified_at = ? WHERE sha256 = ?').run(Date.now(), r.sha256);
-      else corrupt.push(r.sha256);
+    for (const sha of [...again, ...fresh]) {
+      if (await this.backend.blobs.verify(sha)) this.db.prepare('UPDATE blobs SET verified_at = ? WHERE sha256 = ?').run(Date.now(), sha);
+      else corrupt.push(sha);
     }
-    if (corrupt.length) {
+    // Those not looked at in this run come first in the next one.
+    const all = [...before.slice(limit), ...corrupt];
+    if (all.length) kv.set(CORRUPT_KEY, all);
+    else kv.delete(CORRUPT_KEY);
+    if (corrupt.length)
       log.error(`${corrupt.length} file(s) of the archive are missing or damaged: ${corrupt.slice(0, 5).join(', ')}${corrupt.length > 5 ? ' …' : ''} – restore them from the backup`);
-      this.backend.ctx.repos.kv.set('archive.corrupt_blobs', corrupt);
-    }
-    return { verified: rows.length - corrupt.length, corrupt };
+    return { verified: again.length + fresh.length - corrupt.length, corrupt };
   }
+}
+
+/** The files known to be missing or damaged (Settings → Archive & connection), until they are intact again. */
+const CORRUPT_KEY = 'archive.corrupt_blobs';
+
+/** Files found missing or damaged elsewhere (a backup, a restore). */
+export function noteCorruptBlobs(kv: KvRepo, shas: string[]): void {
+  if (shas.length) kv.set(CORRUPT_KEY, [...new Set([...(kv.get<string[]>(CORRUPT_KEY) ?? []), ...shas])]);
 }

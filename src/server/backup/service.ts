@@ -1,6 +1,7 @@
 /**
  * Scheduled and manual backups (#1076): one at a time, the newest `keep` files stay; a failure is
- * reported to the administrators (in the app, by e-mail when SMTP is set up) and to a webhook. A
+ * reported to the administrators (in the app, by e-mail when SMTP is set up) and to a webhook, and so
+ * are damaged files of the archive that a backup finds (#1180). A
  * scheduled backup missed while Paperless-AI was off is made up for after the start (#1172).
  */
 import { Cron } from 'croner';
@@ -10,7 +11,7 @@ import { logger } from '../logger.js';
 import { describeError } from '../util/http.js';
 import { sendMail, smtpConfigured, withRetries } from '../workflows/notify.js';
 import type { BackupStatus } from '../../shared/api.js';
-import { backupDir, backupLocation, createBackup, listBackups, pruneBackups, retention, type BackupResult, type Retention } from './backup.js';
+import { backupDir, backupLocation, createBackup, documentList, listBackups, pruneBackups, retention, type BackupResult, type Retention } from './backup.js';
 
 /** The retention of the settings (#1121): `keep` is the number of days. */
 export function retentionOf(b: AppConfig['backup']): Retention {
@@ -145,10 +146,15 @@ export class BackupService {
       // With the reasons they stay for under the settings as they are now (#1121).
       backups: await (async () => {
         const files = await listBackups(dir);
-        const kept = retention(files, retentionOf(this.ctx.cfg.backup));
+        const kept = retention(files, retentionOf(this.ctx.cfg.backup), this.flawed);
         return files.map((f) => ({ ...f, keptFor: kept.get(f.name) ?? [] }));
       })(),
     };
+  }
+
+  /** Backups with damaged or missing files (names). */
+  private get flawed(): Set<string> {
+    return new Set(this.ctx.repos.kv.get<string[]>('backup.flawed') ?? []);
   }
 
   /** The next backup: of the schedule, or the one made up for if that is sooner. */
@@ -186,30 +192,40 @@ export class BackupService {
       });
       this.ctx.repos.kv.set('backup.last', { ...result, at: new Date().toISOString() });
       this.ctx.repos.kv.delete('backup.error');
-      const removed = await pruneBackups(dir, retentionOf(b));
+      // The last backup without damaged or missing files stays while the newer ones have some (#1180).
+      const problems = result.damaged + result.missing;
+      const names = new Set((await listBackups(dir)).map((f) => f.name));
+      this.ctx.repos.kv.set('backup.flawed', [...this.flawed, ...(problems ? [result.file] : [])].filter((n) => names.has(n)));
+      const removed = await pruneBackups(dir, retentionOf(b), this.flawed);
       log.info(
         `Backup ${result.file} written: ${result.documents ?? 0} document(s), ${result.files} file(s), ${(result.bytes / 1024 / 1024).toFixed(1)} MB in ${(result.ms / 1000).toFixed(1)} s${removed.length ? `; ${removed.length} older backup(s) deleted` : ''}`,
       );
+      if (problems) {
+        const ids = documentList(result.affected);
+        const message = `${problems} file(s) of the archive are damaged or missing${ids ? ` (${ids})` : ''}. The backup ${result.file} holds everything else; the last backup without such files, if there is one, is kept. Upload the original files again, or take them from an older backup.`;
+        await this.notify('Backup with damaged files', message, 'backup.damaged').catch((e: unknown) =>
+          log.warn(`Could not report the damaged files: ${describeError(e)}`),
+        );
+      }
       return result;
     } catch (err) {
       const message = describeError(err);
       this.ctx.repos.kv.set('backup.error', { at: new Date().toISOString(), message });
       log.error(`Backup failed: ${message}`);
-      await this.notifyFailure(message).catch((e: unknown) => log.warn(`Could not report the failed backup: ${describeError(e)}`));
+      await this.notify('Backup failed', message, 'backup.failed').catch((e: unknown) => log.warn(`Could not report the failed backup: ${describeError(e)}`));
       throw err;
     }
   }
 
   /** Tell the administrators: in the app, by e-mail (SMTP), and the webhook of the settings. */
-  private async notifyFailure(message: string): Promise<void> {
-    const title = 'Backup failed';
+  private async notify(title: string, message: string, event: 'backup.failed' | 'backup.damaged'): Promise<void> {
     const admins = this.ctx.repos.users.list().filter((u) => u.role === 'admin' && !u.disabled_at);
     for (const a of admins) this.ctx.repos.notifications.add(a.id, { title, body: message, link: '/settings?tab=backup' });
     const to = admins.map((a) => a.email).filter((e): e is string => Boolean(e));
-    if (to.length && smtpConfigured(this.ctx)) await sendMail(this.ctx, to, `Paperless-AI: ${title}`, `The backup failed:\n\n${message}`);
+    if (to.length && smtpConfigured(this.ctx)) await sendMail(this.ctx, to, `Paperless-AI: ${title}`, `${title}:\n\n${message}`);
     const url = this.ctx.cfg.backup.webhookUrl;
     if (url) {
-      const body = JSON.stringify({ event: 'backup.failed', at: new Date().toISOString(), message });
+      const body = JSON.stringify({ event, at: new Date().toISOString(), message });
       await withRetries(`Backup webhook ${new URL(url).host}`, async () => {
         const res = await fetch(url, {
           method: 'POST',
