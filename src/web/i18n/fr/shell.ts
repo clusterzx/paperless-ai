@@ -188,6 +188,7 @@ const fr: Record<string, string> = {
   'Account and appearance': 'Compte et apparence',
   Accent: 'Accentuation',
   'Support the project': 'Soutenir le projet',
+  Help: 'Aide',
   'Star on GitHub': 'Mettre une étoile sur GitHub',
   'Sign out': 'Se déconnecter',
   'Account & appearance': 'Compte et apparence',
