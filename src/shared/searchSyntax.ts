@@ -7,7 +7,7 @@
  */
 import { localDay } from './dates.js';
 
-export type SearchKey = 'title' | 'text' | 'correspondent' | 'tag' | 'type' | 'created' | 'added' | 'asn' | 'id' | 'library';
+export type SearchKey = 'title' | 'text' | 'correspondent' | 'tag' | 'type' | 'customField' | 'created' | 'added' | 'asn' | 'id' | 'library';
 
 export interface SearchKeyInfo {
   key: SearchKey;
@@ -26,6 +26,7 @@ export const SEARCH_KEYS: SearchKeyInfo[] = [
   { key: 'correspondent', aliases: ['correspondent', 'from', 'sender', 'von', 'korrespondent'], example: 'correspondent:adac', description: 'Correspondent (part of the name is enough)', values: 'correspondents', negatable: true },
   { key: 'tag', aliases: ['tag', 'tags'], example: 'tag:steuer', description: 'Has this tag (each tag: all must match)', values: 'tags', negatable: true },
   { key: 'type', aliases: ['type', 'doctype', 'documenttype', 'typ', 'dokumenttyp'], example: 'type:rechnung', description: 'Document type', values: 'documentTypes', negatable: true },
+  { key: 'customField', aliases: ['cf'], example: 'cf:"Rechnungsnummer":"INV-2024"', description: 'Custom field: field and value (part of each is enough, quotes keep spaces)', negatable: true },
   { key: 'created', aliases: ['created', 'date', 'datum', 'erstellt'], example: 'created:2024-03', description: 'Document date: 2024, 2024-03, 2024-03-15, >2024-01-01, 2023..2024' },
   { key: 'added', aliases: ['added', 'hinzugefuegt', 'hinzugefügt'], example: 'added:>2025-01-01', description: 'Added to the archive (same forms as created)' },
   { key: 'asn', aliases: ['asn'], example: 'asn:17', description: 'Archive serial number' },
@@ -38,6 +39,8 @@ const ALIAS = new Map(SEARCH_KEYS.flatMap((k) => k.aliases.map((a) => [a, k.key]
 export interface SearchTerm {
   key: SearchKey;
   value: string;
+  /** Custom fields: the field name the value applies to. */
+  field?: string;
   negate: boolean;
   /** In quotes: these words together. `open`: without the closing quote (still being typed). */
   quotes?: 'closed' | 'open';
@@ -59,6 +62,9 @@ interface Token {
   key?: SearchKey;
   /** The key as typed (also unknown ones). */
   keyText?: string;
+  /** Custom fields: the field name, and whether its colon (and so a value) is already typed. */
+  field?: string;
+  hasContent?: boolean;
   value: string;
   quoted: boolean;
   /** The closing quote is there. */
@@ -84,6 +90,42 @@ function tokenize(input: string): Token[] {
       keyText = m[1];
       i += m[0].length;
     }
+    const key = keyText ? ALIAS.get(keyText.toLowerCase()) : undefined;
+    if (key === 'customField') {
+      // The field name up to its colon – spaces need no quotes because the colon ends the name
+      // (a quoted name also keeps spaces); the value follows the second colon, quoted when it has spaces.
+      let field: string;
+      if (input[i] === '"') {
+        const close = input.indexOf('"', i + 1);
+        field = input.slice(i + 1, close < 0 ? input.length : close);
+        i = close < 0 ? input.length : close + 1;
+      } else {
+        const colon = input.indexOf(':', i);
+        field = input.slice(i, colon < 0 ? input.length : colon);
+        i = colon < 0 ? input.length : colon;
+      }
+      let hasContent = false;
+      let value = '';
+      let quoted = false;
+      let closed = false;
+      if (input[i] === ':') {
+        hasContent = true;
+        i++;
+        if (input[i] === '"') {
+          quoted = true;
+          const close = input.indexOf('"', i + 1);
+          closed = close >= 0;
+          value = input.slice(i + 1, close < 0 ? input.length : close);
+          i = close < 0 ? input.length : close + 1;
+        } else {
+          const s = i;
+          while (i < input.length && !/\s/.test(input[i])) i++;
+          value = input.slice(s, i);
+        }
+      }
+      out.push({ start, end: i, negate, key, keyText, field, hasContent, value, quoted, closed, raw: input.slice(start, i) });
+      continue;
+    }
     let value: string;
     let quoted = false;
     let closed = false;
@@ -98,7 +140,6 @@ function tokenize(input: string): Token[] {
       while (i < input.length && !/\s/.test(input[i])) i++;
       value = input.slice(s, i);
     }
-    const key = keyText ? ALIAS.get(keyText.toLowerCase()) : undefined;
     out.push({ start, end: i, negate, key, keyText, value, quoted, closed, raw: input.slice(start, i) });
   }
   return out;
@@ -128,7 +169,17 @@ export function parseSearch(input: string): ParsedSearch {
   const terms: SearchTerm[] = [];
   for (const t of tokenize(input)) {
     if (t.key) {
-      if (t.value.trim())
+      if (t.key === 'customField') {
+        const field = t.field?.trim() ?? '';
+        if (field && t.value.trim())
+          terms.push({
+            key: t.key,
+            field,
+            value: t.value.trim(),
+            negate: t.negate,
+            ...(t.quoted ? { quotes: t.closed ? 'closed' : 'open' } : {}),
+          });
+      } else if (t.value.trim())
         terms.push({ key: t.key, value: t.value.trim(), negate: t.negate, ...(t.quoted ? { quotes: t.closed ? 'closed' : 'open' } : {}) });
       continue;
     }
@@ -145,10 +196,27 @@ export function hasSearchSyntax(input: string): boolean {
 }
 
 /** The token at the cursor (autocomplete): its key, the value typed so far and where it is. */
-export function tokenAt(input: string, cursor: number): { start: number; end: number; negate: boolean; key?: SearchKey; keyText?: string; value: string } | null {
+export function tokenAt(input: string, cursor: number): {
+  start: number;
+  end: number;
+  negate: boolean;
+  key?: SearchKey;
+  keyText?: string;
+  field?: string;
+  hasContent?: boolean;
+  value: string;
+} | null {
   const t = tokenize(input).find((x) => cursor >= x.start && cursor <= x.end);
   if (!t) return null;
-  return { start: t.start, end: t.end, negate: t.negate, key: t.key, keyText: t.keyText, value: t.value };
+  return {
+    start: t.start,
+    end: t.end,
+    negate: t.negate,
+    key: t.key,
+    keyText: t.keyText,
+    ...(t.field !== undefined ? { field: t.field, hasContent: t.hasContent } : {}),
+    value: t.value,
+  };
 }
 
 /** A value for the search: quoted when it has spaces or quotes are needed. */

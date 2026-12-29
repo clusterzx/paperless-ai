@@ -13,6 +13,7 @@ import {
   type ArchiveDocument,
   type BackendCapabilities,
   type BackendInfo,
+  type CustomFieldCondition,
   type ChangeOrigin,
   type DocumentBackend,
   type DocumentFacets,
@@ -35,6 +36,15 @@ import {
 } from './types.js';
 import fs from 'node:fs/promises';
 import { splitWords } from '../../shared/searchSyntax.js';
+
+/** A checked condition as the `custom_field_query` expression the Paperless-ngx API reads. */
+function customFieldExpr(c: CustomFieldCondition): unknown {
+  if ('and' in c) return ['AND', c.and.map(customFieldExpr)];
+  if ('or' in c) return ['OR', c.or.map(customFieldExpr)];
+  if ('not' in c) return ['NOT', customFieldExpr(c.not)];
+  const tests = c.fields.map((field) => [field, c.op, c.value]);
+  return tests.length === 1 ? tests[0] : ['OR', tests];
+}
 
 const CAPABILITIES: BackendCapabilities = Object.freeze({
   upload: 'forward',
@@ -365,11 +375,13 @@ export class PaperlessBackend implements DocumentBackend {
     if (f.correspondentsNone?.length) q.correspondent__id__none = list(f.correspondentsNone);
     if (f.documentTypesNone?.length) q.document_type__id__none = list(f.documentTypesNone);
     if (f.asn !== undefined) q.archive_serial_number = f.asn;
+    const cfParts: unknown[] = [];
     if (f.customFields?.length) {
       const op = { exists: 'exists', eq: 'exact', gte: 'gte', lte: 'lte', contains: 'icontains' } as const;
-      const parts = f.customFields.map((c) => [c.field, op[c.op], c.op === 'exists' ? true : c.value]);
-      q.custom_field_query = JSON.stringify(parts.length === 1 ? parts[0] : ['AND', parts]);
+      for (const c of f.customFields) cfParts.push([c.field, op[c.op], c.op === 'exists' ? true : c.value]);
     }
+    if (f.customFieldQuery) cfParts.push(customFieldExpr(f.customFieldQuery));
+    if (cfParts.length) q.custom_field_query = JSON.stringify(cfParts.length === 1 ? cfParts[0] : ['AND', cfParts]);
     return q;
   }
 }

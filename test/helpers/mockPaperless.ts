@@ -628,22 +628,58 @@ export class MockPaperless {
     if (q.get('added__date__lte')) docs = docs.filter((d) => d.added.slice(0, 10) <= q.get('added__date__lte')!);
     const cfq = q.get('custom_field_query');
     if (cfq) {
-      const parsed = JSON.parse(cfq) as unknown[];
-      const conds = (parsed[0] === 'AND' ? parsed[1] : [parsed]) as [number, string, unknown][];
-      docs = docs.filter((d) =>
-        conds.every(([field, op, value]) => {
-          const f = d.custom_fields.find((x) => x.field === Number(field));
-          if (op === 'exists') return Boolean(f) === Boolean(value);
-          if (!f) return false;
-          const v = f.value as string | number;
-          const num = (x: unknown) => (typeof x === 'string' ? Number(x.replace(/^[A-Z]{3}/, '')) : Number(x));
-          if (op === 'exact') return String(v) === String(value);
-          if (op === 'gte') return num(v) >= num(value);
-          if (op === 'lte') return num(v) <= num(value);
-          if (op === 'icontains') return String(v).toLowerCase().includes(String(value).toLowerCase());
-          return false;
-        }),
-      );
+      const parsed = JSON.parse(cfq) as unknown;
+      const num = (x: unknown) => (typeof x === 'string' ? Number(x.replace(/^[A-Z]{3}/, '')) : Number(x));
+      const compare = (a: unknown, b: unknown) => {
+        const na = num(a);
+        const nb = num(b);
+        return Number.isFinite(na) && Number.isFinite(nb) ? na - nb : String(a).localeCompare(String(b));
+      };
+      const check = (d: MockDoc, expr: unknown): boolean => {
+        if (!Array.isArray(expr)) return false;
+        if (expr.length === 2 && typeof expr[0] === 'string' && ['AND', 'OR', 'NOT'].includes(expr[0].toUpperCase())) {
+          const op = expr[0].toUpperCase();
+          if (op === 'NOT') return !check(d, expr[1]);
+          const parts = expr[1] as unknown[];
+          return op === 'AND' ? parts.every((e) => check(d, e)) : parts.some((e) => check(d, e));
+        }
+        const [field, op, value] = expr as [number, string, unknown];
+        const f = d.custom_fields.find((x) => x.field === Number(field));
+        if (op === 'exists') return Boolean(f) === Boolean(value);
+        if (!f) return false;
+        const v = f.value;
+        switch (op) {
+          case 'isnull':
+            return Boolean(value) === (v === null || v === undefined);
+          case 'exact':
+            return v === value || String(v) === String(value);
+          case 'in':
+            return Array.isArray(value) && value.some((x) => String(x) === String(v));
+          case 'icontains':
+            return String(v).toLowerCase().includes(String(value).toLowerCase());
+          case 'istartswith':
+            return String(v).toLowerCase().startsWith(String(value).toLowerCase());
+          case 'iendswith':
+            return String(v).toLowerCase().endsWith(String(value).toLowerCase());
+          case 'gt':
+            return compare(v, value) > 0;
+          case 'gte':
+            return compare(v, value) >= 0;
+          case 'lt':
+            return compare(v, value) < 0;
+          case 'lte':
+            return compare(v, value) <= 0;
+          case 'range': {
+            const [lo, hi] = value as [unknown, unknown];
+            return compare(v, lo) >= 0 && compare(v, hi) <= 0;
+          }
+          case 'contains':
+            return Array.isArray(v) && Array.isArray(value) && value.every((id) => v.includes(id));
+          default:
+            return false;
+        }
+      };
+      docs = docs.filter((d) => check(d, parsed));
     }
     if (q.has('created__year')) docs = docs.filter((d) => Number(d.created.slice(0, 4)) === Number(q.get('created__year')));
     if (q.has('created__month')) docs = docs.filter((d) => Number(d.created.slice(5, 7)) === Number(q.get('created__month')));

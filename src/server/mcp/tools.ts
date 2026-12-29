@@ -132,7 +132,7 @@ export const TOOLS: ToolDef[] = [
     title: 'Search documents',
     description:
       'Find documents in the archive. `query` takes words of the title and text and the search syntax of Paperless-AI: ' +
-      'tag:steuer, correspondent:adac, type:rechnung, created:2024-03, created:2023..2024, added:>2025-01-01, title:"Strom 2024", text:kündigung, asn:17, library:familie, -word (exclude). ' +
+      'tag:steuer, correspondent:adac, type:rechnung, created:2024-03, created:2023..2024, added:>2025-01-01, title:"Strom 2024", text:kündigung, asn:17, library:familie, cf:"Rechnungsnummer":"INV-2024", -word (exclude). ' +
       'The other fields narrow the result the same way. Returns one page; pass `cursor` of the answer for the next one. ' +
       'Use get_document for the full text of a document.',
     scope: 'read',

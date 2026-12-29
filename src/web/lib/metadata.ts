@@ -14,6 +14,7 @@ export interface CustomFieldMeta {
   id: number;
   name: string;
   data_type: string;
+  document_count?: number;
   /** Currency of monetary fields, options of select fields (old Paperless-ngx: plain strings, the value is the index). */
   extra_data?: { default_currency?: string | null; select_options?: ({ id: string; label: string } | string)[] } | null;
 }

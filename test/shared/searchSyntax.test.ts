@@ -22,6 +22,31 @@ describe('search syntax', () => {
     expect(parseSearch('tag:').terms).toEqual([]);
   });
 
+  it('reads custom fields whose field and value can have spaces', () => {
+    expect(parseSearch('cf:"Kunden Referenz":"Rechnung 2024" -cf:Status:offen cf:Rubrik:12')).toEqual({
+      text: '',
+      exclude: [],
+      terms: [
+        { key: 'customField', field: 'Kunden Referenz', value: 'Rechnung 2024', negate: false, quotes: 'closed' },
+        { key: 'customField', field: 'Status', value: 'offen', negate: true },
+        { key: 'customField', field: 'Rubrik', value: '12', negate: false },
+      ],
+    });
+    expect(parseSearch('cf:"Kunden Referenz":2024 cf:')).toEqual({
+      text: '',
+      exclude: [],
+      terms: [{ key: 'customField', field: 'Kunden Referenz', value: '2024', negate: false }],
+    });
+    expect(parseSearch('cf:Kunden Referenz:2024').terms).toEqual([
+      { key: 'customField', field: 'Kunden Referenz', value: '2024', negate: false },
+    ]);
+    expect(hasSearchSyntax('cf:Rubrik:12')).toBe(true);
+    const open = 'cf:"Kunden Ref';
+    expect(tokenAt(open, open.length)).toMatchObject({ key: 'customField', field: 'Kunden Ref', hasContent: false });
+    const value = 'tag:x cf:"Kunden Referenz":Rech';
+    expect(tokenAt(value, value.length)).toMatchObject({ key: 'customField', field: 'Kunden Referenz', value: 'Rech', hasContent: true });
+  });
+
   it('keeps the quotes of excluded phrases, and says when one is still being typed (#1186)', () => {
     expect(parseSearch('contract -"Example Ltd" -title:"Old one"')).toEqual({
       text: 'contract',

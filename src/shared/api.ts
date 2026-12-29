@@ -206,6 +206,8 @@ export interface DocumentListResponse {
 export interface SearchInterpretation {
   key: SearchKey;
   value: string;
+  /** Custom fields: the field name the value applies to. */
+  field?: string;
   negate: boolean;
   matched: string[];
   problem?: string;

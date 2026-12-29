@@ -25,6 +25,7 @@ rechnung tag:steuer -tag:erledigt from:adac type:vertrag title:"Strom 2024" crea
 | `correspondent:` (`from:`, `sender:`, `von:`, `korrespondent:`) | correspondent, part of the name is enough | `from:adac` |
 | `tag:` (`tags:`) | has this tag; several `tag:` must all match | `tag:steuer` |
 | `type:` (`doctype:`, `documenttype:`, `typ:`, `dokumenttyp:`) | document type | `type:rechnung` |
+| `cf:` | custom field value `cf:field:value`; part of the field name and value is enough, quotes keep spaces | `cf:"Rechnungsnummer":"INV-2024"` |
 | `created:` (`date:`, `datum:`, `erstellt:`) | document date | `created:2024-03` |
 | `added:` (`hinzugefügt:`) | added to the archive | `added:>2025-01-01` |
 | `asn:` | archive serial number | `asn:17` |

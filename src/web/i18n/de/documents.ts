@@ -36,6 +36,8 @@ const de: Record<string, string> = {
   'Words in the text of the document': 'Wörter im Text des Dokuments',
   'Correspondent (part of the name is enough)': 'Korrespondent (ein Teil des Namens genügt)',
   'Has this tag (each tag: all must match)': 'Hat diesen Tag (mehrere tag: – alle müssen passen)',
+  'Custom field: field and value (part of each is enough, quotes keep spaces)':
+    'Benutzerdefiniertes Feld: Feld und Wert (ein Teil von beidem genügt, Anführungszeichen erhalten Leerzeichen)',
   'Document date: 2024, 2024-03, 2024-03-15, >2024-01-01, 2023..2024':
     'Dokumentdatum: 2024, 2024-03, 2024-03-15, >2024-01-01, 2023..2024',
   'Added to the archive (same forms as created)': 'Zum Archiv hinzugefügt (gleiche Formen wie bei created)',

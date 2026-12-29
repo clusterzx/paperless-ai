@@ -35,6 +35,8 @@ const fr: Record<string, string> = {
   'Words in the text of the document': 'Mots du texte du document',
   'Correspondent (part of the name is enough)': 'Correspondant (une partie du nom suffit)',
   'Has this tag (each tag: all must match)': 'A cette étiquette (toutes les étiquettes indiquées doivent correspondre)',
+  'Custom field: field and value (part of each is enough, quotes keep spaces)':
+    'Champ personnalisé : champ et valeur (une partie de chacun suffit, les guillemets gardent les espaces)',
   'Document date: 2024, 2024-03, 2024-03-15, >2024-01-01, 2023..2024':
     'Date du document : 2024, 2024-03, 2024-03-15, >2024-01-01, 2023..2024',
   'Added to the archive (same forms as created)': 'Ajouté à l’archive (mêmes formes que created)',

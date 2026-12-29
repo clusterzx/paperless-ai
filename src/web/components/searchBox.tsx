@@ -24,6 +24,7 @@ const KEY_LABEL: Record<SearchKey, string> = {
   correspondent: 'correspondent',
   tag: 'tag',
   type: 'type',
+  customField: 'cf',
   created: 'created',
   added: 'added',
   asn: 'ASN',
@@ -38,6 +39,9 @@ const KEY_DESCRIPTION: Record<string, string> = {
   'Correspondent (part of the name is enough)': t('Correspondent (part of the name is enough)'),
   'Has this tag (each tag: all must match)': t('Has this tag (each tag: all must match)'),
   'Document type': t('Document type'),
+  'Custom field: field and value (part of each is enough, quotes keep spaces)': t(
+    'Custom field: field and value (part of each is enough, quotes keep spaces)',
+  ),
   'Document date: 2024, 2024-03, 2024-03-15, >2024-01-01, 2023..2024': t(
     'Document date: 2024, 2024-03, 2024-03-15, >2024-01-01, 2023..2024',
   ),
@@ -99,6 +103,23 @@ export function DocumentSearchBox({
     if (info && token.keyText) {
       const prefix = `${neg}${token.keyText}:`;
       if (info.key === 'created' || info.key === 'added') return token.value ? [] : dateSuggestions(prefix);
+      if (info.key === 'customField') {
+        if (token.hasContent) return [];
+        const want = (token.field ?? '').toLowerCase();
+        return [...meta.customFields]
+          .filter((f) => f.name.toLowerCase().includes(want) && f.name.toLowerCase() !== want)
+          .sort(
+            (a, b) =>
+              Number(!a.name.toLowerCase().startsWith(want)) - Number(!b.name.toLowerCase().startsWith(want)) ||
+              a.name.localeCompare(b.name),
+          )
+          .slice(0, 8)
+          .map((f) => ({
+            label: f.name,
+            hint: f.document_count ? `${f.document_count}` : undefined,
+            insert: `${prefix}${searchValue(f.name)}:`,
+          }));
+      }
       if (!info.values) return [];
       const items =
         info.values === 'libraries'
@@ -303,9 +324,11 @@ export function DocumentSearchBox({
               </span>
               <span className="truncate">
                 {item.problem ??
-                  (item.matched.length > 3
-                    ? `${item.matched.slice(0, 3).join(', ')} +${item.matched.length - 3}`
-                    : item.matched.join(', '))}
+                  (item.key === 'customField'
+                    ? `${item.matched.join(', ') || (item.field ?? '')}: ${item.value}`
+                    : item.matched.length > 3
+                      ? `${item.matched.slice(0, 3).join(', ')} +${item.matched.length - 3}`
+                      : item.matched.join(', '))}
               </span>
             </span>
           ))}

@@ -111,7 +111,7 @@ export interface DocumentFilter {
   modifiedFrom?: string;
   /** Custom field conditions. */
   customFields?: { field: number; op: 'exists' | 'eq' | 'gte' | 'lte' | 'contains'; value?: string | number | boolean }[];
-  /** Built-in archive: a checked `custom_field_query` of the Paperless-ngx compatible API. */
+  /** Conditions on custom fields (a parsed `custom_field_query` of the compatible API), sent to either backend. */
   customFieldQuery?: CustomFieldCondition;
   /** Search syntax (title:, text:, -word, -tag: …): words in the title / in the text. */
   /** Parts of words are enough, for a list that is narrowed down while typing (Paperless-ngx; the built-in archive always does). */

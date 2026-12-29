@@ -7,9 +7,10 @@
 import type { AppContext } from '../context.js';
 import type { AccessScope } from '../access/scope.js';
 import { canRead } from '../access/scope.js';
-import type { DocumentFilter } from '../backend/types.js';
+import type { CustomField, CustomFieldCondition, CustomFieldTest, DocumentFilter } from '../backend/types.js';
 import { normalizeName } from '../backend/metadata.js';
 import { basicKey } from '../backend/similarNames.js';
+import { selectOptionObjects } from '../paperless/selectOptions.js';
 import { hasSearchSyntax, parseDateRange, parseSearch, termText, type SearchTerm } from '../../shared/searchSyntax.js';
 import type { SearchInterpretation } from '../../shared/api.js';
 
@@ -20,7 +21,7 @@ interface Named {
 }
 
 /** Exact name first (case, accents and punctuation ignored), else every name containing the value. */
-function matching(items: Named[], value: string): Named[] {
+function matching<T extends Named>(items: T[], value: string): T[] {
   const want = normalizeName(value);
   const exact = items.filter((i) => normalizeName(i.name) === want);
   if (exact.length) return exact;
@@ -32,6 +33,87 @@ function matching(items: Named[], value: string): Named[] {
 }
 
 const byUse = (a: Named, b: Named) => (b.document_count ?? 0) - (a.document_count ?? 0) || a.name.localeCompare(b.name);
+
+const YES: Record<string, true> = {
+  true: true,
+  yes: true,
+  y: true,
+  t: true,
+  on: true,
+  '1': true,
+  ja: true,
+  wahr: true,
+};
+const NO: Record<string, true> = {
+  false: true,
+  no: true,
+  n: true,
+  f: true,
+  off: true,
+  '0': true,
+  nein: true,
+  falsch: true,
+};
+
+/** The condition of a cf:field:value term on the documents of these fields, or why the value fits none. */
+function fieldContentTest(defs: CustomField[], content: string): { test?: CustomFieldTest; problem?: string } {
+  const field = defs[0];
+  const base = { fields: defs.map((d) => d.id), dataType: field.data_type };
+  switch (field.data_type) {
+    case 'string':
+    case 'longtext':
+    case 'url':
+    case 'monetary':
+      return { test: { ...base, op: 'icontains', value: content } };
+    case 'select': {
+      const options = [...new Map(defs.flatMap((d) => selectOptionObjects(d.extra_data?.select_options)).map((o) => [o.id, o])).values()];
+      const want = normalizeName(content);
+      const exact = options.filter((o) => o.id.toLowerCase() === content.toLowerCase() || normalizeName(o.label) === want);
+      let matches = exact;
+      if (!matches.length) {
+        const loose = basicKey(content);
+        if (loose) {
+          matches = options.filter((o) => basicKey(o.label) === loose);
+          if (!matches.length) matches = options.filter((o) => basicKey(o.label).includes(loose));
+        }
+      }
+      if (!matches.length) return { problem: `No option “${content}” in “${field.name}”` };
+      return { test: { ...base, op: 'in', value: matches.map((o) => o.id) } };
+    }
+    case 'boolean': {
+      const v = content.toLowerCase();
+      if (YES[v]) return { test: { ...base, op: 'exact', value: true } };
+      if (NO[v]) return { test: { ...base, op: 'exact', value: false } };
+      return { problem: `Not a yes or no: ${content}` };
+    }
+    case 'integer':
+    case 'float': {
+      const s = content.trim();
+      const n = Number(s);
+      if (!s || !Number.isFinite(n) || (field.data_type === 'integer' && !Number.isInteger(n)))
+        return { problem: `Not a number: ${content}` };
+      return { test: { ...base, op: 'exact', value: n } };
+    }
+    case 'date': {
+      const r = parseDateRange(content);
+      if (!r) return { problem: `Not a date: ${content} (e.g. 2024, 2024-03, 2024-04-15)` };
+      if (r.from && r.to)
+        return { test: r.from === r.to ? { ...base, op: 'exact', value: r.from } : { ...base, op: 'range', value: [r.from, r.to] } };
+      if (r.from) return { test: { ...base, op: 'gte', value: r.from } };
+      return { test: { ...base, op: 'lte', value: r.to } };
+    }
+    case 'documentlink': {
+      const ids = content
+        .split(/[\s,]+/)
+        .map((x) => Number(x.replace(/^#/, '')))
+        .filter((n) => Number.isInteger(n) && n > 0);
+      if (!ids.length) return { problem: `Not a document id: ${content}` };
+      return { test: { ...base, op: 'contains', value: [...new Set(ids)] } };
+    }
+    default:
+      return { test: { ...base, op: 'icontains', value: content } };
+  }
+}
 
 /** Nothing can match (a name that does not exist). */
 const NOTHING = -1;
@@ -55,6 +137,7 @@ export async function applySearchSyntax(ctx: AppContext, scope: AccessScope, fil
     tag: snaps.flatMap((s) => s.tags),
     correspondent: snaps.flatMap((s) => s.correspondents),
     type: snaps.flatMap((s) => s.documentTypes),
+    customField: snaps.flatMap((s) => s.customFields),
   };
   const terms: SearchInterpretation[] = [];
   if (parsed.exclude.length && !excludable) {
@@ -76,6 +159,7 @@ export async function applySearchSyntax(ctx: AppContext, scope: AccessScope, fil
   };
 
   const tagIds: number[] = [];
+  const customFieldConds: CustomFieldCondition[] = [];
   for (const { quotes, ...t } of parsed.terms) {
     switch (t.key) {
       case 'title':
@@ -133,6 +217,26 @@ export async function applySearchSyntax(ctx: AppContext, scope: AccessScope, fil
         }
         break;
       }
+      case 'customField': {
+        const fieldName = t.field ?? '';
+        const found = matching(names.customField, fieldName).sort(byUse);
+        if (!found.length) {
+          terms.push({ ...t, matched: [], problem: `No custom field “${fieldName}”` });
+          if (!t.negate) nothing();
+          break;
+        }
+        const field = found[0];
+        const same = found.filter((f) => f.data_type === field.data_type);
+        const res = fieldContentTest(same, t.value);
+        if (!res.test) {
+          terms.push({ ...t, matched: [], problem: res.problem });
+          if (!t.negate) nothing();
+          break;
+        }
+        customFieldConds.push(t.negate ? { not: res.test } : res.test);
+        terms.push({ ...t, matched: [...new Set(same.map((f) => f.name))] });
+        break;
+      }
       case 'created':
         range(t, 'createdFrom', 'createdTo');
         break;
@@ -179,5 +283,9 @@ export async function applySearchSyntax(ctx: AppContext, scope: AccessScope, fil
     }
   }
   if (tagIds.length) f.tagsAll = [...new Set([...(f.tagsAll ?? []), ...tagIds])];
+  if (customFieldConds.length) {
+    const all = f.customFieldQuery ? [f.customFieldQuery, ...customFieldConds] : customFieldConds;
+    f.customFieldQuery = all.length === 1 ? all[0] : { and: all };
+  }
   return { filter: f, terms };
 }

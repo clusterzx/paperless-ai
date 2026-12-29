@@ -95,6 +95,7 @@ export const documentRoutes =
             id: f.id,
             name: f.name,
             data_type: f.data_type,
+            document_count: f.document_count ?? 0,
             extra_data: { default_currency: f.extra_data?.default_currency ?? null, select_options: f.extra_data?.select_options ?? [] },
             ...lib(l),
           })),
