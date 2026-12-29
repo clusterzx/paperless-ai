@@ -245,6 +245,36 @@ test('sets the default library for uploads and limits an API key to a library', 
   await expect(page.getByText('Default library saved')).toBeVisible();
 });
 
+test('copies the key and the agent configuration on plain HTTP, too', async ({ page }) => {
+  // Browsers leave out navigator.clipboard on http://<address in the home network>.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await login(page);
+  await page.goto('/settings?tab=keys');
+  await page.getByRole('button', { name: 'New key' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name').fill('Agent');
+  await dialog.getByRole('button', { name: 'AI agent, reading' }).click();
+  await dialog.getByRole('button', { name: 'Create key' }).click();
+  await expect(dialog.getByText('Copy the key now')).toBeVisible();
+  const key = await dialog.getByRole('textbox').first().inputValue();
+
+  const copied: string[] = [];
+  for (const i of [0, 1, 2]) {
+    const button = dialog.getByRole('button', { name: 'Copy', exact: true }).nth(i);
+    await button.click();
+    await expect(page.getByText('Copied', { exact: true }).last()).toBeVisible();
+    await expect(button).toBeFocused();
+    await page.evaluate("document.body.appendChild(Object.assign(document.createElement('textarea'), { id: 'pasted' })).focus()");
+    await page.keyboard.press('ControlOrMeta+V');
+    copied.push(await page.locator('#pasted').inputValue());
+    await page.locator('#pasted').evaluate((el) => el.remove());
+  }
+  expect(copied[0]).toBe(key);
+  expect(JSON.parse(copied[1]!).mcpServers['paperless-ai'].headers.Authorization).toBe(`Bearer ${key}`);
+  expect(JSON.parse(copied[2]!).mcpServers['paperless-ai'].env.PAPERLESS_AI_API_KEY).toBe(key);
+  await dialog.getByRole('button', { name: 'Done' }).click();
+});
+
 test('builds a workflow on the canvas, tests it and runs it on a document', async ({ page }) => {
   await login(page);
   await page.goto('/workflows/new');

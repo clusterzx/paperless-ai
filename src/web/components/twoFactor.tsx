@@ -3,6 +3,7 @@ import { Copy, Download, KeyRound, ShieldCheck, ShieldOff } from 'lucide-react';
 import type { TwoFactorSetup, TwoFactorStatus } from '@shared/api';
 import { Alert, Badge, Button, Card, Field, Input, Modal, Skeleton, useToast } from './ui';
 import { errorMessage, get, post } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { useAsync } from '../lib/hooks';
 import { formatDate } from '../lib/format';
 import { t } from '../lib/i18n';
@@ -162,7 +163,7 @@ function SetupModal({
                 variant="ghost"
                 icon={<Copy className="size-3.5" />}
                 onClick={() =>
-                  navigator.clipboard.writeText(setup.secret).then(
+                  copyText(setup.secret).then(
                     () => toast.success(t('Key copied')),
                     () => toast.error(t('Copying failed')),
                   )
@@ -327,7 +328,7 @@ function RecoveryCodesModal({ codes, onClose }: { codes: string[] | null; onClos
             size="sm"
             icon={<Copy className="size-3.5" />}
             onClick={() =>
-              navigator.clipboard.writeText(text).then(
+              copyText(text).then(
                 () => toast.success(t('Recovery codes copied')),
                 () => toast.error(t('Copying failed')),
               )

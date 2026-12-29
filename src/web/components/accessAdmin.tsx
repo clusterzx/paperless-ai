@@ -31,6 +31,7 @@ import {
 } from './ui';
 import { AvatarEditor } from './avatarEditor';
 import { del, errorMessage, get, patch, post } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { useAsync } from '../lib/hooks';
 import { formatDate, timeAgo } from '../lib/format';
 import { useSession } from '../lib/session';
@@ -604,7 +605,7 @@ function NewKeyModal({
             <Button
               icon={<Copy className="size-4" />}
               onClick={() =>
-                navigator.clipboard.writeText(key).then(
+                copyText(key).then(
                   () => toast.success(t('Copied')),
                   () => toast.error(t('Copying failed')),
                 )

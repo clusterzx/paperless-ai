@@ -22,6 +22,7 @@ import {
   useToast,
 } from '../components/ui';
 import { errorMessage, get, post } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { useAsync } from '../lib/hooks';
 import { cn, formatNumber } from '../lib/format';
 import { locale, t } from '../lib/i18n';
@@ -345,7 +346,7 @@ function FeedModal({ open, onClose }: { open: boolean; onClose: () => void }) {
               icon={<Copy className="size-4" />}
               disabled={!url}
               onClick={() =>
-                navigator.clipboard.writeText(url).then(
+                copyText(url).then(
                   () => toast.success(t('Link copied')),
                   () => toast.error(t('Copying failed')),
                 )
