@@ -170,6 +170,13 @@ describe('OllamaClient.complete', () => {
     expect(chatBodies()[2].think).toBeUndefined();
   });
 
+  it('says that a streamed answer was cut off after some text (#1198)', async () => {
+    llm.reply({ content: 'Half an ans', finishReason: 'length' });
+    const { text, chunks } = await collect(client().stream(messages));
+    expect(text).toBe('Half an ans');
+    expect(chunks.slice(-2).map((c) => c.type)).toEqual(['truncated', 'usage']);
+  });
+
   it('takes the JSON answer from the thinking when the content is empty', async () => {
     llm.reply({ content: '', thinking: 'Let me see. {"title":"from thinking"}' });
     const res = await client({ model: 'gpt-oss:20b', think: 'low' }).complete(messages, { jsonSchema: schema });

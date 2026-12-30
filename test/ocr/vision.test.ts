@@ -47,8 +47,8 @@ async function fakeModel(kind: 'ollama' | 'openai', answers: string[]) {
       res.end(
         JSON.stringify(
           kind === 'ollama'
-            ? { message: { role: 'assistant', content: text }, done: true }
-            : { choices: [{ message: { role: 'assistant', content: text } }] },
+            ? { message: { role: 'assistant', content: text }, done: true, prompt_eval_count: 1500, eval_count: 40 }
+            : { choices: [{ message: { role: 'assistant', content: text } }], usage: { prompt_tokens: 1500, completion_tokens: 40 } },
         ),
       );
     });
@@ -295,6 +295,17 @@ describe('vision model OCR', () => {
     );
     // 1754 px, then 1315 px; a quarter less would be below 1000 px.
     expect(m.sides).toEqual([1754, 1315]);
+  });
+
+  it('reports the tokens of every answered page, not of stored ones (#1198)', async () => {
+    for (const provider of ['ollama', 'openai'] as const) {
+      const m = await fakeModel(provider, ['Seite eins', 'Seite zwei']);
+      closers.push(m.close);
+      const seen: number[] = [];
+      const engine = new VisionOcrEngine(settings({ provider, url: m.url }), 0, null, (u) => seen.push(u.promptTokens, u.completionTokens, u.totalTokens));
+      await engine.run(makeScanPdf(2), { dpi: 150, maxPages: 0 });
+      expect(seen).toEqual([1500, 40, 1540, 1500, 40, 1540]);
+    }
   });
 
   it('sizes the context from the page size limit and takes the one of the analysis on the same model', () => {
@@ -554,6 +565,10 @@ describe('vision model OCR in the archive', () => {
       engine: 'vision',
       provider: 'glm-ocr',
     });
+    // Its tokens are in the statistics (#1198), without counting as an analysis.
+    const usage = h.ctx.repos.usage.stats();
+    expect(usage.byFeature.find((f) => f.feature === 'ocr')).toEqual({ feature: 'ocr', calls: 1, tokens: 1540 });
+    expect(usage.distribution.reduce((s, b) => s + b.count, 0)).toBe(usage.analyses);
     // The history names the model, not PaddleOCR.
     const activity = (await h.inject({ method: 'GET', url: `/api/documents/${id}/activity`, headers: { cookie } })).json() as {
       kind: string;

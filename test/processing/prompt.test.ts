@@ -47,9 +47,9 @@ describe('enabledFields / buildJsonSchema', () => {
   it('uses enums for restricted tags, correspondents and document types', () => {
     const cfg = config({ processing: { restrict: { tags: true, correspondents: true, documentTypes: true } } });
     const schema = buildJsonSchema(cfg.processing, ctx) as unknown as Schema;
-    expect((schema.properties.tags.items as { enum: string[] }).enum).toEqual(ctx.tags);
+    expect((schema.properties.tags.items as { enum: string[] }).enum).toEqual(['Insurance', 'Invoice', 'Tax']);
     expect(schema.properties.correspondent.enum).toEqual([...ctx.correspondents, '']);
-    expect(schema.properties.document_type.enum).toEqual([...ctx.documentTypes, '']);
+    expect(schema.properties.document_type.enum).toEqual(['Contract', 'Invoice', '']);
   });
 
   it('skips enums for very long lists', () => {
@@ -121,9 +121,9 @@ describe('buildSystemPrompt', () => {
       },
     });
     const prompt = buildSystemPrompt(cfg.processing, ctx);
-    expect(prompt).toContain('Tags: Invoice, Insurance, Tax');
+    expect(prompt).toContain('Tags: Insurance, Invoice, Tax');
     expect(prompt).toContain('From: ACME, City Utilities');
-    expect(prompt).toContain('Types: Invoice, Contract');
+    expect(prompt).toContain('Types: Contract, Invoice');
     expect(prompt).toContain('Fields: Amount');
     expect(prompt).not.toContain('%');
   });
@@ -147,13 +147,13 @@ describe('buildSystemPrompt', () => {
     const plain = buildSystemPrompt(config().processing, ctx);
     expect(plain).not.toContain('Existing tags');
     const existing = buildSystemPrompt(config({ processing: { useExistingData: true } }).processing, ctx);
-    expect(existing).toContain('Existing tags (prefer these): Invoice, Insurance, Tax');
+    expect(existing).toContain('Existing tags (prefer these): Insurance, Invoice, Tax');
     expect(existing).toContain('Existing correspondents (prefer these): ACME, City Utilities');
-    expect(existing).toContain('Existing document types (prefer these): Invoice, Contract');
+    expect(existing).toContain('Existing document types (prefer these): Contract, Invoice');
     const restricted = buildSystemPrompt(config({ processing: { useExistingData: true, restrict: { tags: true, correspondents: true } } }).processing, ctx);
     expect(restricted).not.toContain('Existing tags');
     expect(restricted).not.toContain('Existing correspondents');
-    expect(restricted).toContain('tags: ONLY use tags from this list: Invoice, Insurance, Tax');
+    expect(restricted).toContain('tags: ONLY use tags from this list: Insurance, Invoice, Tax');
     expect(restricted).toContain('correspondent: ONLY use one of: ACME, City Utilities');
   });
 
@@ -168,6 +168,23 @@ describe('buildSystemPrompt', () => {
     const prompt = buildSystemPrompt(config({ processing: { useExistingData: true } }).processing, { ...ctx, tags: many });
     expect(prompt).toMatch(/… \(\+\d+ more\)/);
     expect(estimateTokens(prompt)).toBeLessThan(10_000);
+    // The most used ones (first in the list) are kept.
+    expect(prompt).toContain('some-long-tag-name-0,');
+    expect(prompt).not.toContain('some-long-tag-name-2999');
+  });
+
+  it('stays the same when filing a document changes which names are used most (prompt caching, #1198)', () => {
+    const later: PromptContext = {
+      ...ctx,
+      tags: ['Tax', 'Invoice', 'Insurance'],
+      correspondents: ['City Utilities', 'ACME'],
+      documentTypes: ['Contract', 'Invoice'],
+    };
+    for (const restrict of [{}, { tags: true, correspondents: true, documentTypes: true }]) {
+      const cfg = config({ processing: { useExistingData: true, restrict } });
+      expect(buildSystemPrompt(cfg.processing, later)).toBe(buildSystemPrompt(cfg.processing, ctx));
+      expect(JSON.stringify(buildJsonSchema(cfg.processing, later))).toBe(JSON.stringify(buildJsonSchema(cfg.processing, ctx)));
+    }
   });
 });
 

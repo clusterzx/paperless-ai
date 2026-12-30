@@ -616,7 +616,7 @@ export class HistoryRepo {
 // ---------------------------------------------------------------- usage
 
 export interface NewUsage {
-  feature: 'process' | 'manual' | 'playground' | 'chat' | 'rag' | 'test' | 'calendar' | 'workflow' | 'metadata';
+  feature: 'process' | 'manual' | 'playground' | 'chat' | 'rag' | 'test' | 'calendar' | 'workflow' | 'metadata' | 'ocr';
   documentId?: number | null;
   provider?: string;
   model?: string;

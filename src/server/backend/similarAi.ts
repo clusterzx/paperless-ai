@@ -77,7 +77,10 @@ export async function aiSimilarGroups(ctx: AppContext, items: NamedItem[], kind:
     } catch {
       continue;
     }
-    for (const g of answer.groups ?? []) {
+    const found = Array.isArray(answer.groups) ? answer.groups : [];
+    // Cut off at the limit: the last group is not complete, and a part of a name can be another name.
+    if (res.truncated) found.pop();
+    for (const g of found) {
       if (!Array.isArray(g.names)) continue;
       const members = [...new Set(g.names.filter((n): n is string => typeof n === 'string').map((n) => byName.get(normalizeName(n))).filter((i): i is NamedItem => Boolean(i)))];
       if (members.length < 2) continue;

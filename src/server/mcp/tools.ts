@@ -285,6 +285,7 @@ export const TOOLS: ToolDef[] = [
     annotations: { readOnlyHint: true, openWorldHint: true },
     run: async (a, t) => {
       let answer = '';
+      let truncated = false;
       let sources: RagSource[] = [];
       for await (const e of t.rag.chat(a.question, (a.history ?? []) as ChatTurn[], {
         scope: t.scope,
@@ -294,9 +295,11 @@ export const TOOLS: ToolDef[] = [
         if (e.type === 'delta') answer += e.text;
         else if (e.type === 'sources') sources = e.sources;
         else if (e.type === 'error') throw new ToolError(e.message);
+        else if (e.type === 'done') truncated = e.truncated === true;
       }
       return {
         answer,
+        ...(truncated ? { truncated, note: 'The answer was cut off at the output limit, its end is missing. Ask a narrower question for the rest.' } : {}),
         sources: sources.map((s) => ({ n: s.n, document_id: s.documentId, title: s.title, correspondent: s.correspondent, created: s.created, snippet: s.snippet, url: s.url })),
       };
     },

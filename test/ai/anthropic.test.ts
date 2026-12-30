@@ -141,6 +141,13 @@ describe('AnthropicClient.stream', () => {
     expect(chunks.at(-1)).toEqual({ type: 'usage', usage: { promptTokens: 12, completionTokens: 4, totalTokens: 16 } });
   });
 
+  it('says that the answer was cut off after some text (#1198)', async () => {
+    llm.reply({ content: 'Half an ans', finishReason: 'max_tokens', usage: { prompt_tokens: 12, completion_tokens: 4 } });
+    const { text, chunks } = await collect(client().stream(messages));
+    expect(text).toBe('Half an ans');
+    expect(chunks.slice(-2).map((c) => c.type)).toEqual(['truncated', 'usage']);
+  });
+
   it('explains a stream that ended before the answer', async () => {
     llm.reply({ content: '', finishReason: 'max_tokens' });
     await expect(collect(client().stream(messages))).rejects.toThrow(/whole output budget/);

@@ -11,6 +11,7 @@
 import { HttpError, QUOTA_EXHAUSTED, request, trimSlash } from '../util/http.js';
 import { parseSse, ThinkFilter } from './stream.js';
 import {
+  addUsage,
   AiError,
   type ChatMessage,
   type CompletionOptions,
@@ -226,6 +227,8 @@ export class OpenAiCompatibleClient implements LlmClient {
   async complete(messages: ChatMessage[], opts: CompletionOptions = {}): Promise<CompletionResult> {
     const started = Date.now();
     const call: CallState = {};
+    /** Tokens of all requests: also of one whose answer was of no use. */
+    let spent = emptyUsage();
     for (let attempt = 0; attempt < 5; attempt++) {
       const body = this.buildBody(messages, opts, false, call);
       try {
@@ -238,6 +241,7 @@ export class OpenAiCompatibleClient implements LlmClient {
           retryDelayMs: 2000,
           signal: opts.signal,
         });
+        spent = addUsage(spent, toUsage(res?.usage));
         const choice = res?.choices?.[0];
         const text = contentText(choice?.message?.content);
         if (!text && choice?.message?.refusal) throw new AiError(`Model refused: ${choice.message.refusal}`);
@@ -247,11 +251,11 @@ export class OpenAiCompatibleClient implements LlmClient {
             this.caps.reasoning = true;
             continue;
           }
-          throw outOfBudget(body[this.caps.tokenParam]);
+          throw outOfBudget(body[this.caps.tokenParam], spent);
         }
         return {
           text,
-          usage: toUsage(res?.usage),
+          usage: spent,
           model: res?.model ?? this.model,
           durationMs: Date.now() - started,
           truncated: choice?.finish_reason === 'length',
@@ -320,6 +324,7 @@ export class OpenAiCompatibleClient implements LlmClient {
       this.caps.reasoning = true; // next requests get the reasoning budget
       throw outOfBudget(undefined);
     }
+    if (finish === 'length') yield { type: 'truncated' };
     if (usage) yield { type: 'usage', usage };
   }
 
@@ -434,10 +439,12 @@ export function contentText(content: unknown): string {
     .join('');
 }
 
-function outOfBudget(budget: unknown): AiError {
+function outOfBudget(budget: unknown, usage?: Usage): AiError {
   return new AiError(
     `The model used its whole output budget${typeof budget === 'number' ? ` (${budget} tokens)` : ''} before answering – usually for reasoning. ` +
       'Increase "Answer tokens" in Settings → AI provider → Advanced or choose a model that reasons less.',
+    false,
+    { usage },
   );
 }
 interface OpenAiUsage {

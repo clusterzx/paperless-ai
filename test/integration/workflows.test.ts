@@ -113,6 +113,50 @@ describe('workflows in the built-in archive', () => {
     expect(back.archive_serial_number).toBeNull();
   });
 
+  it('never writes a value of the AI that was cut off at the output limit (#1198)', async () => {
+    h = await createHarness({ archive: 'builtin' });
+    const cookie = await h.login();
+    const meta = h.ctx.metadata(local().ensureDefaultLibrary());
+    const field = await meta.resolveCustomField('Nummer', true, 'string');
+    const id = await ingest(['Rechnung INV-2024-0815']);
+    const wf = await create(cookie, def({ trigger: { type: 'manual' }, actions: [{ type: 'ai_extract', question: 'The invoice number', field: 'Nummer' }] }));
+    const run = async () => {
+      const res = await h.inject({ method: 'POST', url: `/api/workflows/${wf.id}/run`, headers: { cookie }, payload: { documentIds: [id] } });
+      expect(res.statusCode, res.body).toBe(200);
+      await settle();
+      return h.ctx.repos.workflows.runs({ workflowId: wf.id, limit: 1 })[0];
+    };
+    const value = async () => (await doc(id, cookie)).custom_fields?.find((f) => f.field === field!.id)?.value;
+    const limits = () => h.llm.chatRequests().map((r) => r.body!.max_tokens);
+
+    // Cut off twice: the step fails, nothing is written and nothing is remembered.
+    h.llm.clearRequests();
+    h.llm.reply({ content: '{"value": "INV-20', finishReason: 'length' });
+    expect(await run()).toMatchObject({ status: 'failed', error: expect.stringContaining('cut off') });
+    expect(limits()).toEqual([300, 1500]);
+    expect(await value()).toBeUndefined();
+
+    // Cut off once: asked again with more room.
+    h.llm.clearRequests();
+    h.llm.reply((req) =>
+      Number(req.body.max_tokens) <= 300 ? { content: '{"value": "INV-20', finishReason: 'length' } : '{"value": "INV-2024-0815", "reason": "It is printed at the top."}',
+    );
+    await run();
+    expect(limits()).toEqual([300, 1500]);
+    expect(await value()).toBe('INV-2024-0815');
+
+    // Half a value stored by an earlier version (no reason: it comes last) is asked again, a whole one is not.
+    const stored = await local().getDocument(SYSTEM_SCOPE, id);
+    h.ctx.repos.workflows.cacheAnswer(id, stored.modified ?? '', 'x:The invoice number', { value: 'INV-20' });
+    h.llm.clearRequests();
+    h.llm.reply('{"value": "INV-2024-0815"}');
+    await run();
+    expect(limits()).toEqual([300]);
+    expect(await value()).toBe('INV-2024-0815');
+    await run();
+    expect(limits()).toEqual([300]);
+  });
+
   it('skips the analysis of new documents and asks the AI only when the rest matched (cached)', async () => {
     h = await createHarness({ archive: 'builtin' });
     const cookie = await h.login();

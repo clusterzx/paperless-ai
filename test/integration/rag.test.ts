@@ -288,8 +288,34 @@ describe('RAG with embeddings (hybrid search)', () => {
     const res = await h.inject({ method: 'POST', url: '/api/rag/ask', headers: h.apiKeyHeaders(), payload: { question: 'electricity bill amount' } });
     expect(res.json()).toMatchObject({
       answer: 'The electricity bill was 89.50 EUR [1].',
+      truncated: false,
       sources: expect.arrayContaining([expect.objectContaining({ doc_id: 1, title: 'Electricity bill', correspondent: 'City Power', date: '2024-03-31' })]),
     });
+  });
+
+  it('says that an answer was cut off at the output limit (#1198)', async () => {
+    const whole = h.llm.handler;
+    h.llm.reply((req) => (req.stream ? { content: 'The electricity bill was 89', finishReason: 'length' } : '{"query": "electricity bill", "keywords": []}'));
+    try {
+      const res = await h.inject({ method: 'POST', url: '/api/rag/ask', headers: h.apiKeyHeaders(), payload: { question: 'electricity bill amount' } });
+      expect(res.json()).toMatchObject({ answer: 'The electricity bill was 89', truncated: true });
+      const chat = await h.inject({ method: 'POST', url: '/api/rag/chat', headers: h.apiKeyHeaders(), payload: { question: 'electricity bill amount' } });
+      expect((parseSsePayload(chat.payload) as ChatStreamEvent[]).at(-1)).toMatchObject({ type: 'done', truncated: true });
+    } finally {
+      h.llm.handler = whole;
+    }
+  });
+
+  it('searches with the whole words of a cut-off query analysis only (#1198)', async () => {
+    const whole = h.llm.handler;
+    try {
+      h.llm.reply({ content: '{"query": "power costs", "keywords": ["electricity", "Strom", "Rechn', finishReason: 'length' });
+      expect(await h.rag.analyzeQuery('What did I pay for power?')).toEqual({ query: 'power costs', keywords: ['electricity', 'Strom'] });
+      h.llm.reply({ content: '{"query": "power co', finishReason: 'length' });
+      expect(await h.rag.analyzeQuery('What did I pay for power?')).toEqual({ query: 'What did I pay for power?', keywords: [] });
+    } finally {
+      h.llm.handler = whole;
+    }
   });
 
   it('re-indexes changed documents only', async () => {

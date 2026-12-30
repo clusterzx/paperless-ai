@@ -85,13 +85,17 @@ export const ragRoutes =
       async (req) => {
         requireEnabled();
         let answer = '';
+        let truncated = false;
         let sources: RagSource[] = [];
         for await (const e of rag.chat(req.body.question, [], { scope: req.access! })) {
           if (e.type === 'delta') answer += e.text;
           else if (e.type === 'sources') sources = e.sources;
+          else if (e.type === 'done') truncated = e.truncated === true;
         }
         return {
           answer,
+          // The answer stopped at the output limit: its end is missing.
+          truncated,
           sources: sources.map((s) => ({ title: s.title, snippet: s.snippet, correspondent: s.correspondent, date: s.created, doc_id: s.documentId })),
         };
       },

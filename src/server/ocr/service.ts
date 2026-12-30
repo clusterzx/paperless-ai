@@ -97,9 +97,12 @@ export class OcrService {
   }
 
   /** What reads the documents: PaddleOCR, or the vision model of the settings (#1055). */
-  private documentEngine(): OcrEngine {
+  private documentEngine(documentId: number): OcrEngine {
     if (this.cfg.engine !== 'vision') return this.getEngine();
-    return new VisionOcrEngine(this.cfg.vision, sharedOllamaContext(this.ctx.cfg.ai, this.cfg.vision), this.visionPages);
+    const vision = this.cfg.vision;
+    return new VisionOcrEngine(vision, sharedOllamaContext(this.ctx.cfg.ai, vision), this.visionPages, (usage, durationMs) =>
+      this.ctx.recordUsage('ocr', { usage, model: vision.model.trim(), durationMs }, documentId),
+    );
   }
 
   /** The documents can be read: a vision model only needs the page rendering (PDFium, sharp), not the OCR models. */
@@ -274,7 +277,7 @@ export class OcrService {
     this.active = { documentId: doc.id, title: doc.title ?? null, page: 0, pages: 0 };
     try {
       const bytes = await this.documentFile(doc.id, opts.signal);
-      const result = await this.documentEngine().run(
+      const result = await this.documentEngine(doc.id).run(
         bytes,
         { dpi: preset.dpi, maxPages: this.cfg.maxPages },
         (page, pages) => {

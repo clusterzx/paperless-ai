@@ -18,6 +18,8 @@ export interface ChatMessage {
   streaming?: boolean;
   model?: string;
   tokens?: number;
+  /** The answer stopped at the output limit. */
+  truncated?: boolean;
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -64,7 +66,8 @@ export function useChatStream(endpoint: string | null, initial: ChatMessage[] = 
             else if (e.type === 'sources') update((m) => ({ ...m, sources: e.sources }));
             else if (e.type === 'status') update((m) => ({ ...m, status: e.message }));
             else if (e.type === 'error') update((m) => ({ ...m, error: e.message, status: null }));
-            else if (e.type === 'done') update((m) => ({ ...m, model: e.model, tokens: e.usage?.totalTokens, status: null }));
+            else if (e.type === 'done')
+              update((m) => ({ ...m, model: e.model, tokens: e.usage?.totalTokens, truncated: e.truncated, status: null }));
           },
           c.signal,
         );
@@ -306,6 +309,13 @@ export function MessageView({
       {message.error && (
         <Alert tone="danger" className="mt-3">
           {message.error}
+        </Alert>
+      )}
+      {message.truncated && (
+        <Alert tone="warn" className="mt-3">
+          {t(
+            'The answer reached the length limit and stops here. Ask for the missing part, or raise “Answer tokens” in the AI settings.',
+          )}
         </Alert>
       )}
       {!message.streaming && message.content && (

@@ -12,6 +12,7 @@ import { wrapError } from './openai.js';
 import { parseNdjson, ThinkFilter } from './stream.js';
 import { estimateTokens } from './tokens.js';
 import {
+  addUsage,
   AiError,
   type ChatMessage,
   type CompletionOptions,
@@ -132,6 +133,8 @@ export class OllamaClient implements LlmClient {
   async complete(messages: ChatMessage[], opts: CompletionOptions = {}): Promise<CompletionResult> {
     const started = Date.now();
     let res = await this.chat(messages, opts);
+    /** Tokens of all requests: also of one whose answer was of no use. */
+    let spent = usage(res);
     if (!this.thinks && this.opts.think !== 'off') {
       const thought = Boolean(res.message?.thinking?.trim());
       // A model that thinks (gemma4 does by default when `think` is not sent): from now on its
@@ -141,6 +144,7 @@ export class OllamaClient implements LlmClient {
       if (res.done_reason === 'length' && (thought || !res.message?.content?.trim())) {
         thinkingModels.add(this.key);
         res = await this.chat(messages, opts);
+        spent = addUsage(spent, usage(res));
       }
     }
     let text = res.message?.content ?? '';
@@ -155,9 +159,11 @@ export class OllamaClient implements LlmClient {
     if (!text.trim() && res.done_reason === 'length') {
       throw new AiError(
         'The model used its whole output budget before answering – usually for thinking. Increase "Answer tokens" in Settings → AI provider → Advanced or choose a model that thinks less.',
+        false,
+        { usage: spent },
       );
     }
-    return { text, usage: usage(res), model: res.model ?? this.model, durationMs: Date.now() - started, truncated: res.done_reason === 'length' };
+    return { text, usage: spent, model: res.model ?? this.model, durationMs: Date.now() - started, truncated: res.done_reason === 'length' };
   }
 
   private async chat(messages: ChatMessage[], opts: CompletionOptions): Promise<OllamaChatResponse> {
@@ -252,6 +258,7 @@ export class OllamaClient implements LlmClient {
           thinkingModels.add(this.key); // next requests get room for the thinking
           throw new AiError('The model used its whole output budget before answering – usually for thinking. Please try again.');
         }
+        if (chunk.done_reason === 'length') yield { type: 'truncated' };
         yield { type: 'usage', usage: usage(chunk) };
         break;
       }

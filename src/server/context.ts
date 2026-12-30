@@ -245,8 +245,13 @@ export class AppContext {
 
   recordUsage(feature: NewUsage['feature'], result: Pick<CompletionResult, 'usage' | 'model' | 'durationMs'> | { usage: Usage; model: string; durationMs?: number }, documentId?: number | null): void {
     try {
-      // Question and chat requests may use the separate chat provider (#1141).
-      const provider = feature === 'rag' || feature === 'chat' ? chatAi(this.cfg).provider : this.cfg.ai.provider;
+      // Question and chat requests may use the separate chat provider (#1141), the OCR has its own.
+      const provider =
+        feature === 'rag' || feature === 'chat'
+          ? chatAi(this.cfg).provider
+          : feature === 'ocr'
+            ? this.cfg.ocr.vision.provider
+            : this.cfg.ai.provider;
       this.repos.usage.add({
         feature,
         documentId,

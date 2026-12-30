@@ -49,6 +49,28 @@ describe('document chat', () => {
     expect(h.ctx.repos.usage.stats().byFeature).toContainEqual({ feature: 'chat', calls: 1, tokens: 88 });
   });
 
+  it('says that the answer was cut off at the output limit (#1198)', async () => {
+    const whole = h.llm.handler;
+    h.llm.reply({ content: 'The total is 89', finishReason: 'length', usage: { prompt_tokens: 0, completion_tokens: 0 } });
+    try {
+      const res = await h.inject({ method: 'POST', url: '/api/chat/document/1', headers: auth, payload: { message: 'What is the total?' } });
+      const events = parseSsePayload(res.payload) as ChatStreamEvent[];
+      expect(deltas(events)).toBe('The total is 89');
+      expect(events.at(-1)).toMatchObject({ type: 'done', truncated: true });
+      // The browser extension shows only text.
+      await h.inject({ method: 'GET', url: '/chat/init/1', headers: auth });
+      const old = await h.inject({ method: 'POST', url: '/chat/message', headers: auth, payload: { documentId: 1, message: 'What is the total?' } });
+      const lines = parseSsePayload(old.payload);
+      expect(lines.at(-1)).toBe('[DONE]');
+      expect((lines.at(-2) as { content: string }).content).toContain('cut off');
+      await h.inject({ method: 'POST', url: '/chat/message', headers: auth, payload: { documentId: 1, message: 'Go on' } });
+      expect(lastMessages()[2]).toEqual({ role: 'assistant', content: 'The total is 89' });
+    } finally {
+      h.llm.handler = whole;
+      await h.inject({ method: 'GET', url: '/chat/init/1', headers: auth });
+    }
+  });
+
   it('sends the conversation history', async () => {
     await h.inject({
       method: 'POST',
