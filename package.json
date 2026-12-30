@@ -99,6 +99,7 @@
     "globals": "^16.5.0",
     "lucide-react": "^1.49.0",
     "marked": "^18.0.14",
+    "pdfjs-dist": "^6.5.438",
     "prettier": "^3.6.2",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

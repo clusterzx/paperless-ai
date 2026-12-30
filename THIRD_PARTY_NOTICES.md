@@ -26,7 +26,7 @@ Applies to Paperless-AI **4.x.x**: the Docker images `clusterzx/paperless-ai:lat
 | SQLite | `node_modules/better-sqlite3` | yes | Public domain |
 | Transformers.js | `node_modules/@huggingface/transformers` | yes | Apache-2.0 |
 | All Node.js packages (181) | `node_modules` | yes | [Section 3](#3-server-components-in-the-image) |
-| Web interface: bundled libraries and Geist fonts (13 packages) | `dist/public` | yes | [Section 5](#5-web-interface) |
+| Web interface: bundled libraries and Geist fonts (14 packages) | `dist/public` | yes | [Section 5](#5-web-interface) |
 | Local embedding model (multilingual-e5-small) | downloaded on first use | no | MIT |
 | LibreOffice (WebAssembly), Office converter | downloaded on first use | no | MPL-2.0 |
  
@@ -316,6 +316,7 @@ The web interface in `dist/public` is a Vite build. It bundles the following pac
 | [dompurify](https://github.com/cure53/DOMPurify) | 3.4.16 | Apache-2.0 (chosen from MPL-2.0 OR Apache-2.0) | Copyright (c) Cure53 and other contributors | [L02](#l02) |
 | [lucide-react](https://github.com/lucide-icons/lucide) | 1.49.0 | ISC | Copyright (c) 2026 Lucide Icons and Contributors<br>Copyright (c) 2013-present Cole Bemis | [L18](#l18) |
 | [marked](https://github.com/markedjs/marked) | 18.0.14 | MIT | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)<br>Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/)<br>Copyright © 2004, John Gruber | [L27](#l27) |
+| [pdfjs-dist](https://github.com/mozilla/pdf.js) | 6.5.438 | Apache-2.0 | Copyright 2024 Mozilla Foundation | [L02](#l02) |
 | [react](https://github.com/react/react) | 19.3.0 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | [L19](#l19) |
 | [react-dom](https://github.com/react/react) | 19.3.0 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | [L19](#l19) |
 | [regexparam](https://github.com/lukeed/regexparam) | 3.0.0 | MIT | Copyright (c) Luke Edwards &lt;luke.edwards05@gmail.com&gt; (lukeed.com) | [L19](#l19) |
@@ -325,6 +326,8 @@ The web interface in `dist/public` is a Vite build. It bundles the following pac
 | [vite](https://github.com/vitejs/vite) | 8.3.7 | MIT | Copyright (c) 2019-present, VoidZero Inc. and Vite contributors | [L19](#l19) |
 | [wouter](https://github.com/molefrog/wouter) | 3.13.0 | Unlicense | Author: Alexey Taktarov (no copyright notice in the package) | [L30](#l30) |
  
+pdf.js comes with files by others, in `assets/pdfjs-6.5.438/` next to the text of their licenses: character maps by Adobe Systems (`cmaps`, BSD-3-Clause), the Foxit standard fonts from PDFium (`standard_fonts`, BSD-3-Clause), and the image decoders OpenJPEG (BSD-2-Clause) and JBIG2 from PDFium (BSD-3-Clause) (`wasm`, here compiled to JavaScript). The Liberation fonts of the package are not included.
+
 ## 6. Base images
  
 - **CPU (`latest`):** based on [`node:22-bookworm-slim`](https://hub.docker.com/_/node) (Debian 12 and Node.js 22). The copyright and license information of the Debian packages is in the image under `/usr/share/doc/*/copyright`. Node.js: MIT License together with the licenses of its bundled components, see [Node.js LICENSE](https://github.com/nodejs/node/blob/v22.x/LICENSE).

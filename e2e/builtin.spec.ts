@@ -2,7 +2,7 @@
  * End-to-end test of the built-in archive: setup without Paperless-ngx, upload, the document page,
  * trash. Runs against its own demo server (playwright.builtin.config.ts).
  */
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { makePdf } from '../test/helpers/pdf.js';
 import { makeBarcodePdf } from '../test/helpers/barcodes.js';
@@ -1376,3 +1376,58 @@ for (const { name, locale, texts } of [
     await context.close();
   });
 }
+
+test('draws the pages of a PDF on a phone, whose browser shows none inside of a page', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ ...devices['Pixel 7'], baseURL });
+  await context.addInitScript(() => localStorage.setItem('pai-support-snoozed-until', String(Date.now() + 86_400_000)));
+  const page = await context.newPage();
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  await login(page);
+  problems.length = 0;
+
+  const pages = Array.from({ length: 12 }, (_, i) => [`Handbuch, Seite ${i + 1}`, 'Montage und Pflege']);
+  const upload = await appRequest(page).post('/api/documents/upload?skipAnalysis=true', {
+    multipart: { file: { name: 'handbuch.pdf', mimeType: 'application/pdf', buffer: makePdf(pages) }, skipAnalysis: 'true' },
+  });
+  const { results } = (await upload.json()) as { results: { documentId: number }[] };
+  const id = results[0]!.documentId;
+  await page.goto(`/documents/${id}`);
+
+  const viewer = page.getByRole('region', { name: /handbuch/i });
+  await expect(viewer).toBeVisible();
+  await expect(page.locator('iframe')).toHaveCount(0);
+  const first = viewer.getByRole('img', { name: 'Page 1', exact: true });
+  await expect(first.locator('canvas')).toBeVisible();
+  const inked = () =>
+    first.locator('canvas').evaluate((el) => {
+      const c = el as unknown as { width: number; height: number; getContext(type: '2d'): { getImageData(...area: number[]): { data: Uint8ClampedArray } } };
+      const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+      return data.some((v, i) => i % 4 === 0 && v < 100);
+    });
+  expect(await inked()).toBe(true);
+
+  // Only the pages near the visible part take memory.
+  const last = viewer.getByRole('img', { name: 'Page 12', exact: true });
+  await expect(last.locator('canvas')).toHaveCount(0);
+  await last.scrollIntoViewIfNeeded();
+  await expect(last.locator('canvas')).toBeVisible();
+  await expect(first.locator('canvas')).toHaveCount(0);
+
+  const width = (await last.boundingBox())!.width;
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(async () => (await last.boundingBox())!.width).toBeGreaterThan(width * 1.4);
+  // The page itself does not scroll sideways, only the viewer.
+  expect(await page.locator('main').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await expect(page.getByRole('link', { name: 'Open in a new tab' })).toHaveAttribute('href', `/api/documents/${id}/file`);
+  expect(problems).toEqual([]);
+
+  // A file the viewer cannot read: say so and offer the file.
+  await page.route(`**/api/documents/${id}/file`, (route) =>
+    route.fulfill({ contentType: 'application/pdf', body: 'not a PDF' }),
+  );
+  await page.reload();
+  await expect(page.getByText('The PDF could not be displayed')).toBeVisible();
+  await context.close();
+});
