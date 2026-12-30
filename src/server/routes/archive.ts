@@ -405,6 +405,8 @@ export const archiveRoutes =
       after: z.enum(['delete', 'move']).default('delete'),
       tags: z.array(z.string().max(128)).max(50).default([]),
       skipAnalysis: z.boolean().default(false),
+      /** Each file with several pages is a stack that waits to be split. */
+      stack: z.boolean().default(false),
       enabled: z.boolean().default(true),
     });
     const folderDto = (r: {
@@ -416,7 +418,7 @@ export const archiveRoutes =
       after: WatchFolder['after'];
       enabled: number;
     }): WatchFolder => {
-      const hints = JSON.parse(r.hints || '{}') as { tags?: string[]; skipAnalysis?: boolean };
+      const hints = JSON.parse(r.hints || '{}') as { tags?: string[]; skipAnalysis?: boolean; stack?: boolean };
       return {
         id: r.id,
         libraryId: r.library_id,
@@ -425,6 +427,7 @@ export const archiveRoutes =
         after: r.after,
         tags: hints.tags ?? [],
         skipAnalysis: Boolean(hints.skipAnalysis),
+        stack: Boolean(hints.stack),
         enabled: Boolean(r.enabled),
         problem: local('Watch folders').folders.problemOf(r.path),
       };
@@ -452,6 +455,7 @@ export const archiveRoutes =
       const hints = JSON.stringify({
         ...(req.body.tags.length ? { tags: req.body.tags } : {}),
         ...(req.body.skipAnalysis ? { skipAnalysis: true } : {}),
+        ...(req.body.stack ? { stack: true } : {}),
       });
       try {
         ctx.db

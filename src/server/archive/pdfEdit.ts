@@ -68,7 +68,6 @@ export async function editPages(bytes: Uint8Array, pages: PageEdit[], opts: { st
 
 /** Several PDFs, each with the given pages of the source (in their order). */
 export async function splitPdf(bytes: Uint8Array, parts: number[][]): Promise<Uint8Array[]> {
-  if (parts.length < 2) throw new ArchiveError('Split into at least two parts', 400, 'invalid_split');
   const results: Uint8Array[] = [];
   for (const part of parts)
     results.push(

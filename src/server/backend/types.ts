@@ -267,6 +267,8 @@ export interface IngestHints {
   replaces?: number;
   /** Store and index, but do not run the AI analysis. */
   skipAnalysis?: boolean;
+  /** A scan of several documents without separator sheets: not analysed as a whole, it waits to be split. */
+  stack?: boolean;
   /** Library prompt (id or name) for the analysis. */
   prompt?: number | string;
   /** Idempotency key of the channel (message id + attachment index, Idempotency-Key header, path + mtime). */

@@ -135,7 +135,7 @@ export class FolderWatcher {
     const main = b.consumeDir.trim();
     if (main) {
       const lib = b.consumeLibrary ? this.ctx.repos.libraries.get(b.consumeLibrary) : undefined;
-      out.push({ id: null, path: main, libraryId: lib && !lib.deleted_at ? lib.id : null, hints: {}, subfolders: b.consumeSubfolders, after: b.consumeAfter, actAs: null });
+      out.push({ id: null, path: main, libraryId: lib && !lib.deleted_at ? lib.id : null, hints: b.consumeStack ? { stack: true } : {}, subfolders: b.consumeSubfolders, after: b.consumeAfter, actAs: null });
     }
     const rows = this.ctx.db
       .prepare('SELECT f.* FROM intake_folders f JOIN libraries l ON l.id = f.library_id AND l.deleted_at IS NULL WHERE f.enabled = 1')

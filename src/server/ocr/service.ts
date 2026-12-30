@@ -269,6 +269,13 @@ export class OcrService {
     throw new UserError(`OCR cannot read this file type (${original.contentType}) and there is no archived PDF of it`);
   }
 
+  /** The text of every page of a file of a document, read with the engine of the settings. No text is stored. */
+  async readPages(documentId: number, bytes: Uint8Array, signal?: AbortSignal): Promise<string[]> {
+    if (!(await this.canRead())) throw new UserError(`OCR is not available in this installation (${this.missingLibraries()} missing)`);
+    const result = await this.documentEngine(documentId).run(bytes, { dpi: OCR_QUALITY_PRESETS[this.cfg.quality].dpi, maxPages: 0 }, undefined, signal);
+    return result.pages.map((p) => p.text);
+  }
+
   /** Read a document with the engine of the settings (PaddleOCR or a vision model). Writes the text back to Paperless when enabled. */
   async read(doc: ArchiveDocument, opts: { onProgress?: OcrProgress; signal?: AbortSignal } = {}): Promise<ReadResult> {
     if (!(await this.canRead())) throw new UserError(`OCR is not available in this installation (${this.missingLibraries()} missing)`);

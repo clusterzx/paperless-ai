@@ -439,7 +439,13 @@ export default function DocumentPage() {
       : 'details';
   });
   const [runWorkflow, setRunWorkflow] = useState(false);
-  const [pdfEdit, setPdfEdit] = useState<'pages' | 'split' | null>(null);
+  // ?split=1 (a stack in the inbox) opens the split dialog with a suggestion of the AI.
+  const [fromInbox] = useState(() => new URLSearchParams(window.location.search).get('split') === '1');
+  const [pdfEdit, setPdfEdit] = useState<'pages' | 'split' | null>(fromInbox ? 'split' : null);
+  useEffect(() => {
+    // Asked once: a reload of the page must not ask the AI again.
+    if (fromInbox) window.history.replaceState(null, '', window.location.pathname);
+  }, [fromInbox]);
   const [sharing, setSharing] = useState(false);
   const doc = useAsync((signal) => get<DocumentDetail>(`/api/documents/${id}`, signal), [id]);
   useLiveEvents((e) => {
@@ -642,13 +648,14 @@ export default function DocumentPage() {
       {runWorkflow && <RunWorkflowModal documentIds={[id]} onClose={() => setRunWorkflow(false)} />}
       {sharing && d && <ShareModal doc={d} onClose={() => setSharing(false)} />}
       {pdfEdit === 'pages' && d && <PageEditorModal doc={d} onClose={() => setPdfEdit(null)} onSaved={() => void doc.reload()} />}
-      {pdfEdit === 'split' && d && (
+      {pdfEdit === 'split' && d && canEdit && editablePdf(d) && (
         <SplitModal
           doc={d}
+          autoSuggest={fromInbox && Boolean(d.stack)}
           onClose={() => setPdfEdit(null)}
           onDone={(ids) => {
             setPdfEdit(null);
-            navigate(`/documents/${ids[0]}`);
+            navigate(fromInbox ? '/inbox' : `/documents/${ids[0]}`);
           }}
         />
       )}

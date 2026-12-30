@@ -54,6 +54,8 @@ export const NO_TEXT_REASON = 'No text content (OCR not finished or failed)';
 const NO_TEXT_AFTER_OCR = 'No text found, not even with OCR';
 /** Intake option: stored and read, but not analysed (until someone asks for it). */
 export const ANALYSIS_SKIPPED_REASON = 'Not analysed (intake option)';
+/** Intake option "stack": several documents in one PDF, waiting to be split (a list in the inbox). */
+export const STACK_REASON = 'Stack of documents – waiting to be split';
 /** OCR requested without the AI analysis (`analyze: false` on the OCR API or the webhook). */
 export const OCR_ONLY_REASON = 'Read with OCR, not analysed (on request)';
 /** Imported from Paperless-ngx with its metadata (new ids, no AI analysis chosen). */
@@ -395,7 +397,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       case 'skipped':
         // Without text before automatic OCR was enabled: now it can be read.
         if (state.reason === NO_TEXT_REASON && this.ocrAutomatic()) return true;
-        return state.reason !== 'reverted' && state.reason !== ANALYSIS_SKIPPED_REASON && state.reason !== OCR_ONLY_REASON && state.reason !== IMPORTED_REASON && changed;
+        return state.reason !== 'reverted' && state.reason !== ANALYSIS_SKIPPED_REASON && state.reason !== STACK_REASON && state.reason !== OCR_ONLY_REASON && state.reason !== IMPORTED_REASON && changed;
       default:
         return true;
     }
@@ -464,6 +466,10 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       Object.assign(job, { analysis: opts.analysis, force: true, analyze: undefined });
       log.info(`Document ${job.documentId}: analysis of the workflow "${opts.analysis.workflow}" taken over by the waiting job`);
     }
+    // Stored without the analysis (upload option, a split), and now the user asks for it while the
+    // document still waits for its OCR.
+    if (job.analyze === false && opts.force && opts.analyze === undefined && (opts.source === 'manual' || opts.source === 'api'))
+      Object.assign(job, { analyze: undefined, force: true, source: opts.source });
     if (INTERACTIVE_SOURCES.has(opts.source)) job.priority = true;
   }
 
@@ -694,7 +700,9 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
         if (this.ctx.cfg.ocr.enabled) this.ocr.assess(doc);
       }
       const skippedBy = this.workflows?.takeSkip(documentId) ?? null;
-      if (skippedBy && !job.force) {
+      // A stack stays one until it is split or analysed, also when it is read again or gets a new version.
+      const stack = job.analyze === false && repo.get(documentId)?.reason === STACK_REASON;
+      if (skippedBy && !job.force && !stack) {
         repo.markSkipped(documentId, doc.title, skippedBy, doc.modified ?? null);
         log.info(`Document ${documentId}: ${skippedBy}`);
         return 'skipped';
@@ -702,7 +710,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       if (job.analyze === false) {
         // A new version of an analysed document keeps its analysis; new documents wait for one.
         if (repo.get(documentId)?.status === 'processed') repo.markProcessed(documentId, doc.title, doc.modified ?? null);
-        else repo.markSkipped(documentId, doc.title, job.ocr ? OCR_ONLY_REASON : ANALYSIS_SKIPPED_REASON, doc.modified ?? null);
+        else repo.markSkipped(documentId, doc.title, stack ? STACK_REASON : job.ocr ? OCR_ONLY_REASON : ANALYSIS_SKIPPED_REASON, doc.modified ?? null);
         if (ocrError) log.warn(`Document ${documentId}: OCR failed, the text from Paperless stays (no AI analysis requested)`);
         else log.info(`Document ${documentId} stored without AI analysis (${job.ocr ? 'OCR only, on request' : 'intake option'})`);
         return 'skipped';

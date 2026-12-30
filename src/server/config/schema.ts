@@ -255,6 +255,8 @@ export const configSchema = z.object({
           consumeLibrary: z.coerce.number().int().min(0).default(0),
           /** Subfolders of the watch folder: tags (Taxes/scan.pdf → tag "Taxes") or the library (Family/Taxes/scan.pdf → library "Family", tag "Taxes"). */
           consumeSubfolders: z.enum(['tags', 'library', 'ignore']).default('tags'),
+          /** Files of the watch folder are stacks without separator sheets: not analysed, they wait to be split. */
+          consumeStack: bool(false),
           maxUploadMb: z.coerce.number().int().min(1).max(4096).default(200),
           /** Members (not only admins) may create libraries. */
           membersCreateLibraries: bool(true),

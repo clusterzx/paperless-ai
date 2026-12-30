@@ -18,6 +18,8 @@ export type DocumentEvent =
       libraryId?: number | null;
       /** Intake hints for the processing: store and read only, a library prompt, extra context. */
       skipAnalysis?: boolean;
+      /** Several documents in one PDF: waits to be split instead of being analysed. */
+      stack?: boolean;
       prompt?: number | string;
       context?: Record<string, string>;
     }

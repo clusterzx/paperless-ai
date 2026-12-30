@@ -107,6 +107,28 @@ export async function inspectFile(bytes: Uint8Array, mime: string): Promise<File
   }
 }
 
+/** The text layer of every page of a PDF ('' for a page without text). Throws when it cannot be read. */
+export async function pdfPageTexts(bytes: Uint8Array): Promise<string[]> {
+  const lib = await pdfiumLibrary();
+  if (!lib) throw new Error('PDFium is not available');
+  const doc = await lib.loadDocument(bytes);
+  try {
+    const texts: string[] = [];
+    for (let i = 0; i < doc.getPageCount(); i++) {
+      const page = doc.getPage(i);
+      try {
+        texts.push(page.getText().replace(/\r\n?/g, '\n').trim());
+      } finally {
+        page.close?.();
+      }
+      if (i % 10 === 9) await yieldTick();
+    }
+    return texts;
+  } finally {
+    doc.destroy();
+  }
+}
+
 /** A WebP thumbnail of the first page, or null when it cannot be made. */
 export async function renderThumbnail(bytes: Uint8Array, mime: string): Promise<Buffer | null> {
   const s = await sharp();
@@ -152,6 +174,70 @@ export async function renderPdfPage(bytes: Uint8Array, index: number, width: num
     afterPdfiumError(err);
     return null;
   }
+}
+
+const INK_WIDTH = 800;
+/** Part of the edges that is not looked at: shadows of the scanner, at the sides also the punch holes. */
+const INK_MARGIN = { x: 0.08, y: 0.04 };
+/** This much darker than the paper is ink; the other side shining through is lighter. */
+const INK_CONTRAST = 50;
+/**
+ * Share of ink up to which a page is blank. Measured on scanned back sides with folds and dust:
+ * up to 0.0001; a thin signature has 0.0009, a short line of text 0.0005.
+ */
+const BLANK_INK = 0.0002;
+
+/** Whether the pixels (one channel) show nothing but paper, dust and punch holes. */
+export function isBlankImage(data: Uint8Array, width: number, height: number): boolean {
+  const mx = Math.round(width * INK_MARGIN.x);
+  const my = Math.round(height * INK_MARGIN.y);
+  const histogram = new Uint32Array(256);
+  let total = 0;
+  for (let y = my; y < height - my; y++)
+    for (let x = mx; x < width - mx; x++) {
+      histogram[data[y * width + x]]++;
+      total++;
+    }
+  // The paper is the colour of most of the page (not always white).
+  let paper = 0;
+  for (let seen = histogram[0]; seen < total / 2; seen += histogram[paper]) paper++;
+  let ink = 0;
+  for (let v = 0; v <= paper - INK_CONTRAST; v++) ink += histogram[v];
+  return ink / Math.max(total, 1) <= BLANK_INK;
+}
+
+/** Which of these pages (1 = first) show nothing. Pages that cannot be rendered are not blank. */
+export async function blankPages(bytes: Uint8Array, candidates: number[]): Promise<number[]> {
+  const s = await sharp();
+  const lib = await pdfiumLibrary();
+  if (!s || !lib || !candidates.length) return [];
+  const blank: number[] = [];
+  try {
+    const doc = await lib.loadDocument(bytes);
+    try {
+      for (const n of candidates) {
+        const page = doc.getPage(n - 1);
+        const { originalWidth, originalHeight } = page.getOriginalSize();
+        const scale = Math.min(3, INK_WIDTH / Math.max(originalWidth, 1), (INK_WIDTH * 3) / Math.max(originalHeight, 1));
+        const r = await page.render({ scale, render: 'bitmap' } as Parameters<typeof page.render>[0]);
+        const channels = r.data.length / (r.width * r.height);
+        const { data, info } = await s(Buffer.from(r.data.buffer, r.data.byteOffset, r.data.byteLength), { raw: { width: r.width, height: r.height, channels: channels as 1 | 3 | 4 } })
+          .flatten({ background: '#ffffff' })
+          .greyscale()
+          .extractChannel(0)
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        if (isBlankImage(data, info.width, info.height)) blank.push(n);
+        await yieldTick();
+      }
+    } finally {
+      doc.destroy();
+    }
+  } catch (err) {
+    log.debug(`Blank pages not checked: ${err instanceof Error ? err.message : String(err)}`);
+    afterPdfiumError(err);
+  }
+  return blank;
 }
 
 /**
