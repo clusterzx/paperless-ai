@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, Calendar, Check, Copy, ExternalLink, FileText, Sparkles, Square } from 'lucide-react';
 import type { ChatStreamEvent, ChatTurn, RagSource } from '@shared/api';
 import { errorMessage, streamEvents } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { cn, formatDate } from '../lib/format';
 import { t } from '../lib/i18n';
 import { Markdown } from './Markdown';
@@ -196,7 +197,7 @@ function CopyButton({ text }: { text: string }) {
       className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-faint transition hover:bg-surface-3/70 hover:text-fg"
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(text);
+          await copyText(text);
           setDone(true);
           setTimeout(() => setDone(false), 1500);
         } catch {

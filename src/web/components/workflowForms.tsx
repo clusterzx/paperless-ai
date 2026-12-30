@@ -33,6 +33,7 @@ import {
 import { Button, Field, IconButton, Input, NumberInput, Select, Switch, TagInput, Textarea, useToast } from './ui';
 import { OverridesForm } from './promptRules';
 import { get } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { useAsync } from '../lib/hooks';
 import { cn } from '../lib/format';
 import { useMetadata } from '../lib/metadata';
@@ -1401,7 +1402,12 @@ export function TriggerEditor({
                 <Input readOnly className="font-mono text-xs" value={webhookUrl(token)} onFocus={(e) => e.target.select()} />
                 <IconButton
                   label={t('Copy the address')}
-                  onClick={() => void navigator.clipboard?.writeText(webhookUrl(token)).then(() => toast.success(t('Copied')))}
+                  onClick={() =>
+                    void copyText(webhookUrl(token)).then(
+                      () => toast.success(t('Copied')),
+                      () => toast.error(t('Copying failed')),
+                    )
+                  }
                 >
                   <Copy className="size-3.5" />
                 </IconButton>

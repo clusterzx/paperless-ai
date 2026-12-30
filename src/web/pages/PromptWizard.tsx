@@ -47,6 +47,7 @@ import {
   useToast,
 } from '../components/ui';
 import { errorMessage, get, post, put, qs } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { useAsync, useDebounced, useUnsavedChanges } from '../lib/hooks';
 import { cn } from '../lib/format';
 import { useMetadata } from '../lib/metadata';
@@ -660,7 +661,7 @@ export default function PromptWizardPage() {
                 variant="ghost"
                 icon={<Copy className="size-3.5" />}
                 onClick={() =>
-                  navigator.clipboard.writeText(prompt).then(
+                  copyText(prompt).then(
                     () => toast.success(t('Prompt copied')),
                     () => toast.error(t('Copying failed')),
                   )

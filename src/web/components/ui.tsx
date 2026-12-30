@@ -21,6 +21,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Copy, Info, Loader2, Lock, X, XCircle } from 'lucide-react';
+import { copyText } from '../lib/clipboard';
 import { cn } from '../lib/format';
 import { t } from '../lib/i18n';
 import { tagColor, textOn } from '../lib/tagColor';
@@ -1247,7 +1248,7 @@ export function CopySnippet({ text }: { text: string }) {
         className="absolute right-2 top-2"
         icon={<Copy className="size-3.5" />}
         onClick={() =>
-          navigator.clipboard.writeText(text).then(
+          copyText(text).then(
             () => toast.success(t('Copied')),
             () => toast.error(t('Copying failed')),
           )

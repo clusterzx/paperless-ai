@@ -92,6 +92,7 @@ import {
   triggerSummary,
   type EditorData,
 } from './workflowForms';
+import { copyText } from '../lib/clipboard';
 import { useMetadata } from '../lib/metadata';
 import { cn } from '../lib/format';
 import { t } from '../lib/i18n';
@@ -726,7 +727,11 @@ function Placeholders({
       ),
     },
   ].filter((g) => g.items.length);
-  const copy = (s: string) => void navigator.clipboard?.writeText(s).then(() => toast.success(t('Copied: {text}', { text: s })));
+  const copy = (s: string) =>
+    void copyText(s).then(
+      () => toast.success(t('Copied: {text}', { text: s })),
+      () => toast.error(t('Copying failed')),
+    );
   return (
     <details className="rounded-xl border border-border">
       <summary className="cursor-pointer px-3 py-2 text-sm font-medium">{t('Placeholders')}</summary>
@@ -813,7 +818,10 @@ function NodePanel({
               className="flex items-center gap-1 font-mono text-[11px] text-faint hover:text-fg"
               title={t('Its output in later steps')}
               onClick={() =>
-                void navigator.clipboard?.writeText(ref).then(() => toast.success(t('Copied: {text}', { text: ref })))
+                void copyText(ref).then(
+                  () => toast.success(t('Copied: {text}', { text: ref })),
+                  () => toast.error(t('Copying failed')),
+                )
               }
             >
               {ref} <Copy className="size-3" />
