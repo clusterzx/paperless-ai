@@ -26,6 +26,7 @@ import { estimateTokens, normalizeContent, truncateToTokens } from '../ai/tokens
 import type { ChatMessage, EmbeddingClient, Usage } from '../ai/types.js';
 import { describeError } from '../util/http.js';
 import { logger } from '../logger.js';
+import { foldWord } from '../archive/words.js';
 import { datePart } from '../processing/dates.js';
 import { normalizeName } from '../backend/metadata.js';
 import { chunkText } from './chunker.js';
@@ -570,14 +571,15 @@ export class RagService extends EventEmitter<{ status: [RagStatus] }> {
     const match = buildFtsQuery(terms);
     if (match) {
       const hits = this.store.ftsSearch(match, CANDIDATES, libs, filtered ? allowDocs : null);
-      const toStem = (t: string) => (t.length >= 4 && !/^\d+$/.test(t) ? stem(t) : t);
+      // Without accents, like the index: "débiteurs" also finds "DEBITEURS".
+      const toStem = (t: string) => foldWord(t.length >= 4 && !/^\d+$/.test(t) ? stem(t) : t);
       const qStems = queryTerms(question).map(toStem);
       const kStems = queryTerms(keywords.join(' ')).map(toStem).filter((k) => !qStems.includes(k));
       const texts = this.store.chunksWithMeta(hits.map((h) => h.id));
       const coverage = new Map(
         hits.map((h) => {
           const c = texts.get(h.id);
-          const text = c ? `${metaLine(c)} ${c.text}`.toLowerCase() : '';
+          const text = c ? foldWord(`${metaLine(c)} ${c.text}`) : '';
           let cov = qStems.length ? qStems.filter((st) => text.includes(st)).length / qStems.length : 0;
           // Matching AI keywords (synonyms/translations) counts like matching the question.
           const kHits = kStems.filter((st) => text.includes(st)).length;

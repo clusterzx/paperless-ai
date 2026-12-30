@@ -50,6 +50,20 @@ describe('morePassages', () => {
     expect(estimateTokens(joinPassages(picked))).toBeLessThanOrEqual(limit);
   });
 
+  it.each([
+    ['débiteurs', 'TOTAL DEBITEURS 1 234,56'],
+    ['debiteurs', 'Total débiteurs 1 234,56'],
+    ['póliza', 'POLIZA 12345'],
+    ['prämie', 'PRAMIE 123,45'],
+  ])('finds "%s" in "%s", like the keyword search', (term, answer) => {
+    const pages = Array.from({ length: 10 }, (_, idx) => ({
+      idx,
+      text: `${idx === 8 ? answer : ''} ${`Card payment shop ${idx}. `.repeat(25)}`,
+    }));
+    const picked = morePassages(pages, [pages[0]], termStems([term]), 500);
+    expect(picked.map((p) => p.idx)).toContain(8);
+  });
+
   it('adds neighbours of the chosen passages before others', () => {
     const limit = estimateTokens(all[2].text) * 2 + 10;
     const picked = morePassages(all, [all[2]], [], limit);

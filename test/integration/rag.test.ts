@@ -561,6 +561,27 @@ describe('RAG embedding prompts', () => {
   });
 });
 
+describe('RAG with accents in the question (keyword only)', () => {
+  it('ranks a text without them like one with them', async () => {
+    const h = await createHarness({ embedding: 'none' });
+    try {
+      h.paperless.addDocument({ id: 1, title: 'Statement', content: 'TOTAL DEBITEURS 1 234,56', created: '2024-03-31' });
+      h.paperless.addDocument({
+        id: 2,
+        title: 'Letter',
+        content: `Mouvements débiteurs. ${'Conditions générales de la banque. '.repeat(20)}`,
+        created: '2024-03-31',
+      });
+      await h.rag.sync();
+      for (const query of ['débiteurs', 'debiteurs']) {
+        expect((await search(h, { query })).sources.map((s) => s.documentId)).toEqual([1, 2]);
+      }
+    } finally {
+      await h.close();
+    }
+  });
+});
+
 describe('RAG without embeddings (keyword only)', () => {
   let h: Harness;
   beforeAll(async () => {

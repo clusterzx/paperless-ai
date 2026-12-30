@@ -3,6 +3,7 @@
  * in document order, and more passages of the same document when the token budget has room.
  */
 import { estimateTokens } from '../ai/tokens.js';
+import { foldWord } from '../archive/words.js';
 import { stem } from './text.js';
 
 export interface Passage {
@@ -32,9 +33,9 @@ export function joinPassages(passages: Passage[]): string {
   return text;
 }
 
-/** Stems of the search terms, as the keyword search compares them. */
+/** Stems of the search terms, as the keyword search compares them: without accents. */
 export function termStems(terms: string[]): string[] {
-  return [...new Set(terms.map((t) => (t.length >= 4 && !/^\d+$/.test(t) ? stem(t) : t)))];
+  return [...new Set(terms.map((t) => foldWord(t.length >= 4 && !/^\d+$/.test(t) ? stem(t) : t)))];
 }
 
 /**
@@ -49,7 +50,7 @@ export function morePassages(all: Passage[], chosen: Passage[], stems: string[],
   const ranked = all
     .filter((p) => !have.has(p.idx))
     .map((p) => {
-      const text = p.text.toLowerCase();
+      const text = foldWord(p.text);
       return { p, hits: stems.filter((s) => text.includes(s)).length };
     })
     .sort((a, b) => b.hits - a.hits || Number(near(b.p.idx)) - Number(near(a.p.idx)) || a.p.idx - b.p.idx);
