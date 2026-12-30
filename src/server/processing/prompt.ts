@@ -56,19 +56,25 @@ export function enabledFields(p: Processing) {
   };
 }
 
-/** Join names until the token budget is used up. */
-function joinLimited(names: string[], maxTokens: number): string {
-  const out: string[] = [];
+/**
+ * The names of the archive in a fixed order. They come most used first, and every filed document can
+ * change that order: the prompt would differ from the one before, and the provider could not take it
+ * from its cache (#1198). Lists the user wrote keep their order.
+ */
+function inOrder(names: string[], ctx: PromptContext, chosen = names): string[] {
+  return [ctx.tags, ctx.correspondents, ctx.documentTypes].includes(names) ? [...chosen].sort() : chosen;
+}
+
+/** Join names until the token budget is used up: the first ones (most used) are chosen, then put in order. */
+function joinLimited(names: string[], maxTokens: number, ctx: PromptContext): string {
   let used = 0;
-  for (const n of names) {
-    const t = estimateTokens(n) + 1;
-    if (used + t > maxTokens) {
-      out.push(`… (+${names.length - out.length} more)`);
-      break;
-    }
-    out.push(n);
-    used += t;
+  let n = 0;
+  for (; n < names.length; n++) {
+    used += estimateTokens(names[n]) + 1;
+    if (used > maxTokens) break;
   }
+  const out = [...inOrder(names, ctx, names.slice(0, n))];
+  if (n < names.length) out.push(`… (+${names.length - n} more)`);
   return out.join(', ');
 }
 
@@ -99,13 +105,13 @@ export function buildJsonSchema(p: Processing, ctx: PromptContext): Record<strin
   if (f.correspondent) {
     const allowed = p.restrict.correspondents && ctx.correspondents.length <= MAX_ENUM_VALUES ? ctx.correspondents : null;
     properties.correspondent = allowed?.length
-      ? { type: 'string', enum: [...allowed, ''], description: 'Sender of the document, empty if unknown' }
+      ? { type: 'string', enum: [...inOrder(allowed, ctx), ''], description: 'Sender of the document, empty if unknown' }
       : str('Sender/institution in the shortest form, empty if unknown');
     required.push('correspondent');
   }
   if (f.tags) {
     const allowed = allowedTags(p, ctx);
-    const items = allowed?.length && allowed.length <= MAX_ENUM_VALUES ? { type: 'string', enum: allowed } : { type: 'string' };
+    const items = allowed?.length && allowed.length <= MAX_ENUM_VALUES ? { type: 'string', enum: inOrder(allowed, ctx) } : { type: 'string' };
     properties.tags = { type: 'array', items, description: 'Thematic tags' };
     required.push('tags');
   }
@@ -113,7 +119,7 @@ export function buildJsonSchema(p: Processing, ctx: PromptContext): Record<strin
     const types = allowedDocumentTypes(p, ctx);
     const allowed = types && types.length <= MAX_ENUM_VALUES ? types : null;
     properties.document_type = allowed?.length
-      ? { type: 'string', enum: [...allowed, ''], description: 'Type of the document' }
+      ? { type: 'string', enum: [...inOrder(allowed, ctx), ''], description: 'Type of the document' }
       : str('Type of the document, e.g. Invoice, Contract, Letter');
     required.push('document_type');
   }
@@ -212,13 +218,13 @@ export function buildOutputInstructions(p: Processing, ctx: PromptContext): stri
     lines.push(...p.customFields.map((c) => fieldHint(c, ctx)));
   }
   const allowed = allowedTags(p, ctx);
-  if (f.tags && allowed) lines.push(`- tags: ONLY use tags from this list: ${joinLimited(allowed, MAX_LIST_TOKENS)}`);
+  if (f.tags && allowed) lines.push(`- tags: ONLY use tags from this list: ${joinLimited(allowed, MAX_LIST_TOKENS, ctx)}`);
   if (f.correspondent && p.restrict.correspondents) {
-    lines.push(`- correspondent: ONLY use one of: ${joinLimited(ctx.correspondents, MAX_LIST_TOKENS)} (empty string if none fits)`);
+    lines.push(`- correspondent: ONLY use one of: ${joinLimited(ctx.correspondents, MAX_LIST_TOKENS, ctx)} (empty string if none fits)`);
   }
   const types = allowedDocumentTypes(p, ctx);
   if (f.documentType && types) {
-    lines.push(`- document_type: ONLY use one of: ${joinLimited(types, MAX_LIST_TOKENS / 2)} (empty string if none fits)`);
+    lines.push(`- document_type: ONLY use one of: ${joinLimited(types, MAX_LIST_TOKENS / 2, ctx)} (empty string if none fits)`);
   }
   return lines.join('\n');
 }
@@ -234,9 +240,9 @@ Only use tags from this list. Do not ask for additional information; use only th
 function replacePlaceholders(prompt: string, p: Processing, ctx: PromptContext): string {
   const customFieldList = p.customFields.map((c) => c.name).join(', ');
   return prompt
-    .replace(/%RESTRICTED_TAGS%/g, joinLimited(allowedTags(p, ctx) ?? ctx.tags, MAX_LIST_TOKENS))
-    .replace(/%RESTRICTED_CORRESPONDENTS%/g, joinLimited(ctx.correspondents, MAX_LIST_TOKENS))
-    .replace(/%RESTRICTED_DOCUMENT_TYPES%/g, joinLimited(allowedDocumentTypes(p, ctx) ?? ctx.documentTypes, MAX_LIST_TOKENS / 2))
+    .replace(/%RESTRICTED_TAGS%/g, joinLimited(allowedTags(p, ctx) ?? ctx.tags, MAX_LIST_TOKENS, ctx))
+    .replace(/%RESTRICTED_CORRESPONDENTS%/g, joinLimited(ctx.correspondents, MAX_LIST_TOKENS, ctx))
+    .replace(/%RESTRICTED_DOCUMENT_TYPES%/g, joinLimited(allowedDocumentTypes(p, ctx) ?? ctx.documentTypes, MAX_LIST_TOKENS / 2, ctx))
     .replace(/%CUSTOMFIELDS%/g, customFieldList);
 }
 
@@ -248,12 +254,12 @@ export function buildSystemPrompt(p: Processing, ctx: PromptContext, opts: Promp
   if (p.useExistingData) {
     const f = enabledFields(p);
     const existing: string[] = [];
-    if (f.tags && !allowedTags(p, ctx)) existing.push(`Existing tags (prefer these): ${joinLimited(ctx.tags, MAX_LIST_TOKENS)}`);
+    if (f.tags && !allowedTags(p, ctx)) existing.push(`Existing tags (prefer these): ${joinLimited(ctx.tags, MAX_LIST_TOKENS, ctx)}`);
     if (f.correspondent && !p.restrict.correspondents) {
-      existing.push(`Existing correspondents (prefer these): ${joinLimited(ctx.correspondents, MAX_LIST_TOKENS)}`);
+      existing.push(`Existing correspondents (prefer these): ${joinLimited(ctx.correspondents, MAX_LIST_TOKENS, ctx)}`);
     }
     if (f.documentType && !allowedDocumentTypes(p, ctx)) {
-      existing.push(`Existing document types (prefer these): ${joinLimited(ctx.documentTypes, MAX_LIST_TOKENS / 2)}`);
+      existing.push(`Existing document types (prefer these): ${joinLimited(ctx.documentTypes, MAX_LIST_TOKENS / 2, ctx)}`);
     }
     if (existing.length) parts.push(existing.join('\n\n'));
   }

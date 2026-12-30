@@ -50,7 +50,7 @@ import { settingsTabs } from '../lib/settingsTabs';
 import { SupportModal, useSupportReminder } from './SupportReminder';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EditViewButton, SAVED_VIEWS_CHANGED } from './SavedViewEditor';
-import { Avatar, rovingKeyDown, Switch, useConfirm, useDialog, useToast } from './ui';
+import { Avatar, rovingKeyDown, Switch, useConfirmDiscard, useDialog, useToast } from './ui';
 import { useUploads } from '../lib/uploads';
 
 export { Logo } from './Brand';
@@ -395,7 +395,6 @@ function ProcessingPulse({ rail = false }: { rail?: boolean }) {
 
 export function Layout({ children }: { children: ReactNode }) {
   const { session, refresh } = useSession();
-  const confirm = useConfirm();
   const toast = useToast();
   const [location, navigate] = useLocation();
   const [open, setOpen] = useState(false);
@@ -419,16 +418,7 @@ export function Layout({ children }: { children: ReactNode }) {
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
-  const confirmDiscard = useCallback(
-    () =>
-      confirm({
-        title: t('Discard unsaved changes?'),
-        message: t('Your changes on this page have not been saved yet.'),
-        confirmLabel: t('Discard'),
-        danger: true,
-      }),
-    [confirm],
-  );
+  const confirmDiscard = useConfirmDiscard();
 
   const rag = Boolean(session?.features.rag);
   // Saved views shown in the navigation (reloaded when the documents page saves one).

@@ -75,8 +75,10 @@ also jumps to every settings tab. `/prompts`, `/logs` and `/debug` redirect to t
 ```
 
 * **Viewer:** the browser's PDF viewer in an `iframe` on `/api/documents/:id/file?inline=1`
-  (with range requests for large files). Images use `<img>` with zoom. pdf.js (for highlighting
-  search hits in the page) comes later.
+  (with range requests for large files). Images use `<img>` with zoom. Phones and tablets do not show
+  a PDF inside of a page: there pdf.js draws it (`components/PdfViewer.tsx`, loaded on demand; pages
+  are drawn as they scroll into view, zoom, link to the file). Highlighting search hits in the page
+  comes later.
 * **Text:** the stored text of the current version, its source (text layer / OCR / manual), its
   quality score, "Run OCR again". With versions: a diff between two versions.
 * **Versions** (built-in): list with date, user, size, pages, comment; upload new version; make

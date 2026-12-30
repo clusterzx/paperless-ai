@@ -63,6 +63,10 @@ describe('similar metadata', () => {
     expect(sent).toContain('Stadtwerke M');
     expect(sent).not.toContain('Beitragsrechnung'); // no document content
     expect((h.ctx.db.prepare("SELECT COUNT(*) AS c FROM usage WHERE feature = 'metadata'").get() as { c: number }).c).toBe(1);
+    // An answer cut off at the output limit: half a name ("Stadtwerke Köln-…") can be another name (#1198).
+    h.llm.reply({ content: '{"groups": [{"names": ["1&1", "1und1"], "canonical": "1&1"}, {"names": ["Stadtwerke München", "Stadtwerke Köln', finishReason: 'length' });
+    const cut = await api('POST', '/api/correspondents/similar/ai', {});
+    expect((cut.json() as { groups: SimilarMetadataGroup[] }).groups.map((g) => g.names)).toEqual([['1&1', '1und1']]);
 
     // "Not the same" is remembered.
     for (const name of ['Rechnung', 'Rechnungen']) await api('POST', '/api/tags', { name });

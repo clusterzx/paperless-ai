@@ -3,7 +3,7 @@ import type { AppContext } from '../context.js';
 import type { AppConfig } from '../config/schema.js';
 import { extractJsonObject, JsonExtractionError } from '../ai/json.js';
 import { normalizeContent } from '../ai/tokens.js';
-import { AiError, type ChatMessage, type CompletionResult } from '../ai/types.js';
+import { addUsage, AiError, emptyUsage, type ChatMessage, type CompletionResult, type Usage } from '../ai/types.js';
 import { logger } from '../logger.js';
 import { UserError } from '../util/errors.js';
 import { fetchExternalData } from './externalApi.js';
@@ -53,31 +53,52 @@ export async function buildPromptContext(
 
 /** Analyse document text with the configured AI provider. Does not modify anything. */
 export async function analyzeContent(ctx: AppContext, rawContent: string, opts: AnalyzeOptions): Promise<AnalysisResult> {
+  const spent: Spent = { usage: emptyUsage(), model: '' };
+  const started = Date.now();
+  let durationMs: number | undefined;
+  try {
+    const analysis = await analyze(ctx, rawContent, opts, spent);
+    durationMs = analysis.durationMs;
+    return analysis;
+  } catch (err) {
+    if (err instanceof AiError) spent.usage = addUsage(spent.usage, err.info.usage);
+    throw err;
+  } finally {
+    // Also when it failed: the provider bills these answers too, and the document is tried again (#1198).
+    if (spent.usage.totalTokens) ctx.recordUsage(opts.feature, { ...spent, durationMs: durationMs ?? Date.now() - started }, opts.documentId);
+  }
+}
+
+/** The tokens of all answers of an analysis, also of those that were of no use, and the model of the last one. */
+interface Spent {
+  usage: Usage;
+  model: string;
+}
+
+async function analyze(ctx: AppContext, rawContent: string, opts: AnalyzeOptions, spent: Spent): Promise<AnalysisResult> {
   const content = normalizeContent(rawContent);
   if (content.length < 10) throw new UserError('The document has no (or almost no) text content. Is OCR finished?');
   const cfg = opts.processing ? { ...ctx.cfg, processing: opts.processing } : ctx.cfg;
   const llm = ctx.llm(opts.model);
+  spent.model = llm.model;
   const promptCtx = await buildPromptContext(ctx, cfg.processing, opts.libraryId ?? null);
   const promptOpts = { customPrompt: opts.customPrompt, filename: opts.filename };
   let built = buildAnalysisPrompt(cfg, content, promptCtx, promptOpts);
   let maxTokens = cfg.ai.responseTokens;
-  const request = (messages: ChatMessage[]) =>
-    llm.complete(messages, {
+  const request = async (messages: ChatMessage[]): Promise<CompletionResult> => {
+    const answer = await llm.complete(messages, {
       temperature: cfg.ai.temperature,
       maxTokens,
       jsonSchema: { name: 'document_analysis', schema: built.schema },
       signal: opts.signal,
     });
+    // Providers that do not report usage: an estimate, so that the statistics stay meaningful.
+    spent.usage = addUsage(spent.usage, answer.usage.totalTokens ? answer.usage : estimateUsage(built.promptTokens, answer.text));
+    spent.model = answer.model;
+    return answer;
+  };
 
   let result: CompletionResult = await request(built.messages);
-  let total = { ...result.usage };
-  const add = (r: CompletionResult) => {
-    total = {
-      promptTokens: total.promptTokens + r.usage.promptTokens,
-      completionTokens: total.completionTokens + r.usage.completionTokens,
-      totalTokens: total.totalTokens + r.usage.totalTokens,
-    };
-  };
 
   // A cut-off answer must never be applied: the JSON repair would turn it into a valid but incomplete
   // suggestion (tags or custom fields missing, a title cut in half). Ask once more with a larger answer
@@ -90,7 +111,6 @@ export async function analyzeContent(ctx: AppContext, rawContent: string, opts: 
     built = retry;
     maxTokens = larger;
     result = await request(built.messages);
-    add(result);
     if (result.truncated) throw cutOff(maxTokens);
   }
 
@@ -105,26 +125,23 @@ export async function analyzeContent(ctx: AppContext, rawContent: string, opts: 
       { role: 'assistant', content: result.text.slice(0, 4000) },
       { role: 'user', content: 'Your answer was not valid JSON. Reply again with ONLY the JSON object, nothing else.' },
     ]);
-    add(result);
     if (result.truncated) throw cutOff(maxTokens);
     parsed = extractJsonObject(result.text);
   }
 
-  // Providers that do not report usage: fall back to the estimate so statistics stay meaningful.
-  if (!total.totalTokens) {
-    const completion = Math.ceil(result.text.length / 3.6);
-    total = { promptTokens: built.promptTokens, completionTokens: completion, totalTokens: built.promptTokens + completion };
-  }
-  const analysis: AnalysisResult = {
+  return {
     suggestion: normalizeSuggestion(parsed),
-    usage: total,
+    usage: spent.usage,
     model: result.model,
     provider: llm.provider,
     durationMs: result.durationMs,
     truncated: built.truncated,
   };
-  ctx.recordUsage(opts.feature, { usage: total, model: result.model, durationMs: result.durationMs }, opts.documentId);
-  return analysis;
+}
+
+function estimateUsage(promptTokens: number, answer: string): Usage {
+  const completionTokens = Math.ceil(answer.length / 3.6);
+  return { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens };
 }
 
 function tryBuild(build: () => BuiltPrompt): BuiltPrompt | null {

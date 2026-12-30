@@ -87,6 +87,7 @@ ${facts}`;
 
   const started = Date.now();
   let usage: Usage | undefined;
+  let truncated = false;
   let text = '';
   for await (const chunk of llm.stream([{ role: 'system', content: system }, ...historyMsgs, { role: 'user', content: truncateToTokens(question, 2000).text }], {
     temperature: Math.min(ai.temperature, 0.5),
@@ -96,7 +97,8 @@ ${facts}`;
     if (chunk.type === 'delta') {
       text += chunk.text;
       yield { type: 'delta', text: chunk.text };
-    } else usage = chunk.usage;
+    } else if (chunk.type === 'usage') usage = chunk.usage;
+    else truncated = true;
   }
   const finalUsage = usage ?? {
     promptTokens: estimateTokens(system),
@@ -104,5 +106,5 @@ ${facts}`;
     totalTokens: estimateTokens(system) + estimateTokens(text),
   };
   ctx.recordUsage('chat', { usage: finalUsage, model: llm.model, durationMs: Date.now() - started }, documentId);
-  yield { type: 'done', usage: finalUsage, model: llm.model };
+  yield { type: 'done', usage: finalUsage, model: llm.model, ...(truncated ? { truncated } : {}) };
 }

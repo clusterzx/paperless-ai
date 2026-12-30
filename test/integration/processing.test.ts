@@ -448,6 +448,23 @@ describe('automatic processing', () => {
     expect(hh.ctx.repos.usage.stats()).toMatchObject({ calls: 1, totalTokens: 240 });
   });
 
+  it('counts nothing for a request that was refused, and an estimate without usage (#1198)', async () => {
+    const hh = await harness({ config: { processing: { maxAttempts: 1 } } });
+    hh.paperless.addDocument({ id: 13, content: 'Document with enough content to analyse' });
+    hh.llm.reply({ status: 400, error: { error: { message: 'Bad request' } } });
+    await scan(hh);
+    expect(hh.ctx.repos.documents.get(13)?.status).toBe('failed');
+    expect(hh.ctx.repos.usage.stats().calls).toBe(0);
+    hh.paperless.addDocument({ id: 14, content: 'Another document with enough content' });
+    hh.llm.reply({ content: 'no JSON at all', usage: { prompt_tokens: 0, completion_tokens: 0 } });
+    await scan(hh);
+    expect(hh.ctx.repos.documents.get(14)?.status).toBe('failed');
+    const stats = hh.ctx.repos.usage.stats();
+    expect(stats.calls).toBe(1);
+    expect(stats.completionTokens).toBe(2 * Math.ceil('no JSON at all'.length / 3.6));
+    expect(stats.promptTokens).toBeGreaterThan(200);
+  });
+
   it('never applies an answer that was cut off at the output limit (#1001)', async () => {
     const hh = await harness({ config: { processing: { maxAttempts: 1 } } });
     hh.paperless.addDocument({ id: 11, title: 'scan.pdf', content: 'Document with enough content to analyse' });
@@ -459,6 +476,8 @@ describe('automatic processing', () => {
     expect(hh.ctx.repos.documents.get(11)).toMatchObject({ status: 'failed', reason: expect.stringMatching(/cut off at the output limit \(2000 tokens\).*Answer tokens/) });
     // asked once more with twice the answer budget
     expect(hh.llm.chatRequests().map((r) => r.body!.max_tokens)).toEqual([1000, 2000]);
+    // the provider bills both answers, although nothing of them was used (#1198)
+    expect(hh.ctx.repos.usage.stats()).toMatchObject({ calls: 1, totalTokens: 240, byFeature: [{ feature: 'process', calls: 1, tokens: 240 }] });
   });
 
   it('asks again with a larger answer budget when the answer was cut off (#1001)', async () => {

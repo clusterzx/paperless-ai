@@ -62,6 +62,8 @@ const de: Record<string, string> = {
 
   // components/chat.tsx
   'Thinking…': 'Denke nach …',
+  'The answer reached the length limit and stops here. Ask for the missing part, or raise “Answer tokens” in the AI settings.':
+    'Die Antwort hat die Längengrenze erreicht und bricht hier ab. Frag nach dem fehlenden Teil, oder erhöhe „Antwort-Tokens“ in den KI-Einstellungen.',
   '*(stopped)*': '*(abgebrochen)*',
   '{n} tokens': '{n} Tokens',
   '{n} cited source': '{n} zitierte Quelle',

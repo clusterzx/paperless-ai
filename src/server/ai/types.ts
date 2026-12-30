@@ -31,7 +31,11 @@ export interface CompletionResult {
   truncated?: boolean;
 }
 
-export type StreamChunk = { type: 'delta'; text: string } | { type: 'usage'; usage: Usage };
+export type StreamChunk =
+  | { type: 'delta'; text: string }
+  | { type: 'usage'; usage: Usage }
+  /** The answer was cut off by the output limit after some text (#1198); comes after the last delta. */
+  | { type: 'truncated' };
 
 export interface LlmClient {
   readonly provider: string;
@@ -59,6 +63,15 @@ export interface EmbeddingClient {
 
 export const emptyUsage = (): Usage => ({ promptTokens: 0, completionTokens: 0, totalTokens: 0 });
 
+export const addUsage = (a: Usage, b: Usage | undefined): Usage =>
+  b
+    ? {
+        promptTokens: a.promptTokens + b.promptTokens,
+        completionTokens: a.completionTokens + b.completionTokens,
+        totalTokens: a.totalTokens + b.totalTokens,
+      }
+    : a;
+
 export interface AiErrorInfo {
   /** HTTP status of the provider's response. */
   status?: number;
@@ -68,6 +81,8 @@ export interface AiErrorInfo {
   retryAfterMs?: number;
   /** The provider could not be reached (network, DNS, 502/503/504): waiting helps (#1091). */
   unavailable?: boolean;
+  /** Tokens of an answer that came but is of no use (the output limit was used up before any text). */
+  usage?: Usage;
 }
 
 export class AiError extends Error {

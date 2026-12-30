@@ -86,12 +86,11 @@ import { fieldDraftValue, formatMonetary } from '../components/customFieldInput'
 import { useLiveEvents } from '../lib/live';
 import { useSession } from '../lib/session';
 import { t } from '../lib/i18n';
+import { LIST_PAGE, rememberList } from '../lib/documentList';
 import { clickSelect } from '../lib/rangeSelect';
 import { includedTags as includedTagsOf, nextTagFilter, tagModeOf, withTagMode, type TagMode } from '../lib/tagFilter';
 import { FilterChips } from '../components/filterChips';
 import { EditViewButton, SAVED_VIEWS_CHANGED, savedViewsChanged } from '../components/SavedViewEditor';
-
-const PAGE = 50;
 
 /** Sizes of the tiles in the grid (#1114): the smallest width of a tile. */
 const TILE_GRID: Record<TileSize, string> = {
@@ -124,12 +123,21 @@ function fieldText(def: CustomFieldMeta | undefined, value: unknown): string {
   return def?.data_type === 'monetary' && text ? formatMonetary(text, def.extra_data?.default_currency) : text;
 }
 
+/** Opens a document as part of the list, so that its page knows the previous and next one (#1195). */
+type OpenDocument = (e: ReactMouseEvent, id: number) => void;
+
 /** Details, preview and download of a tile: a row (L), or over the thumbnail (S, M). */
-function TileActions({ id, overlay }: { id: number; overlay?: boolean }) {
+function TileActions({ id, overlay, onOpen }: { id: number; overlay?: boolean; onOpen: OpenDocument }) {
   const round = 'flex size-8 items-center justify-center rounded-full bg-surface/95 text-fg shadow-sm hover:bg-surface';
   const links = (
     <>
-      <Link href={`/documents/${id}`} title={t('Details')} aria-label={t('Details')} className={overlay ? round : undefined}>
+      <Link
+        href={`/documents/${id}`}
+        onClick={(e) => onOpen(e, id)}
+        title={t('Details')}
+        aria-label={t('Details')}
+        className={overlay ? round : undefined}
+      >
         <FileText className="size-4" />
       </Link>
       <a href={`/api/documents/${id}/file`} target="_blank" rel="noopener" title={t('Preview')} aria-label={t('Preview')} className={overlay ? round : undefined}>
@@ -162,7 +170,7 @@ function TileActions({ id, overlay }: { id: number; overlay?: boolean }) {
  * sender, subject), the whole page in L. The number of pages as a badge; in L of the built-in
  * archive, arrows turn the pages.
  */
-function TileThumb({ doc, size, canTurn }: { doc: DocumentRow; size: TileSize; canTurn: boolean }) {
+function TileThumb({ doc, size, canTurn, onOpen }: { doc: DocumentRow; size: TileSize; canTurn: boolean; onOpen: OpenDocument }) {
   const [page, setPage] = useState(1);
   const [failed, setFailed] = useState(false);
   const pages = doc.page_count ?? 0;
@@ -212,7 +220,7 @@ function TileThumb({ doc, size, canTurn }: { doc: DocumentRow; size: TileSize; c
           </button>
         </>
       )}
-      {size !== 'l' && <TileActions id={doc.id} overlay />}
+      {size !== 'l' && <TileActions id={doc.id} overlay onOpen={onOpen} />}
     </div>
   );
 }
@@ -958,6 +966,8 @@ export default function DocumentsPage() {
     set({ view: next });
   };
   const generation = useRef(0);
+  /** What `rows` are from: the search and filters, and the cursors of the pages (the first is null). */
+  const loaded = useRef<{ params: Record<string, string>; pages: (string | null)[] }>({ params, pages: [null] });
 
   const load = useCallback(
     async (append: string | null = null) => {
@@ -965,10 +975,11 @@ export default function DocumentsPage() {
       setLoading(true);
       try {
         const res = await get<DocumentListResponse>(
-          `/api/documents${qs({ ...params, limit: PAGE, cursor: append ?? undefined, count: !append })}`,
+          `/api/documents${qs({ ...params, limit: LIST_PAGE, cursor: append ?? undefined, count: !append })}`,
         );
         if (gen !== generation.current) return;
         setRows((r) => (append ? [...r, ...res.results] : res.results));
+        loaded.current = { params, pages: append ? [...loaded.current.pages, append] : [null] };
         setCursor(res.nextCursor);
         if (!append) {
           setCount(res.count);
@@ -1050,6 +1061,14 @@ export default function DocumentsPage() {
     } finally {
       setBusy(false);
     }
+  };
+
+  // Not called for a new tab (Ctrl or middle click): the document stands alone there.
+  const openDocument: OpenDocument = (e, id) => {
+    e.preventDefault();
+    const ids = [...new Set(rows.map((r) => r.id))];
+    const list = rememberList({ ...loaded.current, ids, more: cursor !== null, total: Math.max(count ?? 0, ids.length) });
+    navigate(`/documents/${id}`, { state: { list } });
   };
 
   const allOnScreen = rows.length > 0 && rows.every((r) => selected.has(r.id));
@@ -1307,7 +1326,7 @@ export default function DocumentsPage() {
                         <Square className="size-4 text-muted" />
                       )}
                     </button>
-                    <TileThumb doc={d} size={tileSize} canTurn={Boolean(archive?.capabilities.libraries)} />
+                    <TileThumb doc={d} size={tileSize} canTurn={Boolean(archive?.capabilities.libraries)} onOpen={openDocument} />
                     {/*
                      * As the cards of Paperless-ngx (#1120): "Correspondent: Title", the tags under it,
                      * then type and date. The title is the link to the document and covers the whole
@@ -1339,6 +1358,7 @@ export default function DocumentsPage() {
                         <Link
                           id={`tile-${d.id}`}
                           href={`/documents/${d.id}`}
+                          onClick={(e) => openDocument(e, d.id)}
                           title={correspondent ? `${correspondent}: ${d.title}` : d.title}
                           className="after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-accent"
                         >
@@ -1393,7 +1413,7 @@ export default function DocumentsPage() {
                           </div>
                         </div>
                         {/* The actions stay in L, the size to work with documents; S and M show them over the thumbnail. */}
-                        {tileSize === 'l' && <TileActions id={d.id} />}
+                        {tileSize === 'l' && <TileActions id={d.id} onOpen={openDocument} />}
                       </>
                     )}
                   </article>
@@ -1443,7 +1463,7 @@ export default function DocumentsPage() {
                         </button>
                       </td>
                       <td className="px-2 py-2">
-                        <Link href={`/documents/${d.id}`} className="flex min-w-0 gap-3">
+                        <Link href={`/documents/${d.id}`} onClick={(e) => openDocument(e, d.id)} className="flex min-w-0 gap-3">
                           <DocumentThumb id={d.id} className="hidden h-12 w-9 shrink-0 rounded border border-border sm:flex" />
                           <span className="min-w-0">
                             <span className="block font-medium text-fg hover:underline">

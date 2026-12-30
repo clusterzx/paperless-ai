@@ -159,6 +159,11 @@ describe('MCP server', () => {
     const res = await call(c, 'ask_documents', { question: 'Wie hoch war die Stromrechnung?' });
     expect(res.isError, res.content[0].text).toBeFalsy();
     expect(res.structuredContent).toMatchObject({ answer: 'Die Stromrechnung betrug 89,50 Euro [1].', sources: [expect.objectContaining({ title: 'Stromrechnung', correspondent: 'Stadtwerke' })] });
+    expect(res.structuredContent).not.toHaveProperty('truncated');
+    // Cut off at the output limit: the agent must not take it for the whole answer (#1198).
+    h.llm.reply((req) => (req.stream ? { content: 'Die Stromrechnung betrug 8', finishReason: 'length' } : JSON.stringify({ query: 'Strom', keywords: ['strom'] })));
+    const cut = await call(c, 'ask_documents', { question: 'Wie hoch war die Stromrechnung?' });
+    expect(cut.structuredContent).toMatchObject({ answer: 'Die Stromrechnung betrug 8', truncated: true, note: expect.stringContaining('cut off') });
     await c.close();
   });
 

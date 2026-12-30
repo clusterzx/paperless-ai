@@ -836,9 +836,14 @@ ${searchTermRules(history.length > 0)}${instructions}`;
       const parsed = extractJsonObject<{ query?: unknown; keywords?: unknown }>(res.text);
       const query = typeof parsed.query === 'string' && parsed.query.trim() ? parsed.query.trim() : question;
       const keywords = Array.isArray(parsed.keywords)
-        ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 1).map((k) => k.trim().slice(0, 60)).slice(0, MAX_SEARCH_KEYWORDS)
+        ? parsed.keywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 1).map((k) => k.trim().slice(0, 60))
         : [];
-      return { query, keywords };
+      if (res.truncated) {
+        // Cut off at the limit: the last word is only a part, or the question itself.
+        if (!keywords.length) return fallback;
+        keywords.pop();
+      }
+      return { query, keywords: keywords.slice(0, MAX_SEARCH_KEYWORDS) };
     } catch (err) {
       if (signal?.aborted) throw err;
       log.debug(`Query analysis failed, using the original question: ${describeError(err)}`);
@@ -904,6 +909,7 @@ ${searchTermRules(history.length > 0)}${instructions}`;
 
     yield { type: 'status', message: 'Writing answer…' };
     let usage: Usage | undefined;
+    let truncated = false;
     let text = '';
     const started = Date.now();
     for await (const chunk of llm.stream([{ role: 'system', content: system }, ...historyMsgs, { role: 'user', content: user }], {
@@ -914,7 +920,8 @@ ${searchTermRules(history.length > 0)}${instructions}`;
       if (chunk.type === 'delta') {
         text += chunk.text;
         yield { type: 'delta', text: chunk.text };
-      } else usage = chunk.usage;
+      } else if (chunk.type === 'usage') usage = chunk.usage;
+      else truncated = true;
     }
     const finalUsage = usage ?? {
       promptTokens: estimateTokens(system + user),
@@ -922,6 +929,6 @@ ${searchTermRules(history.length > 0)}${instructions}`;
       totalTokens: estimateTokens(system + user) + estimateTokens(text),
     };
     this.ctx.recordUsage('rag', { usage: finalUsage, model: llm.model, durationMs: Date.now() - started });
-    yield { type: 'done', usage: finalUsage, model: llm.model };
+    yield { type: 'done', usage: finalUsage, model: llm.model, ...(truncated ? { truncated } : {}) };
   }
 }

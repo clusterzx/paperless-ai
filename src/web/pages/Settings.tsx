@@ -55,6 +55,7 @@ import {
 } from '../components/ui';
 import type { AccountInfo, LibraryInfo } from '@shared/api';
 import { ApiError, errorMessage, get, patch, post, put } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { changedPaths, getIn, setIn, useDraft } from '../lib/draft';
 import { useAsync, useUnsavedChanges } from '../lib/hooks';
 import { t, tr } from '../lib/i18n';
@@ -92,7 +93,7 @@ function CopyField({ value, secret }: { value: string; secret?: boolean }) {
         icon={<Copy className="size-4" />}
         onClick={async () => {
           try {
-            await navigator.clipboard.writeText(value);
+            await copyText(value);
             toast.success(t('Copied to clipboard'));
           } catch {
             toast.error(t('Copying failed – select the text and copy it manually'));

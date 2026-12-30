@@ -9,7 +9,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { QUOTA_EXHAUSTED } from '../util/http.js';
-import { AiError, type ChatMessage, type CompletionOptions, type CompletionResult, type LlmClient, type StreamChunk, type Usage } from './types.js';
+import { addUsage, AiError, emptyUsage, type ChatMessage, type CompletionOptions, type CompletionResult, type LlmClient, type StreamChunk, type Usage } from './types.js';
 
 export const ANTHROPIC_BASE = 'https://api.anthropic.com';
 
@@ -130,6 +130,8 @@ export class AnthropicClient implements LlmClient {
 
   async complete(messages: ChatMessage[], opts: CompletionOptions = {}): Promise<CompletionResult> {
     const started = Date.now();
+    /** Tokens of all requests: also of one whose answer was of no use. */
+    let spent = emptyUsage();
     for (let attempt = 0; attempt < 5; attempt++) {
       const params = this.params(messages, opts);
       let message: Anthropic.Message;
@@ -140,6 +142,7 @@ export class AnthropicClient implements LlmClient {
         if (this.adapt(err, params)) continue;
         throw wrapAnthropicError(err);
       }
+      spent = addUsage(spent, toUsage(message.usage));
       const text = message.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
       if (message.stop_reason === 'refusal') throw new AiError(`Model refused${text ? `: ${text}` : ' the request'}`);
       if (message.stop_reason === 'model_context_window_exceeded' && !text.trim()) throw contextExceeded();
@@ -151,14 +154,16 @@ export class AnthropicClient implements LlmClient {
         }
         throw new AiError(
           `The model used its whole output budget (${params.max_tokens} tokens) before answering – usually for thinking. Increase "Answer tokens" in Settings → AI provider → Advanced.`,
+          false,
+          { usage: spent },
         );
       }
       return {
         text,
-        usage: toUsage(message.usage),
+        usage: spent,
         model: message.model ?? this.model,
         durationMs: Date.now() - started,
-        truncated: message.stop_reason === 'max_tokens' || message.stop_reason === 'model_context_window_exceeded',
+        truncated: cutOff(message),
       };
     }
     throw new AiError('Could not find a request format the Anthropic API accepts for this model');
@@ -185,6 +190,7 @@ export class AnthropicClient implements LlmClient {
             throw new AiError('The model used its whole output budget before answering – usually for thinking. Please try again.');
           }
         }
+        if (cutOff(message)) yield { type: 'truncated' };
         yield { type: 'usage', usage: toUsage(message.usage) };
         return;
       } catch (err) {
@@ -227,8 +233,11 @@ function contextExceeded(): AiError {
   );
 }
 
+/** The answer ended at a limit, not because the model was done. */
+const cutOff = (m: Anthropic.Message) => m.stop_reason === 'max_tokens' || m.stop_reason === 'model_context_window_exceeded';
+
 function toUsage(u: Anthropic.Usage | undefined): Usage {
-  if (!u) return { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  if (!u) return emptyUsage();
   // Cached system prompts are reported separately – they are part of the prompt nonetheless.
   const promptTokens = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
   const completionTokens = u.output_tokens ?? 0;

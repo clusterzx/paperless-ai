@@ -8,6 +8,7 @@ import { Copy, Link2, Trash2 } from 'lucide-react';
 import type { DocumentDetail, ShareLinkInfo } from '@shared/api';
 import { Badge, Button, EmptyState, Field, IconButton, Modal, Select, Skeleton, Alert, useConfirm, useToast } from './ui';
 import { del, errorMessage, get, post } from '../lib/api';
+import { copyText } from '../lib/clipboard';
 import { useAsync } from '../lib/hooks';
 import { formatDate } from '../lib/format';
 import { t } from '../lib/i18n';
@@ -25,7 +26,7 @@ export function useShareLinkActions() {
   const toast = useToast();
   const confirm = useConfirm();
   const copy = (url: string) =>
-    navigator.clipboard.writeText(url).then(
+    copyText(url).then(
       () => toast.success(t('Link copied')),
       () => toast.error(t('Copying failed – select the link and copy it by hand')),
     );

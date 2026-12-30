@@ -56,7 +56,7 @@ The agent only sees the tools its key may use.
 | `get_document` | Metadata, custom fields and the text of a document (long texts in parts) | Read documents |
 | `list_labels` | Tags, correspondents, document types or custom fields with their numbers of documents | Read documents |
 | `list_libraries` | The libraries and the role in each (built-in archive) | Read documents |
-| `ask_documents` | A question answered from the documents with sources, like [Ask your archive](ask-your-archive.md) | Ask & chat |
+| `ask_documents` | A question answered from the documents with sources, like [Ask your archive](ask-your-archive.md); `truncated` when the answer was cut off at the output limit | Ask & chat |
 | `find_similar_passages` | Search by meaning (the AI index) | Ask & chat |
 | `update_document` | Title, date, correspondent, type, tags, custom fields, ASN – by name | Change documents (new labels: also Manage labels) |
 | `delete_document` | Into the trash | Delete documents |

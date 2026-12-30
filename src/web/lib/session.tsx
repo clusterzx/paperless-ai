@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { SessionInfo } from '@shared/api';
 import { get, onUnauthorized, patch } from './api';
+import { forgetList } from './documentList';
 import { t } from './i18n';
 
 interface SessionContextValue {
@@ -203,6 +204,7 @@ export const useContrast = () => useContext(ContrastContext);
 
 /** Remove data of the signed-in user kept in this browser (Ask conversations and filters). */
 export function clearUserData(): void {
+  forgetList();
   try {
     const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
     for (const key of keys) if (key?.startsWith('pai-ask-')) localStorage.removeItem(key);

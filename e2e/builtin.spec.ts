@@ -2,7 +2,7 @@
  * End-to-end test of the built-in archive: setup without Paperless-ngx, upload, the document page,
  * trash. Runs against its own demo server (playwright.builtin.config.ts).
  */
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 import sharp from 'sharp';
 import { makePdf } from '../test/helpers/pdf.js';
 import { makeBarcodePdf } from '../test/helpers/barcodes.js';
@@ -243,6 +243,36 @@ test('sets the default library for uploads and limits an API key to a library', 
   await page.goto('/settings?tab=account');
   await page.getByLabel('Default library').selectOption({ index: 0 });
   await expect(page.getByText('Default library saved')).toBeVisible();
+});
+
+test('copies the key and the agent configuration on plain HTTP, too', async ({ page }) => {
+  // Browsers leave out navigator.clipboard on http://<address in the home network>.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await login(page);
+  await page.goto('/settings?tab=keys');
+  await page.getByRole('button', { name: 'New key' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name').fill('Agent');
+  await dialog.getByRole('button', { name: 'AI agent, reading' }).click();
+  await dialog.getByRole('button', { name: 'Create key' }).click();
+  await expect(dialog.getByText('Copy the key now')).toBeVisible();
+  const key = await dialog.getByRole('textbox').first().inputValue();
+
+  const copied: string[] = [];
+  for (const i of [0, 1, 2]) {
+    const button = dialog.getByRole('button', { name: 'Copy', exact: true }).nth(i);
+    await button.click();
+    await expect(page.getByText('Copied', { exact: true }).last()).toBeVisible();
+    await expect(button).toBeFocused();
+    await page.evaluate("document.body.appendChild(Object.assign(document.createElement('textarea'), { id: 'pasted' })).focus()");
+    await page.keyboard.press('ControlOrMeta+V');
+    copied.push(await page.locator('#pasted').inputValue());
+    await page.locator('#pasted').evaluate((el) => el.remove());
+  }
+  expect(copied[0]).toBe(key);
+  expect(JSON.parse(copied[1]!).mcpServers['paperless-ai'].headers.Authorization).toBe(`Bearer ${key}`);
+  expect(JSON.parse(copied[2]!).mcpServers['paperless-ai'].env.PAPERLESS_AI_API_KEY).toBe(key);
+  await dialog.getByRole('button', { name: 'Done' }).click();
 });
 
 test('builds a workflow on the canvas, tests it and runs it on a document', async ({ page }) => {
@@ -947,6 +977,107 @@ test('selects a range with Shift+click, in the list and in the tiles (#1160)', a
   }
 });
 
+test('goes through the documents of a list with arrows and arrow keys (#1195)', async ({ page }) => {
+  await login(page);
+  // Enough text for a text layer that is not read again by OCR.
+  const letter = ['Sehr geehrte Damen und Herren,', 'anbei erhalten Sie den Bericht ueber die Begehung', 'des Gelaendes im vergangenen Monat.'];
+  for (const [name, text] of [
+    ['Kiesgrube A', 'Inhalt Nord'],
+    ['Kiesgrube B', 'Inhalt Ost'],
+    ['Kiesgrube C', 'Inhalt Sued'],
+    ['Kiesgrube D', 'Inhalt West'],
+  ]) {
+    const res = await appRequest(page).post('/api/documents/upload', {
+      multipart: { file: { name: `${name}.pdf`, mimeType: 'application/pdf', buffer: makePdf([[text!, ...letter]]) }, skipAnalysis: 'true' },
+    });
+    expect(res.ok(), await res.text()).toBe(true);
+  }
+  // Two documents per page; the pages after the first come only once a document is open.
+  let listOpen = true;
+  await page.route(/\/api\/documents\?.*limit=50/, async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('limit', '2');
+    if (listOpen && url.searchParams.get('cursor')) await route.fulfill({ json: { count: null, results: [], nextCursor: url.searchParams.get('cursor') } });
+    else await route.continue({ url: url.toString() });
+  });
+  const list = '/documents?q=kiesgrube&sort=title&view=table';
+  await page.goto(list);
+  await expect(page.getByText('4 documents match')).toBeVisible();
+  await page.getByRole('link', { name: 'Kiesgrube B' }).click();
+  listOpen = false;
+
+  const heading = (name: string) => page.getByRole('heading', { level: 1, name });
+  const next = page.getByRole('button', { name: 'Next document' });
+  const previous = page.getByRole('button', { name: 'Previous document' });
+  await expect(heading('Kiesgrube B')).toBeVisible();
+  await expect(page.getByText('2 of 4')).toBeVisible();
+
+  // The open tab stays; the arrow keys do the same as the buttons.
+  await page.getByRole('tab', { name: 'Text' }).click();
+  await page.getByRole('tab', { name: 'Text' }).blur();
+  await page.keyboard.press('ArrowRight');
+  await expect(heading('Kiesgrube C')).toBeVisible();
+  await expect(page.getByText('3 of 4')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Text' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByLabel('Text of the document')).toHaveValue(/Inhalt Sued/);
+  await next.click();
+  await expect(heading('Kiesgrube D')).toBeVisible();
+  await expect(page.getByText('4 of 4')).toBeVisible();
+  await expect(next).toHaveAttribute('aria-disabled', 'true');
+  // The button at the end keeps the focus, and the keys go on working.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  await expect(heading('Kiesgrube C')).toBeVisible();
+
+  // Also after a reload. "Back" leads to the list, not through the documents seen.
+  await page.reload();
+  await expect(page.getByText('3 of 4')).toBeVisible();
+
+  // In a field the keys move the cursor; unsaved changes are asked about.
+  const title = page.getByRole('textbox', { name: 'Title' });
+  await title.fill('Kiesgrube C neu');
+  await title.press('ArrowLeft');
+  await expect(page.getByText('3 of 4')).toBeVisible();
+  await next.click();
+  const dialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('ArrowLeft');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByText('3 of 4')).toBeVisible();
+  await expect(title).toHaveValue('Kiesgrube C neu');
+  await previous.click();
+  await dialog.getByRole('button', { name: 'Discard' }).click();
+  await expect(heading('Kiesgrube B')).toBeVisible();
+  await expect(title).toHaveValue('Kiesgrube B');
+
+  // A note that is not added yet must not end up at another document.
+  await page.getByRole('tab', { name: 'Notes' }).click();
+  await page.getByLabel('New note').fill('Nur fuer B');
+  await next.click();
+  await dialog.getByRole('button', { name: 'Discard' }).click();
+  await expect(heading('Kiesgrube C')).toBeVisible();
+  await expect(page.getByLabel('New note')).toHaveValue('');
+
+  // An edit that takes the document out of the search keeps its place.
+  await page.getByRole('tab', { name: 'Details' }).click();
+  await title.fill('Steinbruch');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(heading('Steinbruch')).toBeVisible();
+  await expect(page.getByText('3 of 4')).toBeVisible();
+
+  await page.getByRole('main').getByRole('button', { name: 'Documents' }).click();
+  await expect(page).toHaveURL(new RegExp(`${list.replace('?', '\\?')}$`));
+
+  // Opened on its own (a link, a new tab), a document has no place in a list.
+  await page.getByRole('link', { name: 'Kiesgrube B' }).click();
+  await expect(page.getByText('2 of 4')).toBeVisible();
+  const alone = page.url();
+  await page.goto('/inbox');
+  await page.goto(alone);
+  await expect(heading('Kiesgrube B')).toBeVisible();
+  await expect(next).toHaveCount(0);
+});
+
 test('keeps a folder view of the archive with a template', async ({ page }) => {
   await login(page);
   await page.goto('/settings?tab=archive');
@@ -1376,3 +1507,58 @@ for (const { name, locale, texts } of [
     await context.close();
   });
 }
+
+test('draws the pages of a PDF on a phone, whose browser shows none inside of a page', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ ...devices['Pixel 7'], baseURL });
+  await context.addInitScript(() => localStorage.setItem('pai-support-snoozed-until', String(Date.now() + 86_400_000)));
+  const page = await context.newPage();
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  await login(page);
+  problems.length = 0;
+
+  const pages = Array.from({ length: 12 }, (_, i) => [`Handbuch, Seite ${i + 1}`, 'Montage und Pflege']);
+  const upload = await appRequest(page).post('/api/documents/upload?skipAnalysis=true', {
+    multipart: { file: { name: 'handbuch.pdf', mimeType: 'application/pdf', buffer: makePdf(pages) }, skipAnalysis: 'true' },
+  });
+  const { results } = (await upload.json()) as { results: { documentId: number }[] };
+  const id = results[0]!.documentId;
+  await page.goto(`/documents/${id}`);
+
+  const viewer = page.getByRole('region', { name: /handbuch/i });
+  await expect(viewer).toBeVisible();
+  await expect(page.locator('iframe')).toHaveCount(0);
+  const first = viewer.getByRole('img', { name: 'Page 1', exact: true });
+  await expect(first.locator('canvas')).toBeVisible();
+  const inked = () =>
+    first.locator('canvas').evaluate((el) => {
+      const c = el as unknown as { width: number; height: number; getContext(type: '2d'): { getImageData(...area: number[]): { data: Uint8ClampedArray } } };
+      const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+      return data.some((v, i) => i % 4 === 0 && v < 100);
+    });
+  expect(await inked()).toBe(true);
+
+  // Only the pages near the visible part take memory.
+  const last = viewer.getByRole('img', { name: 'Page 12', exact: true });
+  await expect(last.locator('canvas')).toHaveCount(0);
+  await last.scrollIntoViewIfNeeded();
+  await expect(last.locator('canvas')).toBeVisible();
+  await expect(first.locator('canvas')).toHaveCount(0);
+
+  const width = (await last.boundingBox())!.width;
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(async () => (await last.boundingBox())!.width).toBeGreaterThan(width * 1.4);
+  // The page itself does not scroll sideways, only the viewer.
+  expect(await page.locator('main').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await expect(page.getByRole('link', { name: 'Open in a new tab' })).toHaveAttribute('href', `/api/documents/${id}/file`);
+  expect(problems).toEqual([]);
+
+  // A file the viewer cannot read: say so and offer the file.
+  await page.route(`**/api/documents/${id}/file`, (route) =>
+    route.fulfill({ contentType: 'application/pdf', body: 'not a PDF' }),
+  );
+  await page.reload();
+  await expect(page.getByText('The PDF could not be displayed')).toBeVisible();
+  await context.close();
+});

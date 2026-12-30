@@ -4,7 +4,7 @@ import { StickyNote, Trash2 } from 'lucide-react';
 import type { DocumentNote } from '@shared/api';
 import { Alert, Avatar, Button, EmptyState, IconButton, Skeleton, Textarea, useConfirm, useToast } from './ui';
 import { del, errorMessage, get, post } from '../lib/api';
-import { useAsync } from '../lib/hooks';
+import { useAsync, useUnsavedChanges } from '../lib/hooks';
 import { formatDate, timeAgo } from '../lib/format';
 import { t } from '../lib/i18n';
 
@@ -23,6 +23,7 @@ export function NotesPanel({
   const confirm = useConfirm();
   const notes = useAsync((signal) => get<DocumentNote[]>(`/api/documents/${docId}/notes`, signal), [docId, revision]);
   const [text, setText] = useState('');
+  useUnsavedChanges(Boolean(text.trim()));
   const [busy, setBusy] = useState(false);
   const add = async () => {
     setBusy(true);

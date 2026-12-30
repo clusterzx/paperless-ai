@@ -331,6 +331,32 @@ describe('OpenAiCompatibleClient.stream', () => {
     expect(chatBodies()).toHaveLength(2);
   });
 
+  it('says that the answer was cut off after some text, also without usage (#1198)', async () => {
+    llm.reply({ content: 'Half an ans', finishReason: 'length', usage: { prompt_tokens: 7, completion_tokens: 4 } });
+    const { text, chunks } = await collect(client().stream(messages));
+    expect(text).toBe('Half an ans');
+    expect(chunks.slice(-2).map((c) => c.type)).toEqual(['truncated', 'usage']);
+    llm.reply((req) =>
+      req.body.stream_options
+        ? { status: 400, error: { error: { message: 'Unrecognized request argument: stream_options' } } }
+        : { content: 'Half', finishReason: 'length' },
+    );
+    expect((await collect(client('no-usage').stream(messages))).chunks.at(-1)).toEqual({ type: 'truncated' });
+    llm.reply('A whole answer');
+    expect((await collect(client().stream(messages))).chunks.some((c) => c.type === 'truncated')).toBe(false);
+  });
+
+  it('counts the tokens of answers that were of no use (#1198)', async () => {
+    llm.reply({ content: '', finishReason: 'length', usage: { prompt_tokens: 100, completion_tokens: 50 } });
+    const err = (await client('thinks-a-lot').complete(messages, { maxTokens: 50 }).catch((e: unknown) => e)) as AiError;
+    // Asked twice: the second time with room for the reasoning.
+    expect(err.info.usage).toEqual({ promptTokens: 200, completionTokens: 100, totalTokens: 300 });
+    let n = 0;
+    llm.reply(() => ({ content: ++n === 1 ? '' : 'ok', finishReason: n === 1 ? 'length' : 'stop', usage: { prompt_tokens: 100, completion_tokens: 50 } }));
+    const res = await client('thinks-once').complete(messages, { maxTokens: 50 });
+    expect(res).toMatchObject({ text: 'ok', usage: { totalTokens: 300 }, truncated: false });
+  });
+
   it('reports a stream that was cut off before the answer started', async () => {
     llm.reply({ content: '', finishReason: 'length' });
     const err = await collect(client('stream-thinker').stream(messages, { maxTokens: 50 })).catch((e: unknown) => e);

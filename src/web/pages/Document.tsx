@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'wouter';
 import {
   ArrowLeft,
@@ -38,6 +38,7 @@ import {
   useToast,
 } from '../components/ui';
 import { ChatScroll, Composer, MessageView, useChatStream } from '../components/chat';
+import { DocumentPager } from '../components/documentPager';
 import { StatusIcon, useArchive } from '../components/documents';
 import { VersionsPanel } from '../components/versions';
 import { RunWorkflowModal } from '../components/workflowEditor';
@@ -52,7 +53,10 @@ import { useLiveEvents } from '../lib/live';
 import { useSession } from '../lib/session';
 import { CustomFieldInput, fieldDraftValue } from '../components/customFieldInput';
 import { kindOf } from '@shared/fileTypes';
+import { showsPdfInFrame } from '../lib/pdf';
 import { t } from '../lib/i18n';
+
+const PdfViewer = lazy(() => import('../components/PdfViewer'));
 
 export type TabId = 'details' | 'text' | 'versions' | 'notes' | 'activity' | 'chat';
 
@@ -95,7 +99,14 @@ function Viewer({ doc }: { doc: DocumentDetail }) {
   const kind = kindOf(type);
   // The archived PDF of an Office document or e-mail is what the file URL gives by default.
   if (doc.has_archive || kind === 'pdf' || !type) {
-    return <iframe title={doc.title} src={url} className="h-full w-full border-0 bg-surface-2" />;
+    if (showsPdfInFrame(navigator, (query) => window.matchMedia(query).matches)) {
+      return <iframe title={doc.title} src={url} className="h-full w-full border-0 bg-surface-2" />;
+    }
+    return (
+      <Suspense fallback={<Skeleton className="h-full" />}>
+        <PdfViewer key={`${doc.id}-${doc.current_version ?? ''}`} url={url} title={doc.title} />
+      </Suspense>
+    );
   }
   if (/^image\//.test(type) && !/tiff/.test(type)) {
     return (
@@ -434,7 +445,8 @@ export default function DocumentPage() {
   useLiveEvents((e) => {
     if ('id' in e && e.id === id && e.type !== 'document.deleted') void doc.reload();
   });
-  const d = doc.data;
+  // While going through a list: never the document from before under the number of the next one.
+  const d = doc.data?.id === id ? doc.data : null;
   const canEdit = d?.role !== 'viewer';
 
   const analyse = async (ocr = false) => {
@@ -468,6 +480,9 @@ export default function DocumentPage() {
   if (doc.error)
     return (
       <Page>
+        <div className="mb-4 empty:hidden">
+          <DocumentPager id={id} />
+        </div>
         <Alert tone="danger">{doc.error}</Alert>
       </Page>
     );
@@ -476,13 +491,16 @@ export default function DocumentPage() {
     <Page wide>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <button
-            type="button"
-            onClick={() => (window.history.length > 1 ? window.history.back() : navigate('/documents'))}
-            className="mb-1 inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
-          >
-            <ArrowLeft className="size-4" /> {t('Documents')}
-          </button>
+          <div className="mb-1 flex min-h-8 items-center gap-4">
+            <button
+              type="button"
+              onClick={() => (window.history.length > 1 ? window.history.back() : navigate('/documents'))}
+              className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
+            >
+              <ArrowLeft className="size-4" /> {t('Documents')}
+            </button>
+            <DocumentPager id={id} />
+          </div>
           {d ? (
             <>
               <h1 className="text-xl font-semibold tracking-tight break-words text-fg">{d.title}</h1>
@@ -555,7 +573,7 @@ export default function DocumentPage() {
         )}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div className="h-[70vh] overflow-hidden rounded-2xl border border-border shadow-card lg:sticky lg:top-6 lg:h-[calc(100vh-8rem)]">
           {d ? <Viewer doc={d} /> : <Skeleton className="h-full" />}
         </div>
@@ -589,7 +607,7 @@ export default function DocumentPage() {
             {!d ? (
               <Skeleton className="h-64" />
             ) : tab === 'details' ? (
-              <DetailsForm doc={d} meta={meta} onSaved={(n) => doc.setData(n)} />
+              <DetailsForm doc={d} meta={meta} onSaved={(n) => doc.setData((now) => (now && now.id !== n.id ? now : n))} />
             ) : tab === 'text' ? (
               d.content ? (
                 <Textarea

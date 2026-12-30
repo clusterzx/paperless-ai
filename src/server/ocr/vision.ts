@@ -17,6 +17,7 @@ import type { OcrEngine, OcrProgress, OcrResult } from './runner.js';
 import type { RawImage } from './image.js';
 import type { OcrPageSummary } from './worker.js';
 import type { StoredPage, VisionPageStore } from './visionPages.js';
+import { emptyUsage, type Usage } from '../ai/types.js';
 import { trimEnd } from '../util/trim.js';
 import { logger } from '../logger.js';
 
@@ -196,15 +197,23 @@ function refusedParameter(err: unknown): 'temperature' | 'maxTokens' | 'noLimit'
   return null;
 }
 
+/** The tokens of an answered page request; none when the server does not report them. */
+function usageOf(prompt: number | undefined, completion: number | undefined): Usage {
+  if (!prompt && !completion) return emptyUsage();
+  const [promptTokens, completionTokens] = [Math.round(prompt ?? 0), Math.round(completion ?? 0)];
+  return { promptTokens, completionTokens, totalTokens: promptTokens + completionTokens };
+}
+
 /**
  * Read the text of one page image (PNG, base64) with the model. `numCtx`: the context of the
- * requests on Ollama (see visionContext).
+ * requests on Ollama (see visionContext). `onUsage`: called for every answer, also a useless one.
  */
 export async function readPageImage(
   v: VisionSettings,
   pngBase64: string,
   signal?: AbortSignal,
   numCtx = visionContext(v.maxSide, outputLimit(v)),
+  onUsage?: (usage: Usage) => void,
 ): Promise<string> {
   if (!v.url.trim() || !v.model.trim())
     throw new Error('The vision model for OCR is not set up (address and model, Settings → OCR)');
@@ -212,7 +221,14 @@ export async function readPageImage(
   const timeoutMs = v.timeoutSeconds * 1000;
   try {
     if (v.provider === 'ollama') {
-      const res = await request<{ message?: { content?: string }; error?: string; done?: boolean; done_reason?: string }>(
+      const res = await request<{
+        message?: { content?: string };
+        error?: string;
+        done?: boolean;
+        done_reason?: string;
+        prompt_eval_count?: number;
+        eval_count?: number;
+      }>(
         `${base(v.url).replace(/\/api$/, '')}/api/chat`,
         {
           method: 'POST',
@@ -226,6 +242,7 @@ export async function readPageImage(
           signal,
         },
       );
+      onUsage?.(usageOf(res?.prompt_eval_count, res?.eval_count));
       // An unfinished answer comes back when the model stopped on the page (e.g. out of memory).
       if (res?.done === false) throw new PageTooLargeError('The model gave no complete answer (see the log of Ollama)');
       if (res?.done_reason === 'length') log.warn(cutOff(v));
@@ -234,7 +251,11 @@ export async function readPageImage(
     const endpoint = /\/chat\/completions$/.test(base(v.url)) ? base(v.url) : `${base(v.url)}/chat/completions`;
     const key = `${endpoint}\n${v.model.trim()}`;
     let res:
-      { choices?: { message?: { content?: string | { type: string; text?: string }[] }; finish_reason?: string }[] } | undefined;
+      | {
+          choices?: { message?: { content?: string | { type: string; text?: string }[] }; finish_reason?: string }[];
+          usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+        }
+      | undefined;
     for (let attempt = 0; ; attempt++) {
       const skip = refused.get(key) ?? {};
       try {
@@ -273,6 +294,7 @@ export async function readPageImage(
         refused.set(key, { ...skip, [param]: true });
       }
     }
+    onUsage?.(usageOf(res?.usage?.prompt_tokens, res?.usage?.completion_tokens));
     if (res?.choices?.[0]?.finish_reason === 'length') log.warn(cutOff(v));
     const content = res?.choices?.[0]?.message?.content;
     return cleanVisionText(Array.isArray(content) ? content.map((c) => c.text ?? '').join('') : (content ?? ''));
@@ -348,6 +370,8 @@ export class VisionOcrEngine implements OcrEngine {
     private readonly sharedContext = 0,
     /** Keeps the pages read so far, so that a new attempt continues after them (#1118). */
     private readonly store: VisionPageStore | null = null,
+    /** Called for every answered page request, for the token statistics (#1198). */
+    private readonly onUsage?: (usage: Usage, durationMs: number) => void,
   ) {}
 
   /** The context of the page requests for pages of at most `side` px. */
@@ -393,7 +417,10 @@ export class VisionOcrEngine implements OcrEngine {
     for (let attempt = 0; ; attempt++) {
       await this.awaitTurn(signal);
       try {
-        const text = await readPageImage(this.settings, png, signal, this.contextFor(side));
+        const started = Date.now();
+        const text = await readPageImage(this.settings, png, signal, this.contextFor(side), (usage) =>
+          this.onUsage?.(usage, Date.now() - started),
+        );
         const p = this.pace;
         if (p.learnedMs && ++p.calm >= visionRetry.calmPages) {
           p.learnedMs = p.learnedMs / 2 < visionRetry.learnedMinMs ? 0 : p.learnedMs / 2;
