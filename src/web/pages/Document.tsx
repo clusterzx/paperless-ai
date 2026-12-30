@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'wouter';
 import {
   ArrowLeft,
@@ -52,7 +52,10 @@ import { useLiveEvents } from '../lib/live';
 import { useSession } from '../lib/session';
 import { CustomFieldInput, fieldDraftValue } from '../components/customFieldInput';
 import { kindOf } from '@shared/fileTypes';
+import { showsPdfInFrame } from '../lib/pdf';
 import { t } from '../lib/i18n';
+
+const PdfViewer = lazy(() => import('../components/PdfViewer'));
 
 export type TabId = 'details' | 'text' | 'versions' | 'notes' | 'activity' | 'chat';
 
@@ -95,7 +98,14 @@ function Viewer({ doc }: { doc: DocumentDetail }) {
   const kind = kindOf(type);
   // The archived PDF of an Office document or e-mail is what the file URL gives by default.
   if (doc.has_archive || kind === 'pdf' || !type) {
-    return <iframe title={doc.title} src={url} className="h-full w-full border-0 bg-surface-2" />;
+    if (showsPdfInFrame(navigator, (query) => window.matchMedia(query).matches)) {
+      return <iframe title={doc.title} src={url} className="h-full w-full border-0 bg-surface-2" />;
+    }
+    return (
+      <Suspense fallback={<Skeleton className="h-full" />}>
+        <PdfViewer key={`${doc.id}-${doc.current_version ?? ''}`} url={url} title={doc.title} />
+      </Suspense>
+    );
   }
   if (/^image\//.test(type) && !/tiff/.test(type)) {
     return (
@@ -555,7 +565,7 @@ export default function DocumentPage() {
         )}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div className="h-[70vh] overflow-hidden rounded-2xl border border-border shadow-card lg:sticky lg:top-6 lg:h-[calc(100vh-8rem)]">
           {d ? <Viewer doc={d} /> : <Skeleton className="h-full" />}
         </div>
