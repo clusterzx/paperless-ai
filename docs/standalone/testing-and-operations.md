@@ -16,6 +16,7 @@
 | E2E (Playwright) | the demo server gets `--mode builtin` next to the mock Paperless mode. Upload → list → detail → edit → version → undo; workflow dry run; mode choice in setup. | `e2e/` |
 | Performance (nightly) | 200k-document fixture, targets from [search-and-scale.md](search-and-scale.md#6-targets), event loop delay measured with `perf_hooks.monitorEventLoopDelay`; `npm run perf -- --check` fails on a missed p95 | `e2e/perf/`, `.github/workflows/perf.yml` |
 | RAG quality | the existing evaluation (`e2e/rag-eval`) before/after the 1-bit prefilter; recall@k must not drop measurably | `e2e/rag-eval` |
+| Hidden instructions | the chat about a document with your AI model: does the answer follow an instruction hidden in a PDF, HTML, Markdown or e-mail file? Run by hand before a change of the prompt or the default model | `e2e/injection-eval` |
 
 Rules:
 
