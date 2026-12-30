@@ -44,7 +44,8 @@ RUN if [ "$VARIANT" = "cuda" ]; then \
 
 # ---------------------------------------------------------------- runtime
 FROM node:22-bookworm-slim AS runtime-cpu
-# Runtime only invokes `node`; strip bundled package managers to reduce image size and CVE surface.
+# Only `node` runs here (as in runtime-cuda). The package managers of the base image are never called,
+# and scanners report vulnerabilities of the packages bundled with npm.
 RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 FROM ${CUDA_IMAGE} AS runtime-cuda
