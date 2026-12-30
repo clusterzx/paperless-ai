@@ -15,6 +15,8 @@ export async function copyText(text: string): Promise<void> {
   try {
     field.focus({ preventScroll: true });
     field.select();
+    // Safari on iOS selects nothing with select() alone in some versions.
+    field.setSelectionRange(0, text.length);
     if (!document.execCommand('copy')) throw new Error('Copying is not possible');
   } finally {
     field.remove();

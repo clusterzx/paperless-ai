@@ -96,6 +96,18 @@ function PdfPage({
     };
   }, [pdf, page, width, near]);
 
+  // pdf.js keeps the decoded images of a page until it is told to let go: a long scan would fill the
+  // memory of a phone. Another zoom level needs them again, so only when the page is far away.
+  useEffect(() => {
+    if (!near) return;
+    return () => {
+      pdf
+        .getPage(page)
+        .then((source) => source.cleanup())
+        .catch(() => undefined); // the document was closed, and all of its memory with it
+    };
+  }, [pdf, page, near]);
+
   return (
     <div
       ref={host}
@@ -108,7 +120,7 @@ function PdfPage({
 }
 
 /**
- * The pages of a PDF, drawn by pdf.js – for browsers without a PDF viewer of their own inside of a page
+ * The pages of a PDF, drawn by pdf.js, for browsers without a PDF viewer of their own inside of a page
  * (see `showsPdfInFrame`). Loaded on demand: pdf.js is larger than the rest of the interface.
  */
 export default function PdfViewer({ url, title }: { url: string; title: string }) {
