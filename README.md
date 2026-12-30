@@ -1,4 +1,4 @@
-# 📄 Paperless-AI
+# <img src="docs/logo.svg" alt="" width="36" height="36" align="top"> Paperless-AI
 
 [![GitHub commit activity](https://img.shields.io/github/commit-activity/t/clusterzx/paperless-ai)](https://github.com/clusterzx/paperless-ai/commits/main)
 [![Docker Pulls](https://img.shields.io/docker/pulls/clusterzx/paperless-ai)](https://hub.docker.com/r/clusterzx/paperless-ai)
