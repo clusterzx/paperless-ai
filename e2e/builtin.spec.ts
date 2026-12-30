@@ -977,6 +977,107 @@ test('selects a range with Shift+click, in the list and in the tiles (#1160)', a
   }
 });
 
+test('goes through the documents of a list with arrows and arrow keys (#1195)', async ({ page }) => {
+  await login(page);
+  // Enough text for a text layer that is not read again by OCR.
+  const letter = ['Sehr geehrte Damen und Herren,', 'anbei erhalten Sie den Bericht ueber die Begehung', 'des Gelaendes im vergangenen Monat.'];
+  for (const [name, text] of [
+    ['Kiesgrube A', 'Inhalt Nord'],
+    ['Kiesgrube B', 'Inhalt Ost'],
+    ['Kiesgrube C', 'Inhalt Sued'],
+    ['Kiesgrube D', 'Inhalt West'],
+  ]) {
+    const res = await appRequest(page).post('/api/documents/upload', {
+      multipart: { file: { name: `${name}.pdf`, mimeType: 'application/pdf', buffer: makePdf([[text!, ...letter]]) }, skipAnalysis: 'true' },
+    });
+    expect(res.ok(), await res.text()).toBe(true);
+  }
+  // Two documents per page; the pages after the first come only once a document is open.
+  let listOpen = true;
+  await page.route(/\/api\/documents\?.*limit=50/, async (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('limit', '2');
+    if (listOpen && url.searchParams.get('cursor')) await route.fulfill({ json: { count: null, results: [], nextCursor: url.searchParams.get('cursor') } });
+    else await route.continue({ url: url.toString() });
+  });
+  const list = '/documents?q=kiesgrube&sort=title&view=table';
+  await page.goto(list);
+  await expect(page.getByText('4 documents match')).toBeVisible();
+  await page.getByRole('link', { name: 'Kiesgrube B' }).click();
+  listOpen = false;
+
+  const heading = (name: string) => page.getByRole('heading', { level: 1, name });
+  const next = page.getByRole('button', { name: 'Next document' });
+  const previous = page.getByRole('button', { name: 'Previous document' });
+  await expect(heading('Kiesgrube B')).toBeVisible();
+  await expect(page.getByText('2 of 4')).toBeVisible();
+
+  // The open tab stays; the arrow keys do the same as the buttons.
+  await page.getByRole('tab', { name: 'Text' }).click();
+  await page.getByRole('tab', { name: 'Text' }).blur();
+  await page.keyboard.press('ArrowRight');
+  await expect(heading('Kiesgrube C')).toBeVisible();
+  await expect(page.getByText('3 of 4')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Text' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByLabel('Text of the document')).toHaveValue(/Inhalt Sued/);
+  await next.click();
+  await expect(heading('Kiesgrube D')).toBeVisible();
+  await expect(page.getByText('4 of 4')).toBeVisible();
+  await expect(next).toHaveAttribute('aria-disabled', 'true');
+  // The button at the end keeps the focus, and the keys go on working.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
+  await expect(heading('Kiesgrube C')).toBeVisible();
+
+  // Also after a reload. "Back" leads to the list, not through the documents seen.
+  await page.reload();
+  await expect(page.getByText('3 of 4')).toBeVisible();
+
+  // In a field the keys move the cursor; unsaved changes are asked about.
+  const title = page.getByRole('textbox', { name: 'Title' });
+  await title.fill('Kiesgrube C neu');
+  await title.press('ArrowLeft');
+  await expect(page.getByText('3 of 4')).toBeVisible();
+  await next.click();
+  const dialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('ArrowLeft');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByText('3 of 4')).toBeVisible();
+  await expect(title).toHaveValue('Kiesgrube C neu');
+  await previous.click();
+  await dialog.getByRole('button', { name: 'Discard' }).click();
+  await expect(heading('Kiesgrube B')).toBeVisible();
+  await expect(title).toHaveValue('Kiesgrube B');
+
+  // A note that is not added yet must not end up at another document.
+  await page.getByRole('tab', { name: 'Notes' }).click();
+  await page.getByLabel('New note').fill('Nur fuer B');
+  await next.click();
+  await dialog.getByRole('button', { name: 'Discard' }).click();
+  await expect(heading('Kiesgrube C')).toBeVisible();
+  await expect(page.getByLabel('New note')).toHaveValue('');
+
+  // An edit that takes the document out of the search keeps its place.
+  await page.getByRole('tab', { name: 'Details' }).click();
+  await title.fill('Steinbruch');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(heading('Steinbruch')).toBeVisible();
+  await expect(page.getByText('3 of 4')).toBeVisible();
+
+  await page.getByRole('main').getByRole('button', { name: 'Documents' }).click();
+  await expect(page).toHaveURL(new RegExp(`${list.replace('?', '\\?')}$`));
+
+  // Opened on its own (a link, a new tab), a document has no place in a list.
+  await page.getByRole('link', { name: 'Kiesgrube B' }).click();
+  await expect(page.getByText('2 of 4')).toBeVisible();
+  const alone = page.url();
+  await page.goto('/inbox');
+  await page.goto(alone);
+  await expect(heading('Kiesgrube B')).toBeVisible();
+  await expect(next).toHaveCount(0);
+});
+
 test('keeps a folder view of the archive with a template', async ({ page }) => {
   await login(page);
   await page.goto('/settings?tab=archive');

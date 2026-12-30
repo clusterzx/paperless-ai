@@ -1166,6 +1166,21 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 
 export const useConfirm = () => useContext(ConfirmContext);
 
+/** Asks before a page with unsaved changes is left (see `hasUnsavedChanges`). */
+export function useConfirmDiscard(): () => Promise<boolean> {
+  const confirm = useConfirm();
+  return useCallback(
+    () =>
+      confirm({
+        title: t('Discard unsaved changes?'),
+        message: t('Your changes on this page have not been saved yet.'),
+        confirmLabel: t('Discard'),
+        danger: true,
+      }),
+    [confirm],
+  );
+}
+
 // ------------------------------------------------------------------ toasts
 
 interface Toast {

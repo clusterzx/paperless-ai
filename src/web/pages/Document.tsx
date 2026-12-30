@@ -38,6 +38,7 @@ import {
   useToast,
 } from '../components/ui';
 import { ChatScroll, Composer, MessageView, useChatStream } from '../components/chat';
+import { DocumentPager } from '../components/documentPager';
 import { StatusIcon, useArchive } from '../components/documents';
 import { VersionsPanel } from '../components/versions';
 import { RunWorkflowModal } from '../components/workflowEditor';
@@ -444,7 +445,8 @@ export default function DocumentPage() {
   useLiveEvents((e) => {
     if ('id' in e && e.id === id && e.type !== 'document.deleted') void doc.reload();
   });
-  const d = doc.data;
+  // While going through a list: never the document from before under the number of the next one.
+  const d = doc.data?.id === id ? doc.data : null;
   const canEdit = d?.role !== 'viewer';
 
   const analyse = async (ocr = false) => {
@@ -478,6 +480,9 @@ export default function DocumentPage() {
   if (doc.error)
     return (
       <Page>
+        <div className="mb-4 empty:hidden">
+          <DocumentPager id={id} />
+        </div>
         <Alert tone="danger">{doc.error}</Alert>
       </Page>
     );
@@ -486,13 +491,16 @@ export default function DocumentPage() {
     <Page wide>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <button
-            type="button"
-            onClick={() => (window.history.length > 1 ? window.history.back() : navigate('/documents'))}
-            className="mb-1 inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
-          >
-            <ArrowLeft className="size-4" /> {t('Documents')}
-          </button>
+          <div className="mb-1 flex min-h-8 items-center gap-4">
+            <button
+              type="button"
+              onClick={() => (window.history.length > 1 ? window.history.back() : navigate('/documents'))}
+              className="inline-flex items-center gap-1 text-sm text-muted hover:text-fg"
+            >
+              <ArrowLeft className="size-4" /> {t('Documents')}
+            </button>
+            <DocumentPager id={id} />
+          </div>
           {d ? (
             <>
               <h1 className="text-xl font-semibold tracking-tight break-words text-fg">{d.title}</h1>
@@ -599,7 +607,7 @@ export default function DocumentPage() {
             {!d ? (
               <Skeleton className="h-64" />
             ) : tab === 'details' ? (
-              <DetailsForm doc={d} meta={meta} onSaved={(n) => doc.setData(n)} />
+              <DetailsForm doc={d} meta={meta} onSaved={(n) => doc.setData((now) => (now && now.id !== n.id ? now : n))} />
             ) : tab === 'text' ? (
               d.content ? (
                 <Textarea

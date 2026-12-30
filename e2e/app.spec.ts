@@ -205,6 +205,16 @@ test('documents page filters, opens and edits documents and bulk-tags a selectio
   await page.getByRole('tab', { name: 'Activity' }).click();
   await expect(page.getByText('Changed', { exact: true })).toBeVisible();
 
+  // the place in the list, and the next document of it (#1195)
+  await page.goto('/documents?sort=title&view=table');
+  await page.getByRole('link', { name: /Mietvertrag/ }).click();
+  const place = page.getByText(/^\d+ of \d+$/);
+  const [n, total] = (await place.innerText()).split(' of ').map(Number);
+  await page.getByRole('button', { name: n! < total! ? 'Next document' : 'Previous document' }).click();
+  await expect(place).toHaveText(`${n! < total! ? n! + 1 : n! - 1} of ${total}`);
+  await expect(page).not.toHaveURL(/\/documents\/3$/);
+  await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(/Mietvertrag/);
+
   // bulk: tag two documents
   await page.goto('/documents');
   await page.getByRole('button', { name: 'Select', exact: true }).nth(0).click();
