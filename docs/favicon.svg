@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="237 236 781 781">
-  <style>g { fill: #6035ed } @media (prefers-color-scheme: dark) { g { fill: #8f7dff } }</style>
-  <!-- The logo for browser tabs: without the folded corner, which blurs at 16 px. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 216 216">
+  <style>g { fill: #5b2bff } @media (prefers-color-scheme: dark) { g { fill: #8f7dff } }</style>
+  <!-- The logo for browser tabs: the eyes and the fold lie on the pixels of a 16 px icon (13.5 units each). -->
   <g>
     <path fill-rule="evenodd" d="
-      M341 246 H709 C870 246 998 375 998 551 C998 732 857 866 675 866 H485 C474 866 466 874 466 885 V972
-      C466 992 451 1007 432 1007 H294 C273 1007 257 991 257 970 V330 C257 284 294 246 341 246 Z
-      M470 372 C432 372 410 394 410 432 V772 H690 C780 772 850 690 850 572 C850 452 780 372 680 372 Z"/>
-    <path d="
-      M626 394 C662 515 683 536 804 572 C683 608 662 629 626 750 C590 629 569 608 448 572 C569 536 590 515 626 394 Z"/>
+      M0 54 A54 54 0 0 1 54 0 H143.5 A5 5 0 0 1 148.5 5 V54 A13.5 13.5 0 0 0 162 67.5 H211 A5 5 0 0 1 216 72.5 V121.5
+      A54 54 0 0 1 162 175.5 H53.9 A5 5 0 0 0 50.6 176.8 L10 213.1 A6 6 0 0 1 0 208.6 Z
+      M54 94.5 A13.5 13.5 0 0 1 81 94.5 V108 A13.5 13.5 0 0 1 54 108 Z
+      M121.5 94.5 A13.5 13.5 0 0 1 148.5 94.5 V108 A13.5 13.5 0 0 1 121.5 108 Z"/>
+    <path d="M162 9.7 A4 4 0 0 1 168.8 6.8 L209.2 47.2 A4 4 0 0 1 206.3 54 H170 A8 8 0 0 1 162 46 Z"/>
   </g>
 </svg>

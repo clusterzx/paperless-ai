@@ -51,6 +51,7 @@ import {
 } from './ui';
 import { DocumentPicker } from './DocumentPicker';
 import { emptyGraph, WorkflowCanvas, type CanvasRun } from './workflowCanvas';
+import { during } from '../lib/activity';
 import { del, errorMessage, get, post, put } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { cn, formatDate, timeAgo } from '../lib/format';
@@ -596,7 +597,7 @@ function DryRunModal({
         savedId !== undefined
           ? { documentId: id, workflowId: savedId, liveHttp: liveHttp || undefined }
           : { documentId: id, workflow: { ...wf, name: wf.name || 'Test' }, liveHttp: liveHttp || undefined };
-      const r = await post<DryRunResult>('/api/workflows/dry-run', body);
+      const r = await during('think', t('Testing the workflow…'), post<DryRunResult>('/api/workflows/dry-run', body));
       setResult(r);
       onResult?.(r);
     } catch (err) {

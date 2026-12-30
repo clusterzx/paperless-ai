@@ -21,6 +21,14 @@ export function onUnauthorized(fn: Listener): () => void {
   return () => unauthorizedListeners.delete(fn);
 }
 
+const changeListeners = new Set<Listener>();
+
+/** Called after every request that changed something. */
+export function onChange(fn: Listener): () => void {
+  changeListeners.add(fn);
+  return () => changeListeners.delete(fn);
+}
+
 async function parse(res: Response): Promise<unknown> {
   const text = await res.text();
   if (!text) return null;
@@ -67,8 +75,9 @@ export async function api<T = unknown>(
   const headers: Record<string, string> = { ...APP_HEADER };
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';
   if (setupCodeValue && path.startsWith('/api/setup')) headers['X-Setup-Code'] = setupCodeValue;
+  const method = init.method ?? (init.body !== undefined ? 'POST' : 'GET');
   const res = await fetch(path, {
-    method: init.method ?? (init.body !== undefined ? 'POST' : 'GET'),
+    method,
     headers,
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
     credentials: 'same-origin',
@@ -80,6 +89,7 @@ export async function api<T = unknown>(
     if (res.status === 401 && !path.startsWith('/api/auth/')) unauthorizedListeners.forEach((fn) => fn());
     throw new ApiError(describeError(data, res.status), res.status, body);
   }
+  if (method !== 'GET') changeListeners.forEach((fn) => fn());
   return data as T;
 }
 

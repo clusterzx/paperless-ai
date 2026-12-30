@@ -1,23 +1,62 @@
+import type { ReactNode } from 'react';
+import type { Face } from '../lib/activity';
 import { cn } from '../lib/format';
 import { t } from '../lib/i18n';
 
-/** The Paperless-AI logo (public/logo.svg), in the lighter violet of the dark theme where it is dark. */
+const BODY =
+  'M0 54 A54 54 0 0 1 54 0 H138 A5 5 0 0 1 143 5 V53 A14 14 0 0 0 157 67 H205 A5 5 0 0 1 210 72 V118 A54 54 0 0 1 156 172 H53.8 A5 5 0 0 0 50.6 173.2 L9.9 207.6 A6 6 0 0 1 0 203.1 Z';
+const FOLD = 'M154 12.1 A5 5 0 0 1 162.5 8.5 L201.5 47.5 A5 5 0 0 1 197.9 56 H162 A8 8 0 0 1 154 48 Z';
+const EYES =
+  'M55.5 94.5 A12.5 12.5 0 0 1 80.5 94.5 V113.5 A12.5 12.5 0 0 1 55.5 113.5 Z M113.5 94.5 A12.5 12.5 0 0 1 138.5 94.5 V113.5 A12.5 12.5 0 0 1 113.5 113.5 Z';
+const VIEW_BOX = '-3 -3 216 216';
+
+/** The Paperless-AI logo (public/logo.svg) in the accent colour of the theme. */
 export function Logo({ className }: { className?: string }) {
   return (
-    <svg viewBox="237 236 781 781" aria-hidden className={cn('size-8 shrink-0 fill-[#6035ed] dark:fill-[#8f7dff]', className)}>
-      <path
-        fillRule="evenodd"
-        d="M341 246 H709 C870 246 998 375 998 551 C998 732 857 866 675 866 H485 C474 866 466 874 466 885 V972 C466 992 451 1007 432 1007 H294 C273 1007 257 991 257 970 V330 C257 284 294 246 341 246 Z M455 339 C417 339 386 370 386 410 V805 C414 794 439 789 465 789 H716 C785 789 841 736 841 666 V524 H681 C653 524 632 504 632 476 V339 Z M681 346 L810 475 H696 C687 475 681 470 681 460 Z"
-      />
-      <path d="M600 506 C591 506 587 512 585 523 C572 583 548 609 483 625 C462 630 462 646 483 651 C548 666 572 691 585 752 C589 772 611 772 615 752 C628 691 652 666 719 651 C741 646 741 630 719 625 C652 610 628 583 615 523 C613 512 609 506 600 506 Z" />
+    <svg viewBox={VIEW_BOX} aria-hidden className={cn('size-8 shrink-0 fill-accent', className)}>
+      <path fillRule="evenodd" d={`${BODY} ${EYES}`} />
+      <path d={FOLD} />
     </svg>
   );
 }
 
-export function Wordmark({ className, version }: { className?: string; version?: string }) {
+/** The eyes of each state, moved by the `.face-*` animations (styles.css). */
+const FACES: Record<Face | 'ready', ReactNode> = {
+  ready: <path className="fill-current stroke-none" d={EYES} />,
+  // One eye is a magnifying glass.
+  search: (
+    <>
+      <path className="fill-current stroke-none" d="M49.5 96 A10.5 10.5 0 0 1 70.5 96 V112 A10.5 10.5 0 0 1 49.5 112 Z" />
+      <circle cx="112" cy="100" r="17.5" strokeWidth="12" />
+      <path d="M126.5 114.5 L141 129" />
+    </>
+  ),
+  think: [63.5, 97, 130.5].map((x) => <circle key={x} className="fill-current stroke-none" cx={x} cy="104" r="12" />),
+  answer: <path d="M52 112 A16 16 0 0 1 84 112 M110 112 A16 16 0 0 1 142 112" />,
+  error: <path d="M56 92 L80 116 M80 92 L56 116 M114 92 L138 116 M138 92 L114 116" />,
+  pause: <path d="M54.5 104 H81.5 M112.5 104 H139.5" />,
+};
+
+/** The logo with the face of what Paperless-AI is doing, animated (StatusLogo). */
+export function LogoFace({ face, className }: { face: Face | 'ready'; className?: string }) {
+  return (
+    <svg viewBox={VIEW_BOX} aria-hidden className={cn('block size-8 fill-accent', className)}>
+      <path d={BODY} />
+      <path d={FOLD} />
+      {/* The key starts the animation anew with every face. */}
+      <g key={face} className="animate-face text-on-accent">
+        <g className={`face-${face} fill-none stroke-current`} strokeWidth="15" strokeLinecap="round">
+          {FACES[face]}
+        </g>
+      </g>
+    </svg>
+  );
+}
+
+export function Wordmark({ className, version, logo = <Logo /> }: { className?: string; version?: string; logo?: ReactNode }) {
   return (
     <div className={cn('flex min-w-0 items-center gap-2.5', className)}>
-      <Logo />
+      {logo}
       <div className="flex min-w-0 items-baseline gap-1.5">
         <span className="truncate text-[15px] font-semibold tracking-[-0.02em] text-fg">Paperless-AI</span>
         {version && (

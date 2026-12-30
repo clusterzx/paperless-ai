@@ -53,6 +53,21 @@ Tags show in their colour, as filled chips with black or white text, whichever r
 
 The account menu (bottom left, *Account & appearance*) has the style **Bold & high contrast**, in light and dark: clearly separated areas (darker sidebar, grey page, white cards with stronger borders and shadows, the filters as a panel of their own), text of at least 7:1 contrast (WCAG AAA), and buttons, links and switches in the accent colour instead of grey. With the dark theme, the thumbnails of the documents are inverted as in Paperless-ngx (dark pages with light text, colours kept), so they do not glare on the dark page. It is kept with your account, so it applies on every device you sign in on. Until you choose, it follows the system's *increased contrast* setting.
 
+## The face of the logo
+
+The logo at the top left shows what is going on: its face changes and moves while something runs or needs attention. Point at it to read what it is.
+
+| Face | Meaning |
+| --- | --- |
+| Two open eyes | nothing to do |
+| Magnifying glass | searches the documents or scans the archive |
+| Three dots | thinks: analyses or reads documents, uploads files, tests a workflow |
+| Smiling eyes | writes an answer in the chat |
+| Two crosses | something failed, or a service does not answer (Paperless-ngx, the AI provider, the OCR model) |
+| Closed eyes | processing is paused, or waits because of a rate limit |
+
+The logo has the accent colour chosen in the account menu. With *reduced motion* set in the system, the face changes but does not move.
+
 ## Several documents at once
 
 Tick documents in the list (or *Select all* of a search). **Shift+click** ticks all documents from the last one clicked to this one, in the order shown, in the list and in the tiles; Shift+click on the end of a ticked range unticks it again. The bar at the bottom adds or removes tags, sets the correspondent, type or **storage path**, analyses, runs a workflow, deletes or **downloads** them: one ZIP file with the archived PDFs (where there are any) or the original files, at most 1,000 documents. Documents you cannot read are named in `_errors.txt` inside the ZIP.

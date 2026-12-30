@@ -472,6 +472,77 @@
   animation: ping-soft 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 
+/* The face of the logo (LogoFace): it opens its eyes, then each state moves in its own way. */
+@keyframes face-open {
+  from {
+    transform: scaleY(0.1);
+  }
+}
+.animate-face {
+  transform-origin: 97px 104px;
+  animation: face-open 0.28s cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+@keyframes face-search {
+  0%,
+  100% {
+    transform: translate(-10px, 4px);
+  }
+  50% {
+    transform: translate(12px, -4px);
+  }
+}
+.face-search {
+  animation: face-search 1.8s ease-in-out infinite;
+}
+@keyframes face-think {
+  0%,
+  60%,
+  100% {
+    transform: none;
+  }
+  30% {
+    transform: translateY(-16px);
+  }
+}
+.face-think > * {
+  animation: face-think 1.2s ease-in-out infinite;
+}
+.face-think > :nth-child(2) {
+  animation-delay: 0.15s;
+}
+.face-think > :nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes face-answer {
+  50% {
+    transform: translateY(-11px);
+  }
+}
+.face-answer {
+  animation: face-answer 0.8s ease-in-out infinite;
+}
+@keyframes face-error {
+  20%,
+  60% {
+    transform: translateX(-11px);
+  }
+  40%,
+  80% {
+    transform: translateX(11px);
+  }
+}
+.face-error {
+  animation: face-error 0.5s ease-in-out 0.2s 2;
+}
+@keyframes face-pause {
+  50% {
+    opacity: 0.35;
+  }
+}
+.face-pause {
+  animation: face-pause 3s ease-in-out infinite;
+}
+
 /* Shimmer for "thinking" states */
 @keyframes shimmer {
   from {
