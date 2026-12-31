@@ -30,8 +30,10 @@ Files the database does not know, e.g. after going back to an older [backup](bac
 On the document page (editors of the library):
 
 - **Edit pages:** turn pages, remove them, put them in another order. The result is a **new version** – the one before stays under *Versions* and can be made current again. The text stays: turned pages keep the text the OCR read; after removing or reordering, a scan without a text layer is read again.
-- **Split:** e.g. `1-2, 3, 4-6` – each comma starts a new document with the title (numbered), correspondent, type, tags and fields of this one; optionally the original goes to the trash.
-- **Merge:** tick documents in the list → *Merge*: one new document with the pages in the order of the list, the metadata of the first and the tags of all (same library).
+- **Split:** e.g. `1-2, 3, 4-6` - each comma starts a new document with the title (numbered), correspondent, type, tags and fields of this one; optionally the original goes to the trash. Scans without a text layer are read again.
+- **Merge:** tick documents in the list → *Merge*: one new document with the pages in the order of the list, the metadata of the first and the tags of all (same library). It keeps the texts of the documents.
+
+*Read again* means with OCR, also when the automatic OCR is off, for example for scans that came with their text from Paperless-ngx. The first use downloads the OCR models. A vision model only does it while OCR is switched on.
 
 PDFs are edited as they are (text layer, fonts and images untouched); Office documents and e-mails by their archived PDF. Encrypted PDFs cannot be edited. API: `POST /api/documents/:id/pages`, `/split`, `POST /api/documents/merge`.
 

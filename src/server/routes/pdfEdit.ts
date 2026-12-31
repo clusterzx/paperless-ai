@@ -19,6 +19,7 @@ import { editPages, mergePdfs, pageCount, parseParts, splitPdf, type PageEdit } 
 import { renderPdfPage } from '../archive/files.js';
 import { canEdit, hasScope, userIdOf, type AccessScope } from '../access/scope.js';
 import { audit } from '../access/context.js';
+import { assessText } from '../ocr/quality.js';
 import { notSupported, type ChangeOrigin, type DocumentPatch } from '../backend/types.js';
 
 const id = z.object({ id: z.coerce.number().int().positive() });
@@ -44,6 +45,26 @@ export const pdfEditRoutes =
       return { row, bytes: new Uint8Array(await b.blobs.read(file.blob_sha256)), filename: `${name}.pdf` };
     };
 
+    /** The text of a version, and where it comes from. */
+    const textOf = (docId: number, version: number) =>
+      ctx.db.prepare('SELECT text, source, quality FROM lib_document_text WHERE document_id = ? AND version = ?').get(docId, version) as
+        { text: string; source: 'text_layer' | 'ocr' | 'manual' | 'import'; quality: number | null } | undefined;
+    const chars = (text: string) => text.replace(/\s+/g, '').length;
+    /**
+     * About how much text `pages` of the `total` pages have, when the text of the document does not
+     * come from its PDF (OCR, Paperless-ngx, typed). The pages alone may have none then (#1216).
+     */
+    const expectedChars = (docId: number, version: number, pages: number, total: number): number | undefined => {
+      const text = textOf(docId, version);
+      if (!text || text.source === 'text_layer') return undefined;
+      return Math.round((chars(text.text) * Math.min(pages, total)) / Math.max(1, total));
+    };
+    /** What becomes of the text of edited pages: it is there, OCR reads it now, or it is missing. */
+    const textState = async (unread: number[]): Promise<'kept' | 'reading' | 'missing'> => {
+      for (const docId of unread) if (!(await engine.readsUnread(docId))) return 'missing';
+      return unread.length ? 'reading' : 'kept';
+    };
+
     /** Store a PDF as a new document with the metadata of `from` (title given). */
     const addLike = async (
       b: LocalBackend,
@@ -54,6 +75,7 @@ export const pdfEditRoutes =
       title: string,
       tags: number[] | null,
       ref: string,
+      text: { expectedChars?: number; known?: { text: string; source: 'ocr' | 'manual' | 'import'; pages: number } } = {},
     ) => {
       const src = await b.getDocument(scope, from);
       const res = await b.ingest(scope, { data, filename }, 'api', {
@@ -62,10 +84,16 @@ export const pdfEditRoutes =
         created: src.created_date ?? src.created ?? undefined,
         skipAnalysis: true,
         noBarcodes: true,
+        expectedChars: text.expectedChars,
         context: { comment: ref },
       });
       if (res.status !== 'stored' || !res.documentId)
         throw new HttpProblem(res.status === 'rejected' ? 400 : 500, res.reason ?? 'The new document could not be stored');
+      if (text.known) {
+        const quality = assessText(text.known.text, text.known.pages, ctx.cfg.ocr.poorBelow).score;
+        b.setText(res.documentId, 1, text.known.text, text.known.source, quality);
+        b.refreshFts(res.documentId);
+      }
       const patch: DocumentPatch = {
         correspondent: src.correspondent ?? null,
         document_type: src.document_type ?? null,
@@ -82,7 +110,7 @@ export const pdfEditRoutes =
         origin: o,
         libraryId: src.library_id ?? null,
       });
-      return res.documentId;
+      return { id: res.documentId, unread: res.unread ?? false };
     };
 
     const trash = async (b: LocalBackend, scope: AccessScope, ids: number[], ref: string) => {
@@ -140,7 +168,7 @@ export const pdfEditRoutes =
           tags: ['Documents'],
           summary: 'Turn, remove or reorder pages (a new version)',
           description:
-            '`pages`: the pages of the result in their order – the page number in the current PDF (1 = first) and how far to turn it (90, 180, 270). Pages left out are removed. The version before stays.',
+            '`pages`: the pages of the result in their order - the page number in the current PDF (1 = first) and how far to turn it (90, 180, 270). Pages left out are removed. The version before stays. `text` in the answer: `kept`, `reading` (the text is not in the PDF, OCR reads the pages now) or `missing` (OCR cannot read them).',
           params: id,
           body: z.object({
             pages: z
@@ -169,32 +197,24 @@ export const pdfEditRoutes =
           .replace(/^./, (c) => c.toUpperCase());
         const edited = await editPages(bytes, pages);
         const prevVersion = row.current_version;
-        const prevText = ctx.db
-          .prepare('SELECT text, source, quality FROM lib_document_text WHERE document_id = ? AND version = ?')
-          .get(row.id, prevVersion) as
-          { text: string; source: 'text_layer' | 'ocr' | 'manual' | 'import'; quality: number | null } | undefined;
+        const prevText = textOf(row.id, prevVersion);
         const res = await b.ingest(scope, { data: edited, filename }, 'api', {
           replaces: row.id,
           skipAnalysis: true,
+          // Turned pages keep the text (below); pages removed or in another order are read again.
+          expectedChars: sameOrder ? undefined : expectedChars(row.id, prevVersion, pages.length, before),
           context: { comment },
         });
         if (res.status !== 'stored')
           throw new HttpProblem(res.status === 'rejected' ? 400 : 500, res.reason ?? 'The edited PDF could not be stored');
         const version = b.row(row.id)!.current_version;
-        const newText =
-          (
-            ctx.db.prepare('SELECT text FROM lib_document_text WHERE document_id = ? AND version = ?').get(row.id, version) as
-              { text: string } | undefined
-          )?.text ?? '';
-        if (prevText?.text && newText.replace(/\s/g, '').length < prevText.text.replace(/\s/g, '').length * 0.5) {
-          // The text was read by the OCR (it is not in the PDF): turned pages keep it; other changes are read again.
-          if (sameOrder) {
-            b.setText(row.id, version, prevText.text, prevText.source, prevText.quality);
-            b.refreshFts(row.id);
-          } else if (prevText.source === 'ocr') engine.enqueue(row.id, { source: 'ocr', force: true, ocr: true });
+        // The text is not in the PDF (read by the OCR, from Paperless-ngx): turned pages keep it.
+        if (sameOrder && prevText?.text && chars(textOf(row.id, version)?.text ?? '') < chars(prevText.text) * 0.5) {
+          b.setText(row.id, version, prevText.text, prevText.source, prevText.quality);
+          b.refreshFts(row.id);
         }
         audit(ctx, scope, 'document.pages_edited', `document:${row.id}`, { comment, version }, row.library_id);
-        return { ok: true, version, pages: pages.length, comment };
+        return { ok: true, version, pages: pages.length, comment, text: await textState(res.unread ? [row.id] : []) };
       },
     );
 
@@ -205,7 +225,7 @@ export const pdfEditRoutes =
           tags: ['Documents'],
           summary: 'Split a PDF into new documents',
           description:
-            '`parts`: "1-2, 3-5" (each comma starts a document) or [[1,2],[3,4,5]]. The new documents get the metadata of this one; `deleteOriginal` moves it to the trash.',
+            '`parts`: "1-2, 3-5" (each comma starts a document) or [[1,2],[3,4,5]]. The new documents get the metadata of this one; `deleteOriginal` moves it to the trash. `text` in the answer: as for `/pages`.',
           params: id,
           body: z.object({
             parts: z.union([
@@ -232,13 +252,18 @@ export const pdfEditRoutes =
         const doc = await b.getDocument(scope, row.id);
         const ref = `split:${row.id}`;
         const ids: number[] = [];
+        const unread: number[] = [];
         for (const [i, data] of files.entries()) {
           const title = `${doc.title} (${i + 1}/${files.length})`;
-          ids.push(await addLike(b, scope, row.id, data, filename.replace(/\.pdf$/, ` (${i + 1}).pdf`), title, null, ref));
+          const part = await addLike(b, scope, row.id, data, filename.replace(/\.pdf$/, ` (${i + 1}).pdf`), title, null, ref, {
+            expectedChars: expectedChars(row.id, row.current_version, parts[i].length, total),
+          });
+          ids.push(part.id);
+          if (part.unread) unread.push(part.id);
         }
         if (req.body.deleteOriginal) await trash(b, scope, [row.id], ref);
         audit(ctx, scope, 'document.split', `document:${row.id}`, { into: ids }, row.library_id);
-        return { documents: ids };
+        return { documents: ids, text: await textState(unread) };
       },
     );
 
@@ -274,7 +299,33 @@ export const pdfEditRoutes =
         const tags = new Set<number>();
         for (const docId of ids) for (const t of (await b.getDocument(scope, docId)).tags ?? []) tags.add(t);
         const ref = `merge:${ids.join(',')}`;
-        const newId = await addLike(b, scope, ids[0], merged, sources[0].filename, req.body.title || first.title, [...tags], ref);
+        // Text that is not in the PDFs is known already (#1216): joined, unless OCR reads the new document
+        // anyway to lay the text into its PDF.
+        const texts = sources.map((s) => textOf(s.row.id, s.row.current_version));
+        const own = texts.map((x) => x?.source).find((s) => s && s !== 'text_layer') as 'ocr' | 'manual' | 'import' | undefined;
+        const { enabled, mode, searchablePdf } = ctx.cfg.ocr;
+        const known =
+          own && !(enabled && mode !== 'manual' && searchablePdf)
+            ? {
+                text: texts
+                  .map((x) => x?.text.trim())
+                  .filter(Boolean)
+                  .join('\n\n'),
+                source: own,
+                pages: await pageCount(merged),
+              }
+            : undefined;
+        const { id: newId } = await addLike(
+          b,
+          scope,
+          ids[0],
+          merged,
+          sources[0].filename,
+          req.body.title || first.title,
+          [...tags],
+          ref,
+          { known },
+        );
         if (req.body.deleteOriginals) await trash(b, scope, ids, ref);
         audit(ctx, scope, 'document.merged', `document:${newId}`, { from: ids }, lib);
         return { documentId: newId };

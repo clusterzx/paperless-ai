@@ -142,6 +142,9 @@ const de: Record<string, string> = {
 
   // components/pdfEditor.tsx
   'Saved as a new version: {comment}': 'Als neue Version gespeichert: {comment}',
+  'The text is not in the PDF and is being read again with OCR.': 'Der Text steht nicht in der PDF und wird per OCR neu gelesen.',
+  'The result has no text: it is not in the PDF, and OCR cannot read it now. The original or the version before still has it.':
+    'Das Ergebnis hat keinen Text: Er steht nicht in der PDF, und die OCR kann ihn gerade nicht lesen. Das Original oder die vorherige Version hat ihn noch.',
   'Edit pages': 'Seiten bearbeiten',
   '{kept} of {total} page(s) · saved as a new version – the current one stays under Versions':
     '{kept} von {total} Seite(n) · wird als neue Version gespeichert – die aktuelle bleibt unter „Versionen“ erhalten',

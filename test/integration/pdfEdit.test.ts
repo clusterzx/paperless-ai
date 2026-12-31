@@ -5,7 +5,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../helpers/appHarness.js';
-import { makePdf } from '../helpers/pdf.js';
+import { makePdf, makeScanPdf } from '../helpers/pdf.js';
 import { hashPassword, issueSession, SESSION_COOKIE } from '../../src/server/auth.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
@@ -97,7 +97,7 @@ describe('editing PDFs', () => {
     h = await createHarness({ archive: 'builtin' });
     const cookie = await h.login();
     const a = await threePages('Teil A');
-    const b = (await local().ingest(SYSTEM_SCOPE, { data: makePdf([['Nachtrag']]), filename: 'b.pdf' }, 'api', { skipAnalysis: true, title: 'Teil B', tags: ['Nachtrag'] })).documentId!;
+    const b = (await local().ingest(SYSTEM_SCOPE, { data: makePdf([['Nachtrag zum Vertrag vom dritten Mai, mit allen Anlagen']]), filename: 'b.pdf' }, 'api', { skipAnalysis: true, title: 'Teil B', tags: ['Nachtrag'] })).documentId!;
     const res = await h.inject({ method: 'POST', url: '/api/documents/merge', headers: { cookie }, payload: { ids: [a, b], title: 'Vertrag komplett' } });
     expect(res.statusCode, res.body).toBe(200);
     const merged = (await h.inject({ method: 'GET', url: `/api/documents/${res.json().documentId}`, headers: { cookie } })).json() as DocumentDetail;
@@ -118,5 +118,112 @@ describe('editing PDFs', () => {
     expect((await h.app.inject({ method: 'POST', url: '/api/documents/merge', headers: writer, payload: { ids: [a, b], deleteOriginals: true } })).statusCode).toBe(403);
     const txt = (await local().ingest(SYSTEM_SCOPE, { data: Buffer.from('Nur Text'), filename: 'n.txt' }, 'api', { skipAnalysis: true })).documentId!;
     expect((await h.inject({ method: 'POST', url: `/api/documents/${txt}/pages`, headers: { cookie }, payload: { pages: [{ page: 1, rotate: 90 }] } })).json().error).toMatch(/Only PDFs/);
+  });
+});
+
+describe('editing scans whose text is not in the PDF (#1216)', () => {
+  const PAGES = 'Seite eins Mietvertrag Musterstadt\n\nSeite zwei Nebenkosten im Jahr\n\nSeite drei Unterschrift der Parteien';
+  const OCR_OFF = { ocr: { enabled: false } };
+  let n = 0;
+  /** A document as it comes from Paperless-ngx: the text is stored, the PDF has none. */
+  async function imported(title: string, text = PAGES, source: 'import' | 'ocr' | 'manual' = 'import', tags: string[] = []) {
+    // Every scan looks a little different: the same pages would be a duplicate.
+    const data = Buffer.from(makeScanPdf(3).toString('latin1').replaceAll('72 740 300', `72 740 ${300 + ++n}`), 'latin1');
+    const id = (await local().ingest(SYSTEM_SCOPE, { data, filename: `${title}.pdf` }, 'api', { skipAnalysis: true, title, tags })).documentId!;
+    await h.engine.drain();
+    local().setText(id, 1, text, source);
+    local().refreshFts(id);
+    return id;
+  }
+  const doc = async (cookie: string, id: number) => (await h.inject({ method: 'GET', url: `/api/documents/${id}`, headers: { cookie } })).json() as DocumentDetail;
+  const edit = async (cookie: string, url: string, payload: Record<string, unknown>) => {
+    const res = await h.inject({ method: 'POST', url: `/api/documents/${url}`, headers: { cookie }, payload });
+    expect(res.statusCode, res.body).toBe(200);
+    await h.engine.drain();
+    return res.json() as { documents: number[]; documentId: number; text: string };
+  };
+  const found = async (q: string) => (await local().queryDocuments(SYSTEM_SCOPE, { filter: { query: q }, limit: 50 })).results.map((d) => d.id);
+
+  it.each(['import', 'ocr', 'manual'] as const)('reads the pages again after removing and splitting, also with the OCR off (text: %s)', async (source) => {
+    h = await createHarness({ archive: 'builtin', config: OCR_OFF });
+    const cookie = await h.login();
+    const a = await imported('Removed', PAGES, source);
+    const b = await imported('Split', PAGES, source);
+    expect(h.ocrEngine.calls).toHaveLength(0);
+
+    expect((await edit(cookie, `${a}/pages`, { pages: [{ page: 1 }, { page: 2 }] })).text).toBe('reading');
+    expect(h.ocrEngine.calls).toHaveLength(1);
+    const text = (await doc(cookie, a)).content;
+    expect(text.length).toBeGreaterThan(20);
+    expect(text).not.toContain('Unterschrift');
+
+    const split = await edit(cookie, `${b}/split`, { parts: '1, 2-3' });
+    expect(split.text).toBe('reading');
+    expect(h.ocrEngine.calls).toHaveLength(3);
+    for (const id of split.documents) expect((await doc(cookie, id)).content).toBe(text);
+    expect(await found('Stadtwerke')).toEqual(expect.arrayContaining([a, ...split.documents]));
+    // Only read: nothing went to the AI, and the source keeps its text.
+    expect(h.llm.chatRequests()).toHaveLength(0);
+    expect((await doc(cookie, b)).content).toBe(PAGES);
+  });
+
+  it('keeps the text of turned pages and joins the texts of merged documents without OCR', async () => {
+    h = await createHarness({ archive: 'builtin', config: OCR_OFF });
+    const cookie = await h.login();
+    const a = await imported('A');
+    const b = await imported('B', 'Nachtrag zum Vertrag aus dem Archiv');
+    const c = (await local().ingest(SYSTEM_SCOPE, { data: makePdf([['Digitaler Anhang']]), filename: 'c.pdf' }, 'api', { skipAnalysis: true })).documentId!;
+    expect((await edit(cookie, `${a}/pages`, { pages: [{ page: 1, rotate: 90 }, { page: 2 }, { page: 3 }] })).text).toBe('kept');
+    expect((await doc(cookie, a)).content).toBe(PAGES);
+
+    const { documentId } = await edit(cookie, 'merge', { ids: [a, b, c] });
+    const text = (await doc(cookie, documentId)).content;
+    for (const part of ['Mietvertrag', 'Unterschrift', 'Nachtrag', 'Digitaler Anhang']) expect(text).toContain(part);
+    expect(text.indexOf('Unterschrift')).toBeLessThan(text.indexOf('Nachtrag'));
+    expect(text.indexOf('Nachtrag')).toBeLessThan(text.indexOf('Digitaler'));
+    expect(await found('Nachtrag')).toEqual(expect.arrayContaining([b, documentId]));
+    expect(h.ocrEngine.calls).toHaveLength(0);
+  });
+
+  it('reads nothing when the PDF has the text itself', async () => {
+    h = await createHarness({ archive: 'builtin', config: OCR_OFF });
+    const cookie = await h.login();
+    const id = await threePages();
+    local().setText(id, 1, (await doc(cookie, id)).content, 'import');
+    expect((await edit(cookie, `${id}/pages`, { pages: [{ page: 2 }, { page: 1 }] })).text).toBe('kept');
+    expect((await edit(cookie, `${id}/split`, { parts: '1, 2' })).text).toBe('kept');
+    expect(h.ocrEngine.calls).toHaveLength(0);
+  });
+
+  it('does not send the pages to a vision model that is switched off or must not have the document', async () => {
+    const vision = { engine: 'vision', vision: { provider: 'openai', model: 'gpt-4o' } } as const;
+    h = await createHarness({ archive: 'builtin', config: { ...OCR_OFF, processing: { automatic: true, excludeTags: ['Privat'] } } });
+    const cookie = await h.login();
+    const a = await imported('A');
+    const b = await imported('B', PAGES, 'import', ['Privat']);
+    const remove = { pages: [{ page: 1 }, { page: 2 }] };
+    h.ctx.config.update({ ocr: { enabled: false, engine: 'vision', vision: { ...vision.vision, url: h.llm.openaiUrl } } });
+    expect((await edit(cookie, `${a}/pages`, remove)).text).toBe('missing');
+    h.ctx.config.update({ ocr: { enabled: true, mode: 'manual' } });
+    expect((await edit(cookie, `${b}/pages`, remove)).text).toBe('missing');
+    expect(h.llm.requests.filter((r) => r.method === 'POST')).toHaveLength(0);
+    // The version before still has the text.
+    await h.inject({ method: 'POST', url: `/api/documents/${a}/versions/1/activate`, headers: { cookie } });
+    expect((await doc(cookie, a)).content).toBe(PAGES);
+  });
+
+  it('is no request for an analysis: the rules for new documents still apply', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ...OCR_OFF, processing: { automatic: false } } });
+    const cookie = await h.login();
+    // Every new version is analysed again, but automatic processing is off.
+    h.ctx.repos.libraries.update(local().ensureDefaultLibrary(), { settings: { reanalyzeOnNewVersion: true } });
+    const waiting = (await local().ingest(SYSTEM_SCOPE, { data: makeScanPdf(3), filename: 'w.pdf' }, 'upload', {})).documentId!;
+    await h.engine.drain();
+    local().setText(waiting, 1, PAGES, 'ocr');
+    expect((await edit(cookie, `${waiting}/pages`, { pages: [{ page: 1 }, { page: 2 }] })).text).toBe('reading');
+    expect(h.ocrEngine.calls).toHaveLength(1);
+    expect(h.llm.chatRequests()).toHaveLength(0);
+    // It goes on waiting for a scan.
+    expect(h.ctx.repos.documents.get(waiting)).toBeUndefined();
   });
 });
