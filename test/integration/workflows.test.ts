@@ -157,6 +157,28 @@ describe('workflows in the built-in archive', () => {
     expect(limits()).toEqual([300]);
   });
 
+  it('preserves custom fields when an AI extraction cannot be converted', async () => {
+    h = await createHarness({ archive: 'builtin' });
+    const cookie = await h.login();
+    const meta = h.ctx.metadata(local().ensureDefaultLibrary());
+    const { id: field } = await meta.resolveCustomField('Amount', true, 'monetary', 'EUR');
+    const id = await ingest(['Invoice total: EUR50.00']);
+    await local().updateDocument(SYSTEM_SCOPE, id, { custom_fields: [{ field: field!, value: 'EUR50.00' }] }, { actor: 'system', ref: null });
+    const wf = await create(cookie, def({ trigger: { type: 'manual' }, actions: [{ type: 'ai_extract', question: 'What is the total?', field: 'Amount' }] }));
+
+    h.llm.reply('{"value": "unknown", "reason": "No amount was found"}');
+    const res = await h.inject({ method: 'POST', url: `/api/workflows/${wf.id}/run`, headers: { cookie }, payload: { documentIds: [id] } });
+    expect(res.statusCode, res.body).toBe(200);
+    await settle();
+
+    expect((await doc(id, cookie)).custom_fields).toEqual([{ field, value: 'EUR50.00' }]);
+    const [run] = h.ctx.repos.workflows.runs({ workflowId: wf.id, limit: 1 });
+    expect(run).toMatchObject({ status: 'failed', error: expect.stringContaining('Amount') });
+    expect(h.ctx.repos.workflows.steps(run.id)).toContainEqual(
+      expect.objectContaining({ kind: 'action', status: 'failed', details: expect.objectContaining({ answer: 'unknown', error: expect.stringContaining('Amount') }) }),
+    );
+  });
+
   it('skips the analysis of new documents and asks the AI only when the rest matched (cached)', async () => {
     h = await createHarness({ archive: 'builtin' });
     const cookie = await h.login();

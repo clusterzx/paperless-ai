@@ -302,6 +302,7 @@ async function planField(action: Action, patch: DocumentPatch, step: RunStep, en
         if (text === null) return; // nothing found: no change
       }
       const value = text === '' ? null : convertCustomFieldValue(def, text);
+      if (value === undefined) throw new Error(`The value is invalid for the custom field “${def.name}” (${def.data_type})`);
       const fields = (patch.custom_fields ?? (doc.custom_fields ?? []).map((f) => ({ field: f.field, value: f.value }))).filter((f) => f.field !== def.id);
       fields.push({ field: def.id, value });
       patch.custom_fields = fields;
