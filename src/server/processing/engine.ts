@@ -58,6 +58,8 @@ export const ANALYSIS_SKIPPED_REASON = 'Not analysed (intake option)';
 export const OCR_ONLY_REASON = 'Read with OCR, not analysed (on request)';
 /** Imported from Paperless-ngx with its metadata (new ids, no AI analysis chosen). */
 export const IMPORTED_REASON = 'Imported from Paperless-ngx – not analysed';
+/** Start of the reason of documents skipped because of an exclude tag. */
+const EXCLUDED_REASON = 'Has the exclude tag';
 
 interface Job extends EnqueueOptions {
   documentId: number;
@@ -65,6 +67,8 @@ interface Job extends EnqueueOptions {
   step?: 'ocr' | 'analysis';
   /** Someone waits for the result (manual review, the API): never waits for a round of OCR (#1103). */
   priority?: boolean;
+  /** A new document that waits was found by a scan, or someone asked for it: see `heldBack`. */
+  released?: 'scan' | 'request';
 }
 
 /** What the steps before the analysis found: the document and the text the AI gets. */
@@ -78,6 +82,8 @@ type Work = { kind: 'full' | 'read'; job: Job } | { kind: 'analyse'; job: Job; p
 
 /** Requests of someone who waits for the result: they go first and never wait for a round of OCR (#1103). */
 const INTERACTIVE_SOURCES = new Set<EnqueueOptions['source']>(['manual', 'api']);
+/** Documents queued without anyone asking for them: scan, Paperless workflow webhook, new in the built-in archive. */
+const AUTOMATIC_SOURCES = new Set<EnqueueOptions['source']>(['scan', 'webhook', 'ingest']);
 
 /** `deferred`: the AI provider rate-limited the request – the document goes back into the queue. */
 export type JobOutcome = 'processed' | 'unchanged' | 'skipped' | 'failed' | 'deferred';
@@ -395,22 +401,56 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       case 'skipped':
         // Without text before automatic OCR was enabled: now it can be read.
         if (state.reason === NO_TEXT_REASON && this.ocrAutomatic()) return true;
+        // The scan lists no documents with an exclude tag: it is not one any more.
+        if (state.reason?.startsWith(EXCLUDED_REASON)) return true;
         return state.reason !== 'reverted' && state.reason !== ANALYSIS_SKIPPED_REASON && state.reason !== OCR_ONLY_REASON && state.reason !== IMPORTED_REASON && changed;
       default:
         return true;
     }
   }
 
-  /** The first exclude tag (Settings → Processing & fields) the document carries, if any. */
-  private async excludeTag(doc: Pick<ArchiveDocument, 'tags' | 'library_id'>): Promise<string | null> {
-    const names = this.ctx.cfg.processing.excludeTags;
+  /** The first of the named tags the document carries, if any. */
+  private async tagOf(doc: Pick<ArchiveDocument, 'tags' | 'library_id'>, names: string[]): Promise<string | null> {
     if (!names.length || !doc.tags?.length) return null;
     const meta = this.ctx.metadata(doc.library_id ?? null);
+    await meta.snapshot();
+    // A tag created a moment ago (with this document) is not in the list kept for a minute.
+    if (doc.tags.some((id) => meta.tagName(id) === undefined)) await meta.snapshot(true);
     for (const name of names) {
       const [id] = (await meta.resolveTags([name], false)).ids;
       if (id !== undefined && doc.tags.includes(id)) return name;
     }
     return null;
+  }
+
+  /**
+   * Why a document that nobody asked for does not go to the AI. Documents requested explicitly -
+   * manual review, OCR page, API queue, the "analyse" action of a workflow - always do.
+   *
+   * New documents and versions of the built-in archive are queued as they arrive, not by a scan, so
+   * the rules the scan applies are checked here (#1213). Without an exclude tag they get no state:
+   * the next scan finds them, once automatic processing is on or the trigger tag is set.
+   */
+  private async heldBack(job: Job, doc: ArchiveDocument): Promise<{ reason: string; excluded: boolean } | null> {
+    if (!AUTOMATIC_SOURCES.has(job.source) || job.released === 'request' || job.analysis) return null;
+    const p = this.ctx.cfg.processing;
+    const excluded = await this.tagOf(doc, p.excludeTags);
+    if (excluded) return { reason: `${EXCLUDED_REASON} "${excluded}"`, excluded: true };
+    if (job.source !== 'ingest' || job.released === 'scan') return null;
+    if (!p.automatic) return { reason: 'automatic processing is off', excluded: false };
+    // A new version of a document that was analysed: it had its trigger tag then.
+    const analysed = this.ctx.repos.documents.get(job.documentId)?.status === 'processed';
+    if (p.onlyTagged && !analysed && !(await this.tagOf(doc, p.tags))) return { reason: 'it has none of the trigger tags', excluded: false };
+    return null;
+  }
+
+  /** The state of a document that is held back: a new version of an analysed one keeps its analysis. */
+  private hold(doc: ArchiveDocument, held: { reason: string; excluded: boolean }): JobOutcome {
+    const repo = this.ctx.repos.documents;
+    if (repo.get(doc.id)?.status === 'processed') repo.markProcessed(doc.id, doc.title, doc.modified ?? null);
+    else if (held.excluded) repo.markSkipped(doc.id, doc.title, held.reason, doc.modified ?? null);
+    log.info(`Document ${doc.id} stays without AI analysis: ${held.reason}`);
+    return 'skipped';
   }
 
   private ocrAutomatic(): boolean {
@@ -459,12 +499,17 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
    * analysed already (and an "after the analysis" workflow does not analyse it over and over).
    */
   private upgrade(job: Job, opts: EnqueueOptions): void {
-    if (opts.ocr && !job.ocr && !job.step) Object.assign(job, { ocr: true, force: true, source: opts.source });
+    // Only the text is asked for (OCR action of a workflow, OCR without analysis): a new document stays one (see `heldBack`).
+    const textOnly = opts.source === 'workflow' || opts.analyze === false;
+    const source = job.source === 'ingest' && textOnly ? job.source : opts.source;
+    if (opts.ocr && !job.ocr && !job.step) Object.assign(job, { ocr: true, force: true, source });
     if (opts.analysis && job.step !== 'analysis') {
       Object.assign(job, { analysis: opts.analysis, force: true, analyze: undefined });
       log.info(`Document ${job.documentId}: analysis of the workflow "${opts.analysis.workflow}" taken over by the waiting job`);
     }
     if (INTERACTIVE_SOURCES.has(opts.source)) job.priority = true;
+    if (opts.source === 'scan') job.released ??= 'scan';
+    else if (!AUTOMATIC_SOURCES.has(opts.source) && opts.source !== 'workflow' && opts.analyze !== false) job.released = 'request';
   }
 
   get queueLength(): number {
@@ -648,15 +693,11 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       }
       doc = await this.ctx.backend().getDocument(documentId);
       if (info) info.title = doc.title;
-      // Exclude tags guard automatic processing (scan and Paperless workflow webhook). Documents
-      // requested explicitly – manual review, OCR page, API queue – are still processed.
-      if (job.source === 'scan' || job.source === 'webhook') {
-        const excluded = await this.excludeTag(doc);
-        if (excluded) {
-          repo.markSkipped(documentId, doc.title, `Has the exclude tag "${excluded}"`, doc.modified ?? null);
-          log.info(`Skipping document ${documentId}: exclude tag "${excluded}"`);
-          return 'skipped';
-        }
+      let held = await this.heldBack(job, doc);
+      if (held && job.source !== 'ingest') {
+        repo.markSkipped(documentId, doc.title, held.reason, doc.modified ?? null);
+        log.info(`Skipping document ${documentId}: ${held.reason}`);
+        return 'skipped';
       }
       if (doc.user_can_change === false) {
         repo.markSkipped(documentId, doc.title, 'The Paperless user of Paperless-AI has no permission to change this document', doc.modified ?? null);
@@ -668,7 +709,10 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       let ocrError: string | null = null;
       // From here on an OCR request changes nothing: the document is read now or not at all.
       job.step = 'ocr';
-      if (this.ocr && (job.ocr || this.ocr.autoNeeded(doc))) {
+      // A new document that is held back is still read, so the search finds it - but not by a vision
+      // model: that is an AI as well.
+      const mayRead = !held || this.ctx.cfg.ocr.engine !== 'vision';
+      if (this.ocr && (job.ocr || (mayRead && this.ocr.autoNeeded(doc)))) {
         // OCR first, so the AI sees the text it produces.
         ocrTried = true;
         if (info) info.stage = 'ocr';
@@ -699,9 +743,15 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
         log.info(`Document ${documentId}: ${skippedBy}`);
         return 'skipped';
       }
+      // Asked for while it was read: then it is analysed after all.
+      if (held) held = await this.heldBack(job, doc);
+      if (held && job.analyze !== false) return this.hold(doc, held);
       if (job.analyze === false) {
+        const state = repo.get(documentId);
         // A new version of an analysed document keeps its analysis; new documents wait for one.
-        if (repo.get(documentId)?.status === 'processed') repo.markProcessed(documentId, doc.title, doc.modified ?? null);
+        if (state?.status === 'processed') repo.markProcessed(documentId, doc.title, doc.modified ?? null);
+        // A new version of a document that still waits for a scan: it goes on waiting.
+        else if (!state && job.source === 'ingest' && job.force && !job.ocr) return 'skipped';
         else repo.markSkipped(documentId, doc.title, job.ocr ? OCR_ONLY_REASON : ANALYSIS_SKIPPED_REASON, doc.modified ?? null);
         if (ocrError) log.warn(`Document ${documentId}: OCR failed, the text from Paperless stays (no AI analysis requested)`);
         else log.info(`Document ${documentId} stored without AI analysis (${job.ocr ? 'OCR only, on request' : 'intake option'})`);
@@ -736,6 +786,8 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       if (again) {
         doc = await this.ctx.backend().getDocument(documentId);
         if (info) info.title = doc.title;
+        const held = await this.heldBack(job, doc);
+        if (held) return this.hold(doc, held);
       }
       if (info) info.stage = 'analyzing';
       // A prompt sent with the request (webhook, API) wins; then the "analyze" action that queued the

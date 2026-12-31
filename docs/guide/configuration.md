@@ -23,9 +23,9 @@ Environment variables **override** stored settings (the UI shows them as locked)
 | `CUSTOM_BASE_URL`, `CUSTOM_API_KEY`, `CUSTOM_MODEL`, `CUSTOM_EXTRA_BODY` | OpenAI-compatible provider; extra request parameters as JSON |
 | `AZURE_ENDPOINT`, `AZURE_API_KEY`, `AZURE_DEPLOYMENT_NAME`, `AZURE_API_VERSION` | Azure OpenAI |
 | `TOKEN_LIMIT`, `RESPONSE_TOKENS`, `AI_TEMPERATURE`, `AI_TIMEOUT_SECONDS` | model limits |
-| `SCAN_INTERVAL`, `DISABLE_AUTOMATIC_PROCESSING`, `PROCESSING_CONCURRENCY` | scheduling |
+| `SCAN_INTERVAL`, `DISABLE_AUTOMATIC_PROCESSING`, `PROCESSING_CONCURRENCY` | scheduling; with automatic processing off, no document goes to the AI by itself, also not a new one in the [built-in archive](intake.md#what-the-ai-gets) |
 | `PROCESS_PREDEFINED_DOCUMENTS`, `TAGS`, `REMOVE_TRIGGER_TAGS` | only process tagged documents |
-| `EXCLUDE_TAGS` | never process documents with one of these tags automatically (comma-separated) – also not when the Paperless workflow webhook sends them; manual review and the OCR page still work |
+| `EXCLUDE_TAGS` | never send documents with one of these tags to the AI automatically (comma-separated) - also not when the Paperless workflow webhook sends them or when they are new in the built-in archive; manual review and the OCR page still work |
 | `ADD_AI_PROCESSED_TAG`, `AI_PROCESSED_TAG_NAME` | mark processed documents |
 | `USE_PROMPT_TAGS`, `PROMPT_TAGS`, `USE_EXISTING_DATA`, `SYSTEM_PROMPT` | prompt |
 | `OVERWRITE_CORRESPONDENT`, `SHARE_CREATED_OBJECTS` | replace existing correspondents (default off); create tags/correspondents/types without owner, so every Paperless-ngx user can see and use them (default on). The log names the owner Paperless-ngx reports for each one (`Created tag "…" (id 6, no owner)`); if Paperless-ngx sets one anyway, Paperless-AI removes it and logs a warning |

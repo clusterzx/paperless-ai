@@ -160,6 +160,8 @@ const fr: Record<string, string> = {
   Hourly: 'Toutes les heures',
   'Daily at 02:00': 'Tous les jours à 02:00',
   'Process new documents automatically': 'Traiter automatiquement les nouveaux documents',
+  'Off: no document goes to the AI by itself, also not a new one in the built-in archive. It is stored and read; “Scan now” analyses the documents that wait.':
+    'Désactivé : aucun document n’est envoyé de lui-même à l’IA, pas même un nouveau dans l’archive intégrée. Il est enregistré et lu ; « Rechercher maintenant » analyse les documents en attente.',
   'Scan interval (cron)': 'Intervalle de recherche (cron)',
   'Five-field cron expression in server time, e.g. */30 * * * * = every 30 minutes, 0 * * * * = at every full hour.':
     'Expression cron à cinq champs, à l’heure du serveur, par ex. */30 * * * * = toutes les 30 minutes, 0 * * * * = à chaque heure pile.',
@@ -178,8 +180,8 @@ const fr: Record<string, string> = {
   'All documents of your archive will be analyzed. With large archives and paid APIs this can be expensive.':
     'Tous les documents de votre archive seront analysés. Avec une grande archive et une API payante, cela peut coûter cher.',
   'Exclude tags': 'Étiquettes d’exclusion',
-  'Documents with any of these tags are never processed automatically (scan or Paperless workflow), even if they match the filters above. Manual review and the OCR page still work.':
-    'Les documents qui ont une de ces étiquettes ne sont jamais traités automatiquement (recherche ou workflow Paperless), même s’ils passent les filtres ci-dessus. La vérification manuelle et la page OCR fonctionnent toujours.',
+  'Documents with any of these tags are never sent to the AI automatically (scan, Paperless workflow, new in the built-in archive), even if they match the filters above. Manual review and the OCR page still work.':
+    'Les documents qui ont une de ces étiquettes ne sont jamais envoyés automatiquement à l’IA (recherche, workflow Paperless, nouveaux dans l’archive intégrée), même s’ils passent les filtres ci-dessus. La vérification manuelle et la page OCR fonctionnent toujours.',
   'e.g. do-not-ai': 'par ex. do-not-ai',
   'Mark processed documents with a tag': 'Marquer les documents traités avec une étiquette',
   'Tag name': 'Nom de l’étiquette',

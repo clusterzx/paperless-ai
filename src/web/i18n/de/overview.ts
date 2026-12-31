@@ -338,8 +338,9 @@ const de: Record<string, string> = {
   '{n} waiting': '{n} warten',
   '{n} of {total} shared file(s) received': '{n} von {total} geteilten Datei(en) empfangen',
   Inbox: 'Posteingang',
-  'Upload documents – they are stored, read and analysed right away.':
-    'Lade Dokumente hoch – sie werden sofort gespeichert, gelesen und analysiert.',
+  'Upload documents - they are stored and read right away.': 'Lade Dokumente hoch - sie werden sofort gespeichert und gelesen.',
+  'Upload documents - they are stored, read and analysed right away.':
+    'Lade Dokumente hoch - sie werden sofort gespeichert, gelesen und analysiert.',
   'Upload documents – they are handed to {archive} and analysed once it has consumed them.':
     'Lade Dokumente hoch – sie werden an {archive} übergeben und analysiert, sobald sie dort verarbeitet wurden.',
   'Drop documents here': 'Dokumente hier ablegen',
@@ -362,6 +363,8 @@ const de: Record<string, string> = {
   'In addition to what the AI suggests.': 'Zusätzlich zu den Vorschlägen der KI.',
   'Do not analyse with the AI': 'Nicht mit der KI analysieren',
   'Store and read only (OCR and search).': 'Nur speichern und lesen (OCR und Suche).',
+  'Automatic processing is off: new documents are stored and read, but not analysed until someone asks for it.':
+    'Die automatische Verarbeitung ist aus: Neue Dokumente werden gespeichert und gelesen, aber erst analysiert, wenn es jemand anstößt.',
   'Recent intake': 'Zuletzt eingegangen',
   'Uploads, watch folder, e-mail and WebDAV.': 'Uploads, Überwachungsordner, E-Mail und WebDAV.',
   'Nothing received yet': 'Noch nichts eingegangen',

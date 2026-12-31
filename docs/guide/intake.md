@@ -20,6 +20,18 @@ Every file goes through the same intake: type check (PDF, images, text, HTML, e-
 
 The default library: one of the libraries of the API key, if the key is limited to libraries; else the user's choice in *Settings → Account → Uploads*; else the oldest library they can add to.
 
+## What the AI gets
+
+A new document is analysed as soon as it is stored and read, without waiting for the next scan. The rules in *Settings → Processing & fields* apply to it, whatever the channel:
+
+| Setting | A new document |
+| --- | --- |
+| *Process new documents automatically* off | is stored and read, but not analysed. It counts as *Not processed yet*; *Scan now* on the dashboard analyses all that wait |
+| *Only process documents with specific tags* | is analysed when it has one of the tags - from the upload, the folder, the mail rule or a workflow; otherwise as soon as it gets one, with the next scan |
+| *Exclude tags* | with one of these tags is never analysed by itself |
+
+A document that is held back is still read by the built-in OCR, so the search finds it. A vision model is not used for that: it is an AI as well. Asking for a document (manual review, *Analyse* in the document list, the API) or the *Analyse with a prompt* action of a [workflow](../standalone/workflows.md) always works.
+
 ## API key
 
 Most channels authenticate with a personal API key: *Settings → API keys → New key*, permission **Upload documents**. Optionally tick libraries – the key then only sees those, and uploads without a library go there (e.g. one key per scanner or phone). The key is shown once.
@@ -37,7 +49,7 @@ curl -H "x-api-key: $KEY" -F file=@scan.pdf -F library=Family -F tags=Taxes,2024
   https://paperless-ai.example.com/api/documents/upload
 ```
 
-Fields: `file` (several allowed), `libraryId` or `library`, `title`, `created` (YYYY-MM-DD), `tags` (comma-separated), `correspondent`, `documentType`, `skipAnalysis=true`, `prompt`. The answer lists each file with its status and document id. An `Idempotency-Key` header stores a request once (per user).
+Fields: `file` (several allowed), `libraryId` or `library`, `title`, `created` (YYYY-MM-DD), `tags` (comma-separated), `correspondent`, `documentType`, `skipAnalysis=true`, `prompt` (for the analysis, if the document gets one: see [What the AI gets](#what-the-ai-gets)). The answer lists each file with its status and document id. An `Idempotency-Key` header stores a request once (per user).
 
 For many files add `?background=true`: the answer comes as soon as the files are kept (`queued` with an `intakeId`), they are stored in the background; `GET /api/intake?ids=<id>,<id>` gives the outcome (`stored` with `documentId`, `duplicate`, `rejected` or `failed` with the reason).
 

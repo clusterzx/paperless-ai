@@ -157,6 +157,8 @@ const de: Record<string, string> = {
   Hourly: 'Stündlich',
   'Daily at 02:00': 'Täglich um 02:00',
   'Process new documents automatically': 'Neue Dokumente automatisch verarbeiten',
+  'Off: no document goes to the AI by itself, also not a new one in the built-in archive. It is stored and read; “Scan now” analyses the documents that wait.':
+    'Aus: Kein Dokument geht von selbst zur KI, auch kein neues im eingebauten Archiv. Es wird gespeichert und gelesen; „Jetzt scannen“ analysiert die wartenden Dokumente.',
   'Scan interval (cron)': 'Scan-Intervall (Cron)',
   'Five-field cron expression in server time, e.g. */30 * * * * = every 30 minutes, 0 * * * * = at every full hour.':
     'Cron-Ausdruck mit fünf Feldern in Serverzeit, z. B. */30 * * * * = alle 30 Minuten, 0 * * * * = zu jeder vollen Stunde.',
@@ -174,8 +176,8 @@ const de: Record<string, string> = {
   'All documents of your archive will be analyzed. With large archives and paid APIs this can be expensive.':
     'Alle Dokumente deines Archivs werden analysiert. Bei großen Archiven und kostenpflichtigen APIs kann das teuer werden.',
   'Exclude tags': 'Ausschluss-Tags',
-  'Documents with any of these tags are never processed automatically (scan or Paperless workflow), even if they match the filters above. Manual review and the OCR page still work.':
-    'Dokumente mit einem dieser Tags werden nie automatisch verarbeitet (Scan oder Paperless-Workflow), auch wenn sie zu den Filtern oben passen. Manuelles Prüfen und die OCR-Seite funktionieren weiterhin.',
+  'Documents with any of these tags are never sent to the AI automatically (scan, Paperless workflow, new in the built-in archive), even if they match the filters above. Manual review and the OCR page still work.':
+    'Dokumente mit einem dieser Tags gehen nie automatisch zur KI (Scan, Paperless-Workflow, neu im eingebauten Archiv), auch wenn sie zu den Filtern oben passen. Manuelles Prüfen und die OCR-Seite funktionieren weiterhin.',
   'e.g. do-not-ai': 'z. B. do-not-ai',
   'Mark processed documents with a tag': 'Verarbeitete Dokumente mit einem Tag markieren',
   'Tag name': 'Tag-Name',
