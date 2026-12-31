@@ -35,6 +35,11 @@ export interface EnqueueOptions {
   prompt?: string;
   /** Read the document with OCR first, whatever the automatic OCR mode says. */
   ocr?: boolean;
+  /**
+   * Pages of a document whose text is not in the PDF (pages removed, split): read them, also when the
+   * automatic OCR is off (#1216). Nobody asked for more: the rules for new documents still apply.
+   */
+  unread?: boolean;
   /** "analyze" action of a workflow: this prompt and these overrides instead of the `analysis.before` workflows. */
   analysis?: { prompt: PromptRow | null; overrides: PromptRuleOverrides; workflow: string };
   /** Intake details of a new document (conditions of `analysis.before`). */
@@ -444,6 +449,16 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
     return null;
   }
 
+  /**
+   * Whether a document with the pages of another one gets its missing text read (`unread`): not
+   * without a usable OCR, and not by a vision model when the AI must not have the document.
+   */
+  async readsUnread(documentId: number): Promise<boolean> {
+    if (!this.ocr?.mayReadPages() || !(await this.ocr.canRead())) return false;
+    if (this.ctx.cfg.ocr.engine !== 'vision') return true;
+    return !(await this.heldBack({ documentId, source: 'ingest' }, await this.ctx.backend().getDocument(documentId)));
+  }
+
   /** The state of a document that is held back: a new version of an analysed one keeps its analysis. */
   private hold(doc: ArchiveDocument, held: { reason: string; excluded: boolean }): JobOutcome {
     const repo = this.ctx.repos.documents;
@@ -507,6 +522,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       Object.assign(job, { analysis: opts.analysis, force: true, analyze: undefined });
       log.info(`Document ${job.documentId}: analysis of the workflow "${opts.analysis.workflow}" taken over by the waiting job`);
     }
+    if (opts.unread && !job.step) job.unread = true;
     if (INTERACTIVE_SOURCES.has(opts.source)) job.priority = true;
     if (opts.source === 'scan') job.released ??= 'scan';
     else if (!AUTOMATIC_SOURCES.has(opts.source) && opts.source !== 'workflow' && opts.analyze !== false) job.released = 'request';
@@ -712,7 +728,7 @@ export class ProcessingEngine extends EventEmitter<{ job: [documentId: number, o
       // A new document that is held back is still read, so the search finds it - but not by a vision
       // model: that is an AI as well.
       const mayRead = !held || this.ctx.cfg.ocr.engine !== 'vision';
-      if (this.ocr && (job.ocr || (mayRead && this.ocr.autoNeeded(doc)))) {
+      if (this.ocr && (job.ocr || (mayRead && ((job.unread && this.ocr.mayReadPages()) || this.ocr.autoNeeded(doc))))) {
         // OCR first, so the AI sees the text it produces.
         ocrTried = true;
         if (info) info.stage = 'ocr';
