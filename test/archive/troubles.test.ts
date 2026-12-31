@@ -151,6 +151,30 @@ describe('the watch folder on a full disk', () => {
   });
 });
 
+describe('a watch folder with files that cannot be read', () => {
+  it('takes the other files, also behind many unreadable ones', async () => {
+    const dir = makeTempDir();
+    h.ctx.config.update({ archive: { builtin: { consumeDir: dir, consumeAfter: 'delete' } } });
+    const bad = Array.from({ length: 60 }, (_, i) => `bad${String(i).padStart(2, '0')}.txt`);
+    for (const f of bad) fs.writeFileSync(path.join(dir, f), `Note ${f}`);
+    fs.writeFileSync(path.join(dir, 'good.txt'), 'A good note');
+    const real = fs.promises.readFile;
+    const spy = vi.spyOn(fs.promises, 'readFile').mockImplementation(((f: string, o: never) =>
+      path.basename(String(f)).startsWith('bad')
+        ? Promise.reject(Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }))
+        : real(f, o)) as typeof real);
+    for (let i = 0; i < 5; i++) await local().folders.poll();
+    expect(names()).toEqual(['good.txt']);
+    expect(fs.readdirSync(dir).sort()).toEqual(bad);
+    expect(local().folders.problemOf(dir)).toMatch(/bad00\.txt.*EIO/);
+    // Readable again: they are taken as well.
+    spy.mockRestore();
+    for (let i = 0; i < 5; i++) await local().folders.poll();
+    expect(names()).toHaveLength(61);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  }, 30_000);
+});
+
 describe('a watch folder nothing can be removed from', () => {
   it('is read to the end, also with many files', async () => {
     const dir = makeTempDir();
