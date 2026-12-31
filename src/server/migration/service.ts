@@ -235,14 +235,17 @@ export class MigrationService {
     }
   }
 
-  /** Only a Paperless-ngx without custom fields (404) has none: after any other error their values would be lost. */
-  private async customFieldList(): Promise<NgxCustomField[]> {
+  /**
+   * Custom fields or storage paths. Only a Paperless-ngx that does not know them (404) has none:
+   * after any other error the documents would lose their values (#1210).
+   */
+  private async listOrNone<T>(p: string, label: string): Promise<T[]> {
     try {
-      return await this.client.listAll<NgxCustomField>('/custom_fields/', {}, 500);
+      return await this.client.listAll<T>(p, {}, 500);
     } catch (err) {
       if (!(err instanceof PaperlessError)) throw err;
       if (err.status === 404) return [];
-      throw new PaperlessError(`The custom fields could not be read: ${err.message}`, err.status, err.cause);
+      throw new PaperlessError(`The ${label} could not be read: ${err.message}`, err.status, err.cause);
     }
   }
 
@@ -263,8 +266,8 @@ export class MigrationService {
       c.listAll<NgxNamed>('/tags/', {}, 500),
       c.listAll<NgxNamed>('/correspondents/', {}, 500),
       c.listAll<NgxNamed>('/document_types/', {}, 500),
-      this.optionalList<NgxNamed>('/storage_paths/'),
-      this.customFieldList(),
+      this.listOrNone<NgxNamed>('/storage_paths/', 'storage paths'),
+      this.listOrNone<NgxCustomField>('/custom_fields/', 'custom fields'),
       this.optionalList<NgxUser>('/users/'),
       this.optionalList<{ id: number }>('/groups/'),
     ]);

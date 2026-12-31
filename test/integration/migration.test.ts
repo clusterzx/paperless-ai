@@ -338,9 +338,39 @@ describe('migration from Paperless-ngx', () => {
     expect(values()).toBe(3);
   });
 
-  it('imports from a Paperless-ngx without custom fields', async () => {
+  it('stops when the storage paths cannot be read, and keeps the ones imported before', async () => {
     await seed();
-    h.paperless.intercept = (req) => (req.path.startsWith('/api/custom_fields/') ? { status: 404, body: {} } : undefined);
+    const start = () => post('/api/migration/start', { strategy: { kind: 'single', libraryName: 'Archiv' }, options: { archived: false, createUsers: false, concurrency: 4 } });
+    const storagePath = () =>
+      (h.ctx.db.prepare('SELECT s.name FROM lib_documents d LEFT JOIN lib_storage_paths s ON s.id = d.storage_path_id WHERE d.id = 101').get() as { name: string | null } | undefined)?.name;
+    const fail = (status: number) => {
+      h.paperless.intercept = (req) => (req.path.startsWith('/api/storage_paths/') ? { status, body: {} } : undefined);
+    };
+
+    // The API user may not see them.
+    fail(403);
+    const refused = await start();
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toContain('storage paths could not be read');
+    h.paperless.intercept = null;
+    expect((await start()).statusCode).toBe(200);
+    await waitFor(async () => (await status()).state === 'imported');
+    const name = storagePath();
+    expect(name).toBeTruthy();
+
+    // A sync during a server error takes nothing away.
+    h.paperless.editDocument(101, { title: 'Neuer Titel' });
+    fail(500);
+    expect((await post('/api/migration/sync')).statusCode).toBe(409);
+    expect(storagePath()).toBe(name);
+    h.paperless.intercept = null;
+    expect((await post('/api/migration/sync')).json()).toMatchObject({ updated: 1 });
+    expect(storagePath()).toBe(name);
+  });
+
+  it('imports from a Paperless-ngx without custom fields and storage paths', async () => {
+    await seed();
+    h.paperless.intercept = (req) => (/^\/api\/(custom_fields|storage_paths)\//.test(req.path) ? { status: 404, body: {} } : undefined);
     await post('/api/migration/start', { strategy: { kind: 'single', libraryName: 'Archiv' }, options: { archived: false, createUsers: false, concurrency: 4 } });
     await waitFor(async () => (await status()).state === 'imported');
     expect((await status()).counts).toMatchObject({ imported: 3, failed: 0 });
