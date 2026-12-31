@@ -302,15 +302,6 @@ async function planField(action: Action, patch: DocumentPatch, step: RunStep, en
         if (text === null) return; // nothing found: no change
       }
       const value = text === '' ? null : convertCustomFieldValue(def, text);
-      // Written as it is, the field would lose the value it has (#1215).
-      if (value === undefined) {
-        const problem = `“${text.length > 80 ? `${text.slice(0, 80)}…` : text}” is not a valid value for “${def.name}” (${def.data_type})`;
-        if (action.type === 'set_custom_field') throw new Error(problem);
-        // Models write “unknown” instead of null: like nothing found, the other steps go on.
-        step.status = 'skipped';
-        step.details = { ...step.details, unchanged: problem };
-        return;
-      }
       const fields = (patch.custom_fields ?? (doc.custom_fields ?? []).map((f) => ({ field: f.field, value: f.value }))).filter((f) => f.field !== def.id);
       fields.push({ field: def.id, value });
       patch.custom_fields = fields;
