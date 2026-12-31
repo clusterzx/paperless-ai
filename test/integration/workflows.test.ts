@@ -157,6 +157,54 @@ describe('workflows in the built-in archive', () => {
     expect(limits()).toEqual([300]);
   });
 
+  it.each([
+    ['monetary', 'EUR50.00', 'unknown'],
+    ['date', '2027-05-01', 'end of the month'],
+    ['integer', 7, 'unknown'],
+    ['boolean', true, 'maybe'],
+    ['url', 'https://example.com/a', 'none'],
+  ] as const)('keeps the value of a %s field when the new one does not fit (#1215)', async (type, before, answer) => {
+    h = await createHarness({ archive: 'builtin' });
+    const cookie = await h.login();
+    const { id: field } = await h.ctx.metadata(local().ensureDefaultLibrary()).resolveCustomField('Feld', true, type, 'EUR');
+    const id = await ingest(['Rechnung ohne Wert']);
+    await local().updateDocument(SYSTEM_SCOPE, id, { custom_fields: [{ field: field!, value: before }] }, { actor: 'system', ref: null });
+    const admin = h.ctx.repos.users.byUsername('admin')!.id;
+    const run = async (actions: WorkflowDefinition['actions']) => {
+      const wf = await create(cookie, def({ trigger: { type: 'manual' }, actions }));
+      const dry = await h.inject({ method: 'POST', url: '/api/workflows/dry-run', headers: { cookie }, payload: { documentId: id, workflowId: wf.id } });
+      const res = await h.inject({ method: 'POST', url: `/api/workflows/${wf.id}/run`, headers: { cookie }, payload: { documentIds: [id] } });
+      expect(res.statusCode, res.body).toBe(200);
+      await settle();
+      const [r] = h.ctx.repos.workflows.runs({ workflowId: wf.id, limit: 1 });
+      return { run: r, steps: h.ctx.repos.workflows.steps(r.id), dry: dry.json() as DryRunResult };
+    };
+    const value = async () => (await doc(id, cookie)).custom_fields?.find((f) => f.field === field)?.value;
+
+    // The AI found nothing it can use: the field stays, the step says why, the other steps go on.
+    h.llm.reply(JSON.stringify({ value: answer, reason: 'Not in the document' }));
+    const asked = await run([
+      { type: 'add_tags', names: ['Finanzen'] },
+      { type: 'ai_extract', question: 'The value', field: 'Feld' },
+      { type: 'notify_inapp', users: [admin], groups: [], title: 'Fertig', body: '' },
+    ]);
+    expect(await value()).toBe(before);
+    expect(asked.run).toMatchObject({ status: 'succeeded', error: null });
+    expect(asked.steps.map((s) => s.status)).toEqual(['done', 'skipped', 'done']);
+    expect(asked.steps[1].details).toMatchObject({ answer, unchanged: expect.stringContaining(`“${answer}” is not a valid value for “Feld”`) });
+    expect(asked.dry.steps.map((s) => s.status)).toEqual(['planned', 'skipped', 'planned']);
+    expect((await doc(id, cookie)).tags).toHaveLength(1);
+    expect(h.ctx.repos.notifications.list(admin)).toHaveLength(1);
+
+    // A value of the workflow itself that does not fit is a mistake in the workflow: the step fails.
+    const set = await run([{ type: 'set_custom_field', name: 'Feld', value: answer }]);
+    expect(await value()).toBe(before);
+    expect(set.run).toMatchObject({ status: 'failed', error: expect.stringContaining('is not a valid value for “Feld”') });
+    // Leaving it empty still clears the field.
+    await run([{ type: 'set_custom_field', name: 'Feld', value: '' }]);
+    expect((await value()) ?? null).toBeNull();
+  });
+
   it('skips the analysis of new documents and asks the AI only when the rest matched (cached)', async () => {
     h = await createHarness({ archive: 'builtin' });
     const cookie = await h.login();
