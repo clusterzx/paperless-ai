@@ -88,6 +88,13 @@ describe('convertCustomFieldValue', () => {
     expect(convertCustomFieldValue(field('monetary', { default_currency: 'EUR' }), '134,89\u00a0€', 'USD')).toBe('EUR134.89');
   });
 
+  it('monetary ignores non-ISO three-letter tokens like DEU and falls back to the configured currency', () => {
+    expect(convertCustomFieldValue(field('monetary', { default_currency: 'EUR' }), 'DEU134.89')).toBe('EUR134.89');
+    expect(convertCustomFieldValue(field('monetary'), 'DEU 134,89', 'EUR')).toBe('EUR134.89');
+    expect(convertCustomFieldValue(field('monetary', { default_currency: 'EUR' }), 'VAT 134,89 €', 'USD')).toBe('EUR134.89');
+    expect(convertCustomFieldValue(field('monetary', { default_currency: 'EUR' }), 'NET 50.00 USD')).toBe('USD50.00');
+  });
+
   it('select matches option labels (object and legacy string options)', () => {
     const objects = field('select', { select_options: [{ id: 'aB3', label: 'Open' }, { id: 'zZ9', label: 'Paid' }] });
     expect(convertCustomFieldValue(objects, ' paid ')).toBe('zZ9');

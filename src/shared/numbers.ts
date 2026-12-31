@@ -33,11 +33,15 @@ export function parseNumber(input: string): number | null {
 }
 
 const SYMBOLS: Record<string, string> = { '€': 'EUR', $: 'USD', '£': 'GBP', '¥': 'JPY', '₣': 'CHF', '₹': 'INR', '₽': 'RUB', zł: 'PLN', Kč: 'CZK' };
+const ISO_CURRENCIES = new Set<string>(
+  typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('currency') : Object.values(SYMBOLS),
+);
 
-/** The currency named in a value: an ISO code ("EUR134.89", "12 CHF") or a symbol ("12,50 €"); null if none. */
+/** The currency named in a value: an ISO 4217 code ("EUR134.89", "12 CHF") or a symbol ("12,50 €"); null if none. */
 export function currencyIn(value: string): string | null {
-  const code = /(?<![A-Za-z])([A-Z]{3})(?![A-Za-z])/.exec(value);
-  if (code) return code[1];
+  for (const match of value.matchAll(/(?<![A-Za-z])([A-Z]{3})(?![A-Za-z])/g)) {
+    if (ISO_CURRENCIES.has(match[1])) return match[1];
+  }
   for (const [symbol, iso] of Object.entries(SYMBOLS)) if (value.includes(symbol)) return iso;
   return null;
 }

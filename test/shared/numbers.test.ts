@@ -19,10 +19,15 @@ describe('amounts', () => {
     expect(parseMonetary('1٬250٫75')).toEqual({ currency: null, amount: 1250.75 });
   });
 
-  it('finds currency codes only as words of their own', () => {
+  it('finds currency codes only as valid ISO 4217 words of their own', () => {
     expect(currencyIn('USD99')).toBe('USD');
     expect(currencyIn('MwSt 19 %')).toBeNull();
     expect(currencyIn('$ 12')).toBe('USD');
+    expect(currencyIn('DEU134.89')).toBeNull();
+    expect(currencyIn('DEU 134.89')).toBeNull();
+    expect(currencyIn('DEU 134,89 €')).toBe('EUR');
+    expect(currencyIn('VAT 134.89 EUR')).toBe('EUR');
+    expect(parseMonetary('DEU134.89')).toEqual({ currency: null, amount: 134.89 });
   });
 
   it('writes the stored form', () => {
