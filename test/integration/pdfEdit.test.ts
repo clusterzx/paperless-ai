@@ -20,6 +20,8 @@ const local = () => h.ctx.archive() as LocalBackend;
 async function threePages(title = 'Vertrag') {
   return (await local().ingest(SYSTEM_SCOPE, { data: makePdf([['Seite eins Vertrag'], ['Seite zwei Anlage'], ['Seite drei Unterschrift']]), filename: `${title}.pdf` }, 'api', { skipAnalysis: true, title, correspondent: 'Kanzlei', tags: ['Wichtig'] })).documentId!;
 }
+/** How many pages the file of an OCR run had. */
+const pagesRead = async (call: number) => (await PDFDocument.load(h.ocrEngine.calls[call].bytes)).getPageCount();
 async function pdfOf(cookie: string, id: number) {
   const res = await h.inject({ method: 'GET', url: `/api/documents/${id}/file`, headers: { cookie } });
   return PDFDocument.load(res.rawPayload);
@@ -145,15 +147,77 @@ describe('editing PDFs', () => {
     const res = await h.inject({ method: 'POST', url, headers: { cookie } });
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).toMatchObject({ ocr: true, blank: [], documents: [{ from: 1, to: 3 }] });
-    // A back side the OCR finds nothing on, or takes a punch hole for a character.
-    h.ocrEngine.text = '0';
-    expect((await h.inject({ method: 'POST', url, headers: { cookie } })).json()).toMatchObject({ blank: [1, 2, 3] });
-    expect(h.ocrEngine.calls).toHaveLength(2);
+    // Asked again, the pages are not read again.
+    expect((await h.inject({ method: 'POST', url, headers: { cookie } })).json()).toMatchObject({ ocr: false, blank: [], documents: [{ from: 1, to: 3 }] });
+    expect(h.ocrEngine.calls).toHaveLength(1);
 
     const viewerId = h.ctx.repos.users.create('vera', await hashPassword('vera password 1'), 'member');
     h.ctx.repos.libraries.setMember(local().ensureDefaultLibrary(), 'user', viewerId, 'viewer');
     const viewer = `${SESSION_COOKIE}=${await issueSession(h.ctx, h.ctx.repos.users.byId(viewerId)!)}`;
     expect((await h.inject({ method: 'POST', url, headers: { cookie: viewer } })).statusCode).toBe(403);
+  });
+
+  it.each(['0', ''])('takes pages for blank that the OCR finds nothing on, or a punch hole ("%s"), and reads them once', async (text) => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { mode: 'manual' } } });
+    const cookie = await h.login();
+    const id = (await local().ingest(SYSTEM_SCOPE, { data: makePdf([['Rechnung der Stadtwerke'], [], []]), filename: 'scan.pdf' }, 'api', { skipAnalysis: true })).documentId!;
+    Object.assign(h.ocrEngine, { pages: 2, text });
+    h.llm.reply(JSON.stringify({ documents: [{ first_page: 1, title: 'A', confidence: 0.9 }] }));
+    const suggest = async () => (await h.inject({ method: 'POST', url: `/api/documents/${id}/split/suggest`, headers: { cookie } })).json();
+    expect(await suggest()).toMatchObject({ ocr: true, blank: [2, 3] });
+    expect(await suggest()).toMatchObject({ ocr: false, blank: [2, 3] });
+    // Only the pages without text went to the OCR.
+    expect(h.ocrEngine.calls).toHaveLength(1);
+    expect(await pagesRead(0)).toBe(2);
+  });
+
+  it('suggests with the text the OCR read when the stack came in, and reads only the pages it left out', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { enabled: true, mode: 'poor', maxPages: 2 } } });
+    const cookie = await h.login();
+    Object.assign(h.ocrEngine, { pages: 2, text: 'Rechnung Nr. 4711 der Stadtwerke Musterstadt' });
+    const id = (await local().ingest(SYSTEM_SCOPE, { data: makePdf([[], [], []]), filename: 'scan.pdf' }, 'api', { stack: true })).documentId!;
+    await expect.poll(() => h.ctx.repos.ocr.result(id)?.status, { timeout: 10_000 }).toBe('done');
+    expect(h.ocrEngine.calls).toHaveLength(1);
+
+    Object.assign(h.ocrEngine, { pages: 1, text: 'Mahnung des Finanzamts Musterstadt' });
+    let prompt = '';
+    h.llm.reply((req) => {
+      prompt = req.user;
+      return JSON.stringify({ documents: [{ first_page: 1, title: 'A', confidence: 0.9 }, { first_page: 3, title: 'B', confidence: 0.9 }] });
+    });
+    const suggest = async () => (await h.inject({ method: 'POST', url: `/api/documents/${id}/split/suggest`, headers: { cookie } })).json();
+    expect(await suggest()).toMatchObject({ ocr: true, blank: [], documents: [{ from: 1, to: 2 }, { from: 3, to: 3 }] });
+    expect(h.ocrEngine.calls).toHaveLength(2);
+    expect(await pagesRead(1)).toBe(1);
+    expect(prompt).toContain('=== PAGE 2 ===\nRechnung Nr. 4711');
+    expect(prompt).toContain('=== PAGE 3 ===\nMahnung des Finanzamts');
+    expect(await suggest()).toMatchObject({ ocr: false });
+    expect(h.ocrEngine.calls).toHaveLength(2);
+
+    // Another version is another file, read on its own. Deleted for good, the texts are gone.
+    Object.assign(h.ocrEngine, { pages: 2 });
+    await h.inject({ method: 'POST', url: `/api/documents/${id}/pages`, headers: { cookie }, payload: { pages: [{ page: 2 }, { page: 1 }] } });
+    await expect.poll(() => h.engine.pendingDocuments().has(id), { timeout: 10_000 }).toBe(false);
+    expect(h.ocrEngine.calls).toHaveLength(3);
+    expect(await suggest()).toMatchObject({ ocr: false });
+    expect(prompt).toContain('=== PAGE 1 ===\nMahnung des Finanzamts');
+    expect(h.ocrEngine.calls).toHaveLength(3);
+    await local().deleteDocument(SYSTEM_SCOPE, id, { actor: 'system' });
+    local().purge(SYSTEM_SCOPE, id, { actor: 'system' });
+    expect(h.ctx.db.prepare('SELECT COUNT(*) AS c FROM ocr_page_texts').get()).toEqual({ c: 0 });
+  });
+
+  it('takes the text of the searchable PDF and reads only the pages after it', async () => {
+    h = await createHarness({ archive: 'builtin', config: { ocr: { mode: 'manual' } } });
+    const cookie = await h.login();
+    const id = (await local().ingest(SYSTEM_SCOPE, { data: makePdf([[], [], [], []]), filename: 'scan.pdf' }, 'api', { skipAnalysis: true })).documentId!;
+    // Read before the texts of the pages were kept, up to page 3; page 2 is blank.
+    await local().setArchivePdf(id, makePdf([['Rechnung der Stadtwerke'], [], ['Mahnung des Finanzamts'], []]), 'scan.pdf', 4, { actor: 'system' });
+    h.llm.reply(JSON.stringify({ documents: [{ first_page: 1, title: 'A', confidence: 0.9 }] }));
+    const res = await h.inject({ method: 'POST', url: `/api/documents/${id}/split/suggest`, headers: { cookie } });
+    expect(res.json(), res.body).toMatchObject({ ocr: true, blank: [2] });
+    expect(h.ocrEngine.calls).toHaveLength(1);
+    expect(await pagesRead(0)).toBe(1);
   });
 
   it('gives documents of a stack nothing of its metadata, so that the analysis finds their own', async () => {

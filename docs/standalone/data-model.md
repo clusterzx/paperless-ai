@@ -343,6 +343,7 @@ Workflow tables: see [workflows.md](workflows.md#6-storage). Mail accounts and W
 | --- | --- |
 | `documents` (processing state) | unchanged, keyed by `lib_documents.id` |
 | `history` | unchanged (AI details); change log events reference it via `ref = 'history:<id>'` |
+| `ocr_page_texts` | OCR text per page of the file read last, one row per document: suggestions where to split a stack |
 | `ocr_documents`, `ocr_results` | unchanged; `ocr_results.previous_text` stays the undo source for OCR text |
 | `calendar_events`, `calendar_scans` | unchanged; access checks join through `lib_documents.library_id` |
 | `rag_*` | move to `index.db`; get `library_id` (search-and-scale.md) |

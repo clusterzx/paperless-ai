@@ -1204,6 +1204,7 @@ export class LocalBackend implements DocumentBackend {
         'DELETE FROM documents WHERE id = ?',
         'DELETE FROM ocr_documents WHERE id = ?',
         'DELETE FROM ocr_results WHERE document_id = ?',
+        'DELETE FROM ocr_page_texts WHERE document_id = ?',
         'DELETE FROM calendar_events WHERE document_id = ?',
         'DELETE FROM calendar_scans WHERE document_id = ?',
       ])

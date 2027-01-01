@@ -761,6 +761,22 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 35,
+    name: 'OCR text per page',
+    up: (db) =>
+      db.exec(`
+        -- The text of each page as the OCR read it, to suggest where to split a stack without reading it again
+        CREATE TABLE IF NOT EXISTS ocr_page_texts (
+          document_id INTEGER PRIMARY KEY,
+          -- SHA-256 of the file that was read: another version has other pages
+          file_sha256 TEXT NOT NULL,
+          -- JSON array, one text per page; null = this page was not read
+          pages TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+      `),
+  },
 ];
 
 export function openDatabase(file: string): Db {

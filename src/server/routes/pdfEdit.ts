@@ -276,7 +276,7 @@ export const pdfEditRoutes =
           tags: ['Documents'],
           summary: 'Suggest where to split a scanned stack (AI)',
           description:
-            'Sends the first and last lines of every page to the AI provider of the settings. Pages without a text layer are read with the OCR first, which can take minutes. Changes nothing.',
+            'Sends the first and last lines of every page to the AI provider of the settings. Pages without text that the OCR has not read yet are read first, which can take minutes; their text is kept for the next time. Changes nothing in the document.',
           params: id,
         },
       },
@@ -285,25 +285,34 @@ export const pdfEditRoutes =
         const { row, bytes } = await pdfOf(b, req.access!, req.params.id);
         const pages = await pdfPageTexts(bytes);
         if (pages.length < 2) throw badRequest('The PDF has only one page');
-        const missing = () => pages.some((p) => !readableChars(p));
-        const fill = (texts: string[]) => {
-          if (texts.length === pages.length) texts.forEach((text, i) => (pages[i] = readableChars(pages[i]) ? pages[i] : text));
+        /** Put texts where a page has none; returns the last page that got one (0 = none). */
+        const fill = (texts: (string | null)[]) => {
+          let last = 0;
+          pages.forEach((page, i) => {
+            if (readableChars(page) || !readableChars(texts[i] ?? '')) return;
+            pages[i] = texts[i]!;
+            last = i + 1;
+          });
+          return last;
         };
-        let ocrUsed = false;
-        if (missing()) {
-          // A scan the OCR has read already has its text in the archived PDF; what is empty there is blank.
-          const archived = b.fileRow(row.id, row.current_version, 'archive');
-          const before = pages.filter((p) => readableChars(p)).length;
-          if (archived) fill(await pdfPageTexts(new Uint8Array(await b.blobs.read(archived.blob_sha256))));
-          if (pages.filter((p) => readableChars(p)).length === before) {
-            fill(await ocr.readPages(req.params.id, bytes));
-            ocrUsed = true;
-          }
+        const before = ocr.pageTexts(row.id, bytes);
+        fill(before);
+        // What the OCR has read and found nothing on is blank: it is not read again.
+        let unread = pages.flatMap((p, i) => (readableChars(p) || typeof before[i] === 'string' ? [] : [i + 1]));
+        const archived = unread.length ? b.fileRow(row.id, row.current_version, 'archive') : undefined;
+        if (archived) {
+          // Read elsewhere, or before the texts of the pages were kept: the archived PDF has the text, as far as it was read.
+          const last = fill(await pdfPageTexts(new Uint8Array(await b.blobs.read(archived.blob_sha256))));
+          unread = unread.filter((page) => page > last);
+        }
+        if (unread.length) {
+          await ocr.readPages(row.id, bytes, unread);
+          fill(ocr.pageTexts(row.id, bytes));
         }
         const suggestion = await suggestSplit(ctx, pages, row.id);
         // The OCR reads a punch hole as "0": one character is no text. What counts is the look of the page.
         const candidates = pages.flatMap((p, i) => (readableChars(p) <= 1 ? [i + 1] : []));
-        return { ...suggestion, pages: pages.length, blank: await blankPages(bytes, candidates), ocr: ocrUsed };
+        return { ...suggestion, pages: pages.length, blank: await blankPages(bytes, candidates), ocr: unread.length > 0 };
       },
     );
 

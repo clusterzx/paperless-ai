@@ -276,10 +276,12 @@ export class OcrRepo {
     const ids = (this.db.prepare('SELECT id FROM ocr_documents').all() as { id: number }[]).map((r) => r.id).filter((id) => !existing.has(id));
     const del = this.db.prepare('DELETE FROM ocr_documents WHERE id = ?');
     const delResult = this.db.prepare('DELETE FROM ocr_results WHERE document_id = ?');
+    const delPages = this.db.prepare('DELETE FROM ocr_page_texts WHERE document_id = ?');
     this.db.transaction(() => {
       for (const id of ids) {
         del.run(id);
         delResult.run(id);
+        delPages.run(id);
       }
     })();
     return ids.length;
@@ -459,6 +461,28 @@ export class OcrRepo {
            pdf = NULL, pdf_ref = NULL`,
       )
       .run({ id, ...r, model: r.model ?? null, keptOriginal: r.keptOriginal ? 1 : 0, now: Date.now() });
+  }
+
+  /** The text of each page of this file as the OCR read it; null for a page it did not read, empty when nothing is known. */
+  pageTexts(id: number, fileSha256: string): (string | null)[] {
+    const row = this.db.prepare('SELECT pages FROM ocr_page_texts WHERE document_id = ? AND file_sha256 = ?').get(id, fileSha256) as
+      { pages: string } | undefined;
+    return row ? (JSON.parse(row.pages) as (string | null)[]) : [];
+  }
+
+  /** Keep the texts of pages that were read (by index); the other pages of the same file keep theirs. */
+  savePageTexts(id: number, fileSha256: string, read: Map<number, string>): void {
+    const pages = this.pageTexts(id, fileSha256);
+    for (const [index, text] of read) {
+      while (pages.length < index) pages.push(null);
+      pages[index] = text;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO ocr_page_texts (document_id, file_sha256, pages, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(document_id) DO UPDATE SET file_sha256 = excluded.file_sha256, pages = excluded.pages, updated_at = excluded.updated_at`,
+      )
+      .run(id, fileSha256, JSON.stringify(pages), Date.now());
   }
 
   saveFailure(id: number, error: string, sourceModified: string | null): void {
