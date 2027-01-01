@@ -57,6 +57,7 @@ export function wireDocumentEvents(ctx: AppContext, { rag, ocr, engine }: WiredS
           engine.enqueue(e.id, {
             source: 'ingest',
             analyze: !e.skipAnalysis && !e.stack,
+            unread: e.unread,
             prompt,
             intake: { channel: e.source, mailFrom: c.mail_from, mailSubject: c.mail_subject, folder: c.folder, filename: c.filename },
           });
@@ -66,7 +67,7 @@ export function wireDocumentEvents(ctx: AppContext, { rag, ocr, engine }: WiredS
       case 'document.version_added':
         if (engine && ctx.archiveMode() === 'builtin') {
           const lib = e.libraryId != null ? ctx.repos.libraries.get(e.libraryId) : undefined;
-          engine.enqueue(e.id, { source: 'ingest', force: true, analyze: Boolean(lib?.settings.reanalyzeOnNewVersion) });
+          engine.enqueue(e.id, { source: 'ingest', force: true, analyze: Boolean(lib?.settings.reanalyzeOnNewVersion), unread: e.unread });
         }
         rag.requestSync();
         break;

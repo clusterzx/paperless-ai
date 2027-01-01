@@ -35,7 +35,9 @@ import {
   Stat,
   useToast,
 } from '../components/ui';
+import { during } from '../lib/activity';
 import { errorMessage, get, post, qs } from '../lib/api';
+import { publishProcessingStatus } from '../lib/processing';
 import { useAsync, useInterval } from '../lib/hooks';
 import { cn, compactNumber, duration, formatDate, formatNumber, timeAgo } from '../lib/format';
 import { useSession } from '../lib/session';
@@ -412,7 +414,12 @@ export default function DashboardPage() {
     () => get<{ updateAvailable: boolean; latest: string | null; url: string | null }>('/api/update-check'),
     [],
   );
-  const [status, setStatus] = useState<ProcessingStatus | null>(null);
+  const [status, setStatusHere] = useState<ProcessingStatus | null>(null);
+  // The sidebar and the logo show a pause or a new analysis as soon as this page does.
+  const setStatus = (s: ProcessingStatus) => {
+    setStatusHere(s);
+    publishProcessingStatus(s);
+  };
   const [meta, setMeta] = useState<MetaKind | null>(null);
   const [problems, setProblems] = useState<'failed' | 'skipped' | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -439,7 +446,7 @@ export default function DashboardPage() {
   const scan = async () => {
     setScanning(true);
     try {
-      const res = await post<{ queued: number }>('/api/processing/scan');
+      const res = await during('search', t('Scanning the archive…'), post<{ queued: number }>('/api/processing/scan'));
       toast.success(
         res.queued ? t('{n} new document(s) queued for analysis', { n: res.queued }) : t('Scan finished – no new documents'),
       );

@@ -441,7 +441,7 @@ export const TOOLS: ToolDef[] = [
       correspondent: z.string().max(256).optional(),
       document_type: z.string().max(256).optional(),
       library: z.string().max(256).optional().describe('Library name (built-in archive); default: your default library'),
-      analyse: z.boolean().default(true).describe('Run the AI analysis'),
+      analyse: z.boolean().default(true).describe('Run the AI analysis (as far as the settings allow it for new documents)'),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     run: async (a, t) => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUp, Calendar, Check, Copy, ExternalLink, FileText, Sparkles, Square } from 'lucide-react';
 import type { ChatStreamEvent, ChatTurn, RagSource } from '@shared/api';
+import { startActivity } from '../lib/activity';
 import { errorMessage, streamEvents } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { cn, formatDate } from '../lib/format';
@@ -55,6 +56,7 @@ export function useChatStream(endpoint: string | null, initial: ChatMessage[] = 
         { id: answerId, role: 'assistant', content: '', streaming: true, status: t('Thinking…') },
       ]);
       setBusy(true);
+      const activity = startActivity('think', t('Thinking…'));
       const c = new AbortController();
       ctrl.current = c;
       try {
@@ -68,12 +70,21 @@ export function useChatStream(endpoint: string | null, initial: ChatMessage[] = 
             else if (e.type === 'error') update((m) => ({ ...m, error: e.message, status: null }));
             else if (e.type === 'done')
               update((m) => ({ ...m, model: e.model, tokens: e.usage?.totalTokens, truncated: e.truncated, status: null }));
+            if (e.type === 'delta') activity.change('answer', t('Answering…'));
+            else if (e.type === 'status' && e.message === 'Searching documents…')
+              activity.change('search', t('Searching documents…'));
+            else if (e.type === 'status') activity.change('think', t('Thinking…'));
+            else if (e.type === 'error') activity.fail(e.message);
           },
           c.signal,
         );
       } catch (err) {
-        if (!c.signal.aborted) update((m) => ({ ...m, error: errorMessage(err), status: null }));
+        if (!c.signal.aborted) {
+          update((m) => ({ ...m, error: errorMessage(err), status: null }));
+          activity.fail(errorMessage(err));
+        }
       } finally {
+        activity.end();
         update((m) => ({
           ...m,
           streaming: false,

@@ -37,21 +37,24 @@ import {
   UserCog,
   KeyRound,
 } from 'lucide-react';
-import type { ProcessingStatus, SavedView } from '@shared/api';
+import type { SavedView } from '@shared/api';
 import { searchFromState } from './documents';
+import { during } from '../lib/activity';
 import { errorMessage, get, post } from '../lib/api';
 import { guideUrl } from '../lib/guide';
 import { cn } from '../lib/format';
 import { lang, LANGUAGES, setLanguage, t } from '../lib/i18n';
-import { hasUnsavedChanges, useInterval, useLocalStorage } from '../lib/hooks';
+import { hasUnsavedChanges, useLocalStorage } from '../lib/hooks';
+import { useProcessingStatus } from '../lib/processing';
 import { ACCENTS, clearUserData, useAccent, useContrast, useSession, useTheme, type ThemePref } from '../lib/session';
-import { IndependentNote, Logo, Wordmark } from './Brand';
+import { IndependentNote, Wordmark } from './Brand';
 import { settingsTabs } from '../lib/settingsTabs';
 import { SupportModal, useSupportReminder } from './SupportReminder';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EditViewButton, SAVED_VIEWS_CHANGED } from './SavedViewEditor';
 import { Avatar, rovingKeyDown, Switch, useConfirmDiscard, useDialog, useToast } from './ui';
 import { useUploads } from '../lib/uploads';
+import { StatusLogo, useProcessingErrorFace } from './StatusLogo';
 
 export { Logo } from './Brand';
 
@@ -358,13 +361,7 @@ function RailStatus({ href, dot, live, label }: { href: string; dot: string; liv
 
 /** Small live view of the processing queue at the bottom of the sidebar. */
 function ProcessingPulse({ rail = false }: { rail?: boolean }) {
-  const [status, setStatus] = useState<ProcessingStatus | null>(null);
-  const load = () =>
-    get<ProcessingStatus>('/api/processing/status')
-      .then(setStatus)
-      .catch(() => undefined);
-  useEffect(() => void load(), []);
-  useInterval(load, status?.running || status?.scanning ? 4000 : 15_000);
+  const status = useProcessingStatus();
   if (!status) return null;
   const busy = status.running || status.scanning || status.current.length > 0;
   const tone = status.paused ? 'bg-warn' : busy ? 'bg-accent' : 'bg-success';
@@ -419,6 +416,7 @@ export function Layout({ children }: { children: ReactNode }) {
   }, []);
 
   const confirmDiscard = useConfirmDiscard();
+  useProcessingErrorFace();
 
   const rag = Boolean(session?.features.rag);
   // Saved views shown in the navigation (reloaded when the documents page saves one).
@@ -555,7 +553,7 @@ export function Layout({ children }: { children: ReactNode }) {
 
   const scan = useCallback(async () => {
     try {
-      const res = await post<{ queued: number }>('/api/processing/scan');
+      const res = await during('search', t('Scanning the archive…'), post<{ queued: number }>('/api/processing/scan'));
       toast.success(
         res.queued ? t('{n} new document(s) queued for analysis', { n: res.queued }) : t('Scan finished – no new documents'),
       );
@@ -655,7 +653,7 @@ export function Layout({ children }: { children: ReactNode }) {
   const sidebarFor = (rail: boolean) => (
     <div className="flex h-full flex-col">
       <div className={cn('pt-5 pb-4', rail ? 'flex justify-center px-2' : 'px-4')}>
-        {rail ? <Logo /> : <Wordmark version={session?.version} />}
+        {rail ? <StatusLogo /> : <Wordmark logo={<StatusLogo />} version={session?.version} />}
       </div>
       <div className={cn('pb-4', rail ? 'px-2' : 'px-3')}>
         <button
@@ -759,7 +757,7 @@ export function Layout({ children }: { children: ReactNode }) {
           >
             <Menu className="size-5" />
           </button>
-          <Wordmark className="flex-1" />
+          <Wordmark logo={<StatusLogo />} className="flex-1" />
           <button
             className="rounded-lg p-2 text-muted hover:bg-surface"
             onClick={() => setPalette(true)}

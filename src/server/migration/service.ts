@@ -21,7 +21,7 @@ import { sniffType } from '../archive/files.js';
 import { normalizeName } from '../backend/metadata.js';
 import { datePart } from '../processing/dates.js';
 import { IMPORTED_REASON, unreachableService } from '../processing/engine.js';
-import type { PaperlessClient } from '../paperless/client.js';
+import { PaperlessError, type PaperlessClient } from '../paperless/client.js';
 import type { PaperlessDocument } from '../paperless/types.js';
 import { selectOptionObjects } from '../paperless/selectOptions.js';
 import type { LibraryRole } from '../access/scope.js';
@@ -235,6 +235,20 @@ export class MigrationService {
     }
   }
 
+  /**
+   * Custom fields or storage paths. Only a Paperless-ngx that does not know them (404) has none:
+   * after any other error the documents would lose their values (#1210).
+   */
+  private async listOrNone<T>(p: string, label: string): Promise<T[]> {
+    try {
+      return await this.client.listAll<T>(p, {}, 500);
+    } catch (err) {
+      if (!(err instanceof PaperlessError)) throw err;
+      if (err.status === 404) return [];
+      throw new PaperlessError(`The ${label} could not be read: ${err.message}`, err.status, err.cause);
+    }
+  }
+
   private loading: Promise<Snapshot> | null = null;
 
   /** Read once, also when several documents ask at the same time (after a restart). */
@@ -252,8 +266,8 @@ export class MigrationService {
       c.listAll<NgxNamed>('/tags/', {}, 500),
       c.listAll<NgxNamed>('/correspondents/', {}, 500),
       c.listAll<NgxNamed>('/document_types/', {}, 500),
-      this.optionalList<NgxNamed>('/storage_paths/'),
-      c.listAll<NgxCustomField>('/custom_fields/', {}, 500).catch(() => [] as NgxCustomField[]),
+      this.listOrNone<NgxNamed>('/storage_paths/', 'storage paths'),
+      this.listOrNone<NgxCustomField>('/custom_fields/', 'custom fields'),
       this.optionalList<NgxUser>('/users/'),
       this.optionalList<{ id: number }>('/groups/'),
     ]);

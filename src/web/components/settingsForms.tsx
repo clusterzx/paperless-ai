@@ -696,6 +696,9 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
     <div className="space-y-6">
       <Switch
         label={t('Process new documents automatically')}
+        description={t(
+          'Off: no document goes to the AI by itself, also not a new one in the built-in archive. It is stored and read; “Scan now” analyses the documents that wait.',
+        )}
         checked={p.automatic}
         locked={locked['processing.automatic']}
         onChange={(v) => set('processing.automatic', v)}
@@ -775,7 +778,7 @@ export function ProcessingSection({ draft, set, locked, tagSuggestions = [] }: S
           label={t('Exclude tags')}
           locked={locked['processing.excludeTags']}
           hint={t(
-            'Documents with any of these tags are never processed automatically (scan or Paperless workflow), even if they match the filters above. Manual review and the OCR page still work.',
+            'Documents with any of these tags are never sent to the AI automatically (scan, Paperless workflow, new in the built-in archive), even if they match the filters above. Manual review and the OCR page still work.',
           )}
         >
           <TagInput

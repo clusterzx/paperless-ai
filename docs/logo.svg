@@ -1,35 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="237 236 781 781" role="img" aria-labelledby="title">
-  <title id="title">Paperless-AI Monogram</title>
-  <style>g { fill: #6035ed } @media (prefers-color-scheme: dark) { g { fill: #8f7dff } }</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="-3 -3 216 216" role="img" aria-labelledby="title">
+  <title id="title">Paperless-AI</title>
+  <!-- A sheet of paper with a folded corner that is a P, a speech bubble and a face. The eyes are holes. -->
+  <style>g { fill: #5b2bff } @media (prefers-color-scheme: dark) { g { fill: #8f7dff } }</style>
   <g>
     <path fill-rule="evenodd" d="
-      M341 246 H709
-      C870 246 998 375 998 551
-      C998 732 857 866 675 866 H485
-      C474 866 466 874 466 885 V972
-      C466 992 451 1007 432 1007 H294
-      C273 1007 257 991 257 970 V330
-      C257 284 294 246 341 246 Z
-
-      M455 339
-      C417 339 386 370 386 410 V805
-      C414 794 439 789 465 789 H716
-      C785 789 841 736 841 666 V524 H681
-      C653 524 632 504 632 476 V339 Z
-
-      M681 346 L810 475 H696
-      C687 475 681 470 681 460 Z"/>
-    <path d="
-      M600 506
-      C591 506 587 512 585 523
-      C572 583 548 609 483 625
-      C462 630 462 646 483 651
-      C548 666 572 691 585 752
-      C589 772 611 772 615 752
-      C628 691 652 666 719 651
-      C741 646 741 630 719 625
-      C652 610 628 583 615 523
-      C613 512 609 506 600 506 Z"/>
+      M0 54 A54 54 0 0 1 54 0 H138 A5 5 0 0 1 143 5 V53 A14 14 0 0 0 157 67 H205 A5 5 0 0 1 210 72 V118
+      A54 54 0 0 1 156 172 H53.8 A5 5 0 0 0 50.6 173.2 L9.9 207.6 A6 6 0 0 1 0 203.1 Z
+      M55.5 94.5 A12.5 12.5 0 0 1 80.5 94.5 V113.5 A12.5 12.5 0 0 1 55.5 113.5 Z
+      M113.5 94.5 A12.5 12.5 0 0 1 138.5 94.5 V113.5 A12.5 12.5 0 0 1 113.5 113.5 Z"/>
+    <path d="M154 12.1 A5 5 0 0 1 162.5 8.5 L201.5 47.5 A5 5 0 0 1 197.9 56 H162 A8 8 0 0 1 154 48 Z"/>
   </g>
 </svg>

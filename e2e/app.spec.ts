@@ -5,6 +5,7 @@
  */
 import { expect, test, type Cookie, type Page } from '@playwright/test';
 import { timeStep, totpCode } from '../src/server/totp.js';
+import type { ProcessingStatus } from '../src/shared/api.js';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -300,6 +301,58 @@ test('ask survives "New" during an answer and reports interrupted answers', asyn
   await composer.press('Enter');
   await expect(page.getByText(/finden sich die gesuchten Angaben/)).toBeVisible({ timeout: 20_000 });
   expect(errors).toEqual([]);
+});
+
+test('the logo shows what is going on with its face, in the accent colour', async ({ page }) => {
+  await login(page);
+  const logo = page.locator('aside').first();
+  const state = {
+    ...((await (await page.request.get('/api/processing/status')).json()) as ProcessingStatus),
+    ...{ running: false, scanning: false, paused: false, current: [], rateLimitedUntil: null },
+  };
+  let shown: ProcessingStatus = state;
+  await page.route('**/api/processing/status', (route) => route.fulfill({ json: shown }));
+
+  // It is always there, and changes its face with the processing (the dashboard asks every 3 seconds).
+  await page.goto('/');
+  await expect(logo.locator('.face-ready')).toBeVisible();
+  shown = { ...state, paused: true };
+  await expect(logo.getByRole('img', { name: 'Processing paused' })).toBeVisible();
+  await expect(logo.locator('.face-pause')).toHaveCount(1);
+  shown = { ...state, rateLimitedUntil: Date.now() + 60_000, pauseReason: 'ai_unavailable' };
+  await expect(logo.getByRole('img', { name: 'Waiting for the AI provider' }).locator('.face-error')).toBeVisible();
+  shown = state;
+  await expect(logo.locator('.face-ready')).toBeVisible();
+
+  // A question in the chat: it thinks, then shows the error for a moment.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/api/rag/chat', async (route) => {
+    await held;
+    const body = `data: ${JSON.stringify({ type: 'error', message: 'No model loaded' })}\n\n`;
+    await route.fulfill({ status: 200, contentType: 'text/event-stream', body });
+  });
+  await page.goto('/ask');
+  await page.getByPlaceholder('Ask about your documents…').fill('Wie hoch war die letzte Stromrechnung?');
+  await page.keyboard.press('Enter');
+  await expect(logo.getByRole('img', { name: 'Thinking…' }).locator('.face-think')).toBeVisible();
+  release();
+  await expect(logo.getByRole('img', { name: 'No model loaded' }).locator('.face-error')).toBeVisible();
+  await expect(logo.locator('.face-ready')).toBeVisible();
+
+  // The logo follows the accent colour.
+  const drawing = logo.locator('svg.fill-accent');
+  await expect(drawing).toHaveCSS('fill', 'rgb(91, 63, 243)');
+  await page.locator('html').evaluate((el) => el.setAttribute('data-accent', 'emerald'));
+  await expect(drawing).toHaveCSS('fill', 'rgb(4, 128, 90)');
+
+  // Also in the folded sidebar, and on a phone in the bar at the top.
+  shown = { ...state, scanning: true };
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Collapse the sidebar' }).click();
+  await expect(logo.getByRole('img', { name: 'Scanning the archive…' }).locator('.face-search')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('header').getByRole('img', { name: 'Scanning the archive…' })).toBeVisible();
 });
 
 test('modals keep the focus while typing and trap Tab', async ({ page }) => {

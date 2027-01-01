@@ -236,6 +236,14 @@ export class OcrService {
     return r.source_modified === (doc.modified ?? null) ? r.text : null;
   }
 
+  /**
+   * Pages whose text got lost in an edit may be read without being asked (#1216): with the OCR
+   * switched off only by the built-in one - a vision model is an AI and may cost money.
+   */
+  mayReadPages(): boolean {
+    return this.cfg.enabled || this.cfg.engine !== 'vision';
+  }
+
   /** Whether the automatic mode wants this document read before the AI analysis. */
   autoNeeded(doc: ArchiveDocument): boolean {
     const o = this.cfg;

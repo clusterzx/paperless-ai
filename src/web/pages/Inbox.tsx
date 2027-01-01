@@ -10,6 +10,7 @@ import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { cn, formatDate } from '../lib/format';
 import { useMetadata } from '../lib/metadata';
+import { useProcessingStatus } from '../lib/processing';
 import { useLiveEvents } from '../lib/live';
 import { clearFinishedUploads, enqueueUploads, useUploads, type UploadItem } from '../lib/uploads';
 import { t } from '../lib/i18n';
@@ -67,6 +68,7 @@ export default function InboxPage() {
   const meta = useMetadata();
   const archive = useArchive();
   const native = archive?.capabilities.upload === 'native';
+  const automatic = useProcessingStatus()?.automatic ?? true;
   // Uploads go on in the background when another page is opened (lib/uploads.ts).
   const items = useUploads();
   const [tags, setTags] = useState<string[]>([]);
@@ -176,7 +178,9 @@ export default function InboxPage() {
         title={t('Inbox')}
         description={
           native
-            ? t('Upload documents – they are stored, read and analysed right away.')
+            ? automatic
+              ? t('Upload documents - they are stored, read and analysed right away.')
+              : t('Upload documents - they are stored and read right away.')
             : t('Upload documents – they are handed to {archive} and analysed once it has consumed them.', {
                 archive: archive?.label ?? t('the archive'),
               })
@@ -362,6 +366,13 @@ export default function InboxPage() {
                 label={t('Do not analyse with the AI')}
                 description={t('Store and read only (OCR and search).')}
               />
+              {native && !automatic && (
+                <Alert tone="info">
+                  {t(
+                    'Automatic processing is off: new documents are stored and read, but not analysed until someone asks for it.',
+                  )}
+                </Alert>
+              )}
             </div>
           </Card>
           {native && (

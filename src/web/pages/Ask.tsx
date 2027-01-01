@@ -38,6 +38,7 @@ import {
   useConfirm,
   useToast,
 } from '../components/ui';
+import { during } from '../lib/activity';
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync, useInterval, useLocalStorage } from '../lib/hooks';
 import { cn, formatNumber, timeAgo } from '../lib/format';
@@ -223,7 +224,7 @@ function SearchResults({ filters }: { filters: Filters }) {
     setBusy(true);
     setError(null);
     try {
-      setResults(await post('/api/rag/search', { query, filters, limit: 30 }));
+      setResults(await during('search', t('Searching documents…'), post('/api/rag/search', { query, filters, limit: 30 })));
     } catch (err) {
       setError(errorMessage(err));
     } finally {

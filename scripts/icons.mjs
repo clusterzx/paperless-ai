@@ -1,6 +1,6 @@
 /**
  * Every size of the logo from its two sources, src/web/public/logo.svg and favicon.svg (the logo
- * without the folded corner, for browser tabs). Run after a change of one of them:
+ * fitted to the pixels of browser tabs). Run after a change of one of them:
  *
  *   node scripts/icons.mjs
  */
@@ -14,7 +14,7 @@ const DARK = '#8f7dff';
 const logo = fs.readFileSync(`${PUBLIC}/logo.svg`, 'utf8');
 const favicon = fs.readFileSync(`${PUBLIC}/favicon.svg`, 'utf8');
 /** Without the margin around it. */
-const tight = logo.replace(/viewBox="[^"]*"/, 'viewBox="237 236 781 781"');
+const tight = logo.replace(/viewBox="[^"]*"/, 'viewBox="-3 -3 216 216"');
 
 const png = (svg, size) => sharp(Buffer.from(svg), { density: 300 }).resize(size, size).png({ compressionLevel: 9 });
 /** On white, for places that show no transparency; `inner`: the size of the logo in it. */
@@ -61,7 +61,7 @@ fs.copyFileSync(`${PUBLIC}/favicon.svg`, 'docs/favicon.svg');
 fs.writeFileSync(
   'docs/logo.svg',
   tight.replace(
-    '<g fill="#6035ed">',
-    `<style>g { fill: #6035ed } @media (prefers-color-scheme: dark) { g { fill: ${DARK} } }</style>\n  <g>`,
+    '<g fill="#5b2bff">',
+    `<style>g { fill: #5b2bff } @media (prefers-color-scheme: dark) { g { fill: ${DARK} } }</style>\n  <g>`,
   ),
 );

@@ -20,6 +20,7 @@ import {
 import { importLegacyPrompts, SavePromptModal, ScoreBadge } from '../components/promptLibrary';
 import { RuleBadge } from '../components/promptRules';
 import { INVERT_THUMB } from '../components/documents';
+import { during } from '../lib/activity';
 import { errorMessage, get, post, put, qs } from '../lib/api';
 import { useAsync, useDebounced } from '../lib/hooks';
 import { cn, duration, formatDate, formatNumber } from '../lib/format';
@@ -149,7 +150,11 @@ export default function PlaygroundPage() {
       setRuns((r) => ({ ...r, [id]: { status: 'running' } }));
       try {
         // With the settings of the prompt rule that applies to the document, as the processing (#1105).
-        const result = await post<AnalysisResult>(`/api/documents/${id}/analyze`, { prompt, ruleSettings: true });
+        const result = await during(
+          'think',
+          t('Analysing {n} document', { n: 1 }),
+          post<AnalysisResult>(`/api/documents/${id}/analyze`, { prompt, ruleSettings: true }),
+        );
         setRuns((r) => ({ ...r, [id]: { status: 'done', result } }));
       } catch (err) {
         setRuns((r) => ({ ...r, [id]: { status: 'error', error: errorMessage(err) } }));

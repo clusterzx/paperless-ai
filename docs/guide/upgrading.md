@@ -12,6 +12,10 @@ docker compose pull && docker compose up -d
 
 An installation that uses Paperless-ngx stays in that mode. Nothing changes until you choose to [move to the built-in archive](built-in-archive.md#moving-from-paperless-ngx).
 
+### To 4.13.3
+
+- **Built-in archive with *Process new documents automatically* off:** new documents are no longer analysed on arrival - the setting now does what it says. If you want them analysed, switch it on (*Settings → Processing & fields*). The trigger and exclude tags apply to new documents as well.
+
 ### To 4.9
 
 - Nothing to do. **Backups** are new: *Settings → Backup* makes one now or on a schedule (off until you switch it on), optionally with a password; a fresh installation can be restored from one in the setup ([Backup and restore](backup.md)).

@@ -1,4 +1,4 @@
-# Paperless-AI documentation
+# <img src="../logo.svg" alt="" width="36" height="36" align="top"> Paperless-AI documentation
 
 ← [Back to the README](../../README.md)
 

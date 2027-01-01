@@ -20,6 +20,7 @@ import {
   TagInput,
   useToast,
 } from '../components/ui';
+import { during } from '../lib/activity';
 import { errorMessage, get, post } from '../lib/api';
 import { useAsync } from '../lib/hooks';
 import { duration, formatNumber } from '../lib/format';
@@ -83,7 +84,11 @@ function ReviewDocument({ documentId }: { documentId: number }) {
     setAnalyzing(true);
     setError(null);
     try {
-      const res = await post<AnalysisResult>(`/api/documents/${documentId}/analyze`, {});
+      const res = await during(
+        'think',
+        t('Analysing {n} document', { n: 1 }),
+        post<AnalysisResult>(`/api/documents/${documentId}/analyze`, {}),
+      );
       setAnalysis(res);
       const s = res.suggestion;
       setForm(

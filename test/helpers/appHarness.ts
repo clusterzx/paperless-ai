@@ -105,7 +105,14 @@ export async function createHarness(opts: HarnessOptions = {}): Promise<Harness>
     ? baseConfig(paperless, llm, opts)
     : { processing: { automatic: false }, rag: { autoSync: false, embeddingProvider: 'none' } };
   const archive: DeepPartial<AppConfig> =
-    opts.archive === 'builtin' ? { archive: { mode: 'builtin', builtin: { storageDir: path.join(dataDir, 'library') } }, ocr: { enabled: true, mode: 'poor' } } : {};
+    opts.archive === 'builtin'
+      ? {
+          archive: { mode: 'builtin', builtin: { storageDir: path.join(dataDir, 'library') } },
+          ocr: { enabled: true, mode: 'poor' },
+          // New documents are analysed as they arrive; the scan stays out of the tests (once a year).
+          processing: { automatic: true, scanInterval: '0 0 1 1 *' },
+        }
+      : {};
   ctx.config.update(deepMerge(deepMerge(base, archive), opts.config ?? {}));
 
   const ocrEngine = new FakeOcrEngine();

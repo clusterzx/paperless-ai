@@ -5,6 +5,7 @@
  *
  *   npm run demo                 → configured instance (login admin / demo1234)
  *   DEMO_FRESH=1 npm run demo    → unconfigured instance (setup wizard)
+ *   DEMO_SHOTS=1 npm run demo    → without the unreadable scan for the OCR page (e2e/screenshots.mjs)
  *
  * GET /__demo/info returns the URLs of the fake services (used by the e2e tests).
  */
@@ -103,6 +104,7 @@ const samples = [
     content: "Rchng Nr . l2O4 ; ' ~ | ] Mlrmstr Kpp l . ii| ,, Btrg : 4l2 ,8O EUR ~ _ ' | ; ° ¬ l1 I | ' . -- ' ; :",
   },
 ];
+if (process.env.DEMO_SHOTS === '1') samples.pop();
 const baseAdded = Date.UTC(2024, 0, 1);
 samples.forEach((s, i) =>
   paperless.addDocument({

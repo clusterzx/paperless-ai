@@ -46,6 +46,7 @@ import {
   useConfirm,
   useToast,
 } from '../components/ui';
+import { during } from '../lib/activity';
 import { errorMessage, get, post, put, qs } from '../lib/api';
 import { copyText } from '../lib/clipboard';
 import { useAsync, useDebounced, useUnsavedChanges } from '../lib/hooks';
@@ -161,7 +162,11 @@ function TestPanel({ state, prompt }: { state: WizardState; prompt: string }) {
     for (const id of picked) {
       setResults((r) => ({ ...r, [id]: { running: true } }));
       try {
-        const result = await post<AnalysisResult>(`/api/documents/${id}/analyze`, { prompt, processing });
+        const result = await during(
+          'think',
+          t('Analysing {n} document', { n: 1 }),
+          post<AnalysisResult>(`/api/documents/${id}/analyze`, { prompt, processing }),
+        );
         setResults((r) => ({ ...r, [id]: { result } }));
       } catch (err) {
         setResults((r) => ({ ...r, [id]: { error: errorMessage(err) } }));

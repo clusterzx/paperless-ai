@@ -20,6 +20,19 @@ interface PageItem {
   removed: boolean;
 }
 
+/** The text of the pages after an edit (#1216). */
+type TextState = 'kept' | 'reading' | 'missing';
+
+function tellText(toast: ReturnType<typeof useToast>, text: TextState) {
+  if (text === 'reading') toast.info(t('The text is not in the PDF and is being read again with OCR.'));
+  if (text === 'missing')
+    toast.error(
+      t(
+        'The result has no text: it is not in the PDF, and OCR cannot read it now. The original or the version before still has it.',
+      ),
+    );
+}
+
 export function PageEditorModal({ doc, onClose, onSaved }: { doc: DocumentDetail; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const total = doc.page_count ?? 1;
@@ -41,10 +54,11 @@ export function PageEditorModal({ doc, onClose, onSaved }: { doc: DocumentDetail
   const save = async () => {
     setBusy(true);
     try {
-      const res = await post<{ comment: string }>(`/api/documents/${doc.id}/pages`, {
+      const res = await post<{ comment: string; text: TextState }>(`/api/documents/${doc.id}/pages`, {
         pages: kept.map((p) => ({ page: p.page, rotate: p.rotate })),
       });
       toast.success(t('Saved as a new version: {comment}', { comment: res.comment }));
+      tellText(toast, res.text);
       onSaved();
       onClose();
     } catch (err) {
@@ -173,6 +187,7 @@ interface Created {
   pages: number;
   id: number;
   title: string;
+  text: TextState;
 }
 
 /**
@@ -303,12 +318,12 @@ export function SplitModal({
       for (const g of list) {
         const pages = pagesOf(g);
         const title = g.title || `${doc.title} (${groups.indexOf(g) + 1}/${groups.length})`;
-        const res = await post<{ documents: number[] }>(`/api/documents/${doc.id}/split`, {
+        const res = await post<{ documents: number[]; text: TextState }>(`/api/documents/${doc.id}/split`, {
           parts: [pages],
           titles: [title],
           inherit: !stack,
         });
-        done = [...done, { from: g.from, to: g.to, pages: pages.length, id: res.documents[0], title }];
+        done = [...done, { from: g.from, to: g.to, pages: pages.length, id: res.documents[0], title, text: res.text }];
         setCreated(done);
       }
       const next = groups.filter((g) => !createdOf(g, done) && pagesOf(g).length > 0);
@@ -333,6 +348,8 @@ export function SplitModal({
       if (doc.stack) await post(`/api/documents/${doc.id}/split/done`);
       if (deleteOriginal) await del(`/api/documents/${doc.id}`);
       toast.success(t('{n} new document(s)', { n: ids.length }));
+      // Said once for all of them, the worst first.
+      tellText(toast, (['missing', 'reading'] as const).find((s) => created.some((c) => c.text === s)) ?? 'kept');
       onDone(ids);
     } catch (err) {
       toast.error(errorMessage(err));

@@ -83,7 +83,7 @@ interface Seen {
   size: number;
   mtimeMs: number;
   stableSince: number;
-  /** Stored, but it cannot be removed from the folder. */
+  /** Stored but it cannot be removed from the folder, or its content cannot be read. */
   stays?: boolean;
 }
 
@@ -308,7 +308,13 @@ export class FolderWatcher {
       res = { status: 'rejected', reason: describeError(err), temporary: isTemporary(err) };
     }
     log.info(`Watch folder: "${rel}" → ${res.status}${res.documentId ? ` (document ${res.documentId})` : ''}${res.reason ? ` (${res.reason})` : ''}`);
-    if (res.temporary) return { stored: false, stop: true, problem: `"${rel}" could not be stored and stays in the folder until it works: ${res.reason}` };
+    if (res.temporary) {
+      // The file itself cannot be read (a damaged disk): that says nothing about the others.
+      const stop = await fsp.readFile(file).then(() => true, () => false);
+      const seen = this.seen.get(file);
+      if (seen && !stop) seen.stays = true;
+      return { stored: false, stop, problem: `"${rel}" could not be stored and stays in the folder until it works: ${res.reason}` };
+    }
     try {
       if (res.status === 'rejected' || res.status === 'failed') await this.moveTo(folder, file, '.failed', res.reason ?? 'refused');
       else if (folder.after === 'move') await this.moveTo(folder, file, path.join('.done', localDay()));

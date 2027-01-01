@@ -310,6 +310,72 @@ describe('migration from Paperless-ngx', () => {
     expect(h.ctx.repos.documents.get(104)).toBeUndefined();
   });
 
+  it('stops when the custom fields cannot be read, and keeps the values imported before', async () => {
+    await seed();
+    const start = () => post('/api/migration/start', { strategy: { kind: 'single', libraryName: 'Archiv' }, options: { archived: false, createUsers: false, concurrency: 4 } });
+    const values = () => (h.ctx.db.prepare('SELECT COUNT(*) AS c FROM lib_custom_field_values WHERE document_id = 101').get() as { c: number }).c;
+
+    // The API user may not see them: neither the dry run nor the import passes over that.
+    h.paperless.forbidden.add('custom_fields');
+    for (const res of [await post('/api/migration/analyse'), await start()]) {
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toContain('custom fields could not be read');
+    }
+    expect((await status()).counts).toMatchObject({ imported: 0, pending: 0 });
+
+    h.paperless.forbidden.delete('custom_fields');
+    expect((await start()).statusCode).toBe(200);
+    await waitFor(async () => (await status()).state === 'imported');
+    expect(values()).toBe(3);
+
+    // A sync during a server error changes nothing, the next one takes the change over.
+    h.paperless.editDocument(101, { title: 'Neuer Titel' });
+    h.paperless.intercept = (req) => (req.path.startsWith('/api/custom_fields/') ? { status: 500, body: {} } : undefined);
+    expect((await post('/api/migration/sync')).statusCode).toBe(409);
+    expect(values()).toBe(3);
+    h.paperless.intercept = null;
+    expect((await post('/api/migration/sync')).json()).toMatchObject({ updated: 1 });
+    expect(values()).toBe(3);
+  });
+
+  it('stops when the storage paths cannot be read, and keeps the ones imported before', async () => {
+    await seed();
+    const start = () => post('/api/migration/start', { strategy: { kind: 'single', libraryName: 'Archiv' }, options: { archived: false, createUsers: false, concurrency: 4 } });
+    const storagePath = () =>
+      (h.ctx.db.prepare('SELECT s.name FROM lib_documents d LEFT JOIN lib_storage_paths s ON s.id = d.storage_path_id WHERE d.id = 101').get() as { name: string | null } | undefined)?.name;
+    const fail = (status: number) => {
+      h.paperless.intercept = (req) => (req.path.startsWith('/api/storage_paths/') ? { status, body: {} } : undefined);
+    };
+
+    // The API user may not see them.
+    fail(403);
+    const refused = await start();
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toContain('storage paths could not be read');
+    h.paperless.intercept = null;
+    expect((await start()).statusCode).toBe(200);
+    await waitFor(async () => (await status()).state === 'imported');
+    const name = storagePath();
+    expect(name).toBeTruthy();
+
+    // A sync during a server error takes nothing away.
+    h.paperless.editDocument(101, { title: 'Neuer Titel' });
+    fail(500);
+    expect((await post('/api/migration/sync')).statusCode).toBe(409);
+    expect(storagePath()).toBe(name);
+    h.paperless.intercept = null;
+    expect((await post('/api/migration/sync')).json()).toMatchObject({ updated: 1 });
+    expect(storagePath()).toBe(name);
+  });
+
+  it('imports from a Paperless-ngx without custom fields and storage paths', async () => {
+    await seed();
+    h.paperless.intercept = (req) => (/^\/api\/(custom_fields|storage_paths)\//.test(req.path) ? { status: 404, body: {} } : undefined);
+    await post('/api/migration/start', { strategy: { kind: 'single', libraryName: 'Archiv' }, options: { archived: false, createUsers: false, concurrency: 4 } });
+    await waitFor(async () => (await status()).state === 'imported');
+    expect((await status()).counts).toMatchObject({ imported: 3, failed: 0 });
+  });
+
   it('discards an import before the cutover', async () => {
     await seed();
     h.paperless.checksums = 'md5'; // an older Paperless-ngx: its MD5 checksums are checked as well

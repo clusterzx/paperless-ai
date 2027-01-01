@@ -1,10 +1,12 @@
-// Usage: node e2e/screenshots.mjs <baseUrl> <outDir>
+// Usage: node e2e/screenshots.mjs <baseUrl> <outDir> (against `DEMO_SHOTS=1 npm run demo`)
+// The ones named *-light.png are those of the README and the website (docs/screenshots).
 import { chromium } from '@playwright/test';
 const [base = 'http://127.0.0.1:3456', out = 'screenshots'] = process.argv.slice(2);
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 const errors = [];
+let scanned = false;
 async function run(theme, viewport, suffix, pages) {
-  const ctx = await browser.newContext({ viewport, colorScheme: theme });
+  const ctx = await browser.newContext({ viewport, colorScheme: theme, deviceScaleFactor: 2 });
   await ctx.addInitScript(() => localStorage.setItem('pai-support-snoozed-until', String(Date.now() + 86_400_000)));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`${suffix}: ${e.message}`));
@@ -17,6 +19,14 @@ async function run(theme, viewport, suffix, pages) {
   await page.fill('#password', 'demo1234');
   await page.click('button[type=submit]');
   await page.waitForURL(`${base}/`);
+  if (!scanned) {
+    // Documents analysed by the (stand-in) AI, as in an archive in use.
+    scanned = true;
+    const headers = { 'X-Requested-With': 'Paperless-AI' };
+    await page.request.post(`${base}/api/processing/scan`, { headers });
+    for (let s = null; !s || s.running || s.scanning || s.queued; await page.waitForTimeout(500))
+      s = await (await page.request.get(`${base}/api/processing/status`)).json();
+  }
   for (const [name, path, action] of pages) {
     await page.goto(`${base}${path}`);
     await page.waitForTimeout(1200);
