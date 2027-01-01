@@ -4,6 +4,7 @@
  * undo) and keeps the text quality of all documents up to date for the OCR
  * page.
  */
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { OcrStatus } from '../../shared/api.js';
 import { effectiveOcrModel, OCR_QUALITY_PRESETS, type OcrModelChoice, type OcrRelease } from '../../shared/ocr.js';
@@ -20,6 +21,7 @@ import { isPdf } from './render.js';
 import { ocrAvailable, OcrWorkerEngine, type OcrEngine, type OcrProgress, type OcrResult } from './runner.js';
 import { kindOf } from '../../shared/fileTypes.js';
 import { LocalBackend } from '../archive/backend.js';
+import { editPages, pageCount } from '../archive/pdfEdit.js';
 import { makeSearchablePdf } from './searchablePdf.js';
 import { sharedOllamaContext, VisionOcrEngine } from './vision.js';
 import { VisionPageStore } from './visionPages.js';
@@ -51,6 +53,8 @@ export interface ReadResult {
   result: OcrResult;
   writtenBack: boolean;
 }
+
+const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 /** `release` is read after every document, so changing the setting needs no restart of the OCR. */
 export type EngineFactory = (options: PipelineOptions, release: () => OcrRelease) => OcrEngine;
@@ -277,6 +281,24 @@ export class OcrService {
     throw new UserError(`OCR cannot read this file type (${original.contentType}) and there is no archived PDF of it`);
   }
 
+  /** The text of each page of a file of a document as the OCR read it before; null or missing: not read yet. */
+  pageTexts(documentId: number, bytes: Uint8Array): (string | null)[] {
+    return this.ctx.repos.ocr.pageTexts(documentId, sha256(bytes));
+  }
+
+  /**
+   * Read these pages (1 = first) of a PDF of a document with the engine of the settings. Their texts
+   * are kept for the next time (`pageTexts`); the text of the document stays as it is.
+   */
+  async readPages(documentId: number, bytes: Uint8Array, pages: number[], signal?: AbortSignal): Promise<void> {
+    if (!(await this.canRead())) throw new UserError(`OCR is not available in this installation (${this.missingLibraries()} missing)`);
+    const all = pages.length === (await pageCount(bytes));
+    const file = all ? bytes : await editPages(bytes, pages.map((page) => ({ page })));
+    const result = await this.documentEngine(documentId).run(file, { dpi: OCR_QUALITY_PRESETS[this.cfg.quality].dpi, maxPages: 0 }, undefined, signal);
+    const read = new Map(result.pages.slice(0, pages.length).map((p, i) => [pages[i] - 1, p.text]));
+    this.ctx.repos.ocr.savePageTexts(documentId, sha256(bytes), read);
+  }
+
   /** Read a document with the engine of the settings (PaddleOCR or a vision model). Writes the text back to Paperless when enabled. */
   async read(doc: ArchiveDocument, opts: { onProgress?: OcrProgress; signal?: AbortSignal } = {}): Promise<ReadResult> {
     if (!(await this.canRead())) throw new UserError(`OCR is not available in this installation (${this.missingLibraries()} missing)`);
@@ -318,6 +340,9 @@ export class OcrService {
         scoreAfter: after.score,
         keptOriginal: !better,
       });
+      // Stacks are only split in the built-in archive.
+      if (this.ctx.archiveMode() === 'builtin')
+        repo.savePageTexts(doc.id, sha256(bytes), new Map(result.pages.map((p, i) => [i, p.text])));
       const truncated =
         result.totalPages > result.pages.length ? ` (first ${result.pages.length} of ${result.totalPages} pages)` : '';
       log.info(

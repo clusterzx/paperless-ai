@@ -295,6 +295,7 @@ export async function receiveUploads(
       ...(one('correspondent') ? { correspondent: one('correspondent') } : {}),
       ...(one('documentType') ? { documentType: one('documentType') } : {}),
       ...(/^(1|true|yes)$/i.test(one('skipAnalysis') ?? '') ? { skipAnalysis: true } : {}),
+      ...(/^(1|true|yes)$/i.test(one('stack') ?? '') ? { stack: true } : {}),
       ...(one('prompt') ? { prompt: /^\d+$/.test(one('prompt')!) ? Number(one('prompt')) : one('prompt') } : {}),
       ...(one('replaces') ? { replaces: Number(one('replaces')) } : {}),
       ...(one('comment') ? { context: { comment: one('comment')! } } : {}),

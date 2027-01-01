@@ -683,6 +683,8 @@ export class IngestService {
         source: channel,
         libraryId,
         skipAnalysis: hints.skipAnalysis,
+        // One page, or no PDF: there is nothing to split, so it is analysed like any other file.
+        stack: Boolean(hints.stack) && (mime === 'application/pdf' || archive !== null) && (info.pages ?? 1) > 1,
         prompt: hints.prompt,
         context: { ...hints.context, filename: file.filename },
         unread,

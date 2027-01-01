@@ -199,6 +199,14 @@ export function ArchiveSection({
             </Field>
           </div>
           <Switch
+            checked={b.consumeStack}
+            onChange={(v) => set('archive.builtin.consumeStack', v)}
+            label={t('Stack without separator sheets')}
+            description={t(
+              'Files with several pages are read, not analysed, and wait in the inbox to be split. A single page is analysed as usual.',
+            )}
+          />
+          <Switch
             checked={b.webdav}
             onChange={(v) => set('archive.builtin.webdav', v)}
             label={t('WebDAV inbox')}

@@ -76,6 +76,9 @@ const fr: Record<string, string> = {
   'Become tags': 'Deviennent des étiquettes',
   Ignored: 'Ignorés',
   'Tags for every file': 'Étiquettes pour chaque fichier',
+  'stacks without separator sheets': 'piles sans feuilles de séparation',
+  'Files with several pages are read, not analysed, and wait in the inbox to be split. A single page is analysed as usual.':
+    'Les fichiers de plusieurs pages sont lus, pas analysés, et attendent dans la boîte de réception d’être divisés. Une page seule est analysée normalement.',
   'Store only': 'Enregistrer seulement',
   'Do not run the AI analysis for these files.': 'Ne pas lancer l’analyse par l’IA pour ces fichiers.',
   'Add folder': 'Ajouter le dossier',

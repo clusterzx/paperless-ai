@@ -2,7 +2,10 @@
  * Editing PDFs of the built-in archive (pdfEdit.ts):
  *
  *   POST /api/documents/:id/pages   { pages: [{ page, rotate? }] }  → a new version: these pages, in this order, turned
- *   POST /api/documents/:id/split   { parts: "1-2, 3-5" | [[1,2],[3,4,5]], deleteOriginal? }  → new documents
+ *   POST /api/documents/:id/split   { parts: "1-2, 3-5" | [[1,2],[3,4,5]], titles?, inherit?, deleteOriginal? }  → new documents
+ *   POST /api/documents/:id/split/suggest  → where the AI would split (changes nothing)
+ *   GET  /api/documents/stacks  → uploaded stacks that wait to be split
+ *   POST /api/documents/:id/split/done  → the stack is dealt with (it may stay, as a document)
  *   POST /api/documents/merge       { ids, title?, deleteOriginals? }  → one new document
  *
  * A PDF original is edited – or the archived PDF of an Office document or e-mail. An edit is a new
@@ -16,16 +19,20 @@ import type { Services } from '../http/app.js';
 import { badRequest, HttpProblem } from '../http/helpers.js';
 import { LocalBackend } from '../archive/backend.js';
 import { editPages, mergePdfs, pageCount, parseParts, splitPdf, type PageEdit } from '../archive/pdfEdit.js';
-import { renderPdfPage } from '../archive/files.js';
+import { blankPages, pdfPageTexts, renderPdfPage } from '../archive/files.js';
+import { suggestSplit } from '../archive/splitSuggest.js';
+import { readableChars } from '../ocr/render.js';
+import type { SplitSuggestion, StackInfo } from '../../shared/api.js';
 import { canEdit, hasScope, userIdOf, type AccessScope } from '../access/scope.js';
 import { audit } from '../access/context.js';
+import { ANALYSIS_SKIPPED_REASON, STACK_REASON } from '../processing/engine.js';
 import { assessText } from '../ocr/quality.js';
 import { notSupported, type ChangeOrigin, type DocumentPatch } from '../backend/types.js';
 
 const id = z.object({ id: z.coerce.number().int().positive() });
 
 export const pdfEditRoutes =
-  ({ ctx, engine }: Services): FastifyPluginAsync =>
+  ({ ctx, engine, ocr }: Services): FastifyPluginAsync =>
   async (fastify) => {
     const app = fastify.withTypeProvider<ZodTypeProvider>();
     const local = (): LocalBackend => {
@@ -34,6 +41,8 @@ export const pdfEditRoutes =
       return b;
     };
     const originOf = (scope: AccessScope, ref: string): ChangeOrigin => ({ actor: 'user', actorId: userIdOf(scope), ref });
+
+    const isStack = (docId: number) => ctx.repos.documents.get(docId)?.reason === STACK_REASON;
 
     /** The PDF of the current version to edit: the original, or the archived PDF made of it. */
     const pdfOf = async (b: LocalBackend, scope: AccessScope, docId: number) => {
@@ -65,7 +74,10 @@ export const pdfEditRoutes =
       return unread.length ? 'reading' : 'kept';
     };
 
-    /** Store a PDF as a new document with the metadata of `from` (title given). */
+    /**
+     * Store a PDF as a new document in the library of `from` (title given), with its metadata unless `inherit` is false
+     * (of an uploaded stack the tags stay: nothing analysed it, they were chosen for what is in it).
+     */
     const addLike = async (
       b: LocalBackend,
       scope: AccessScope,
@@ -75,13 +87,14 @@ export const pdfEditRoutes =
       title: string,
       tags: number[] | null,
       ref: string,
+      inherit = true,
       text: { expectedChars?: number; known?: { text: string; source: 'ocr' | 'manual' | 'import'; pages: number } } = {},
     ) => {
       const src = await b.getDocument(scope, from);
       const res = await b.ingest(scope, { data, filename }, 'api', {
         libraryId: src.library_id ?? undefined,
         title,
-        created: src.created_date ?? src.created ?? undefined,
+        created: inherit ? (src.created_date ?? src.created ?? undefined) : undefined,
         skipAnalysis: true,
         noBarcodes: true,
         expectedChars: text.expectedChars,
@@ -94,13 +107,16 @@ export const pdfEditRoutes =
         b.setText(res.documentId, 1, text.known.text, text.known.source, quality);
         b.refreshFts(res.documentId);
       }
-      const patch: DocumentPatch = {
-        correspondent: src.correspondent ?? null,
-        document_type: src.document_type ?? null,
-        storage_path: src.storage_path ?? null,
-        tags: tags ?? src.tags ?? [],
-        custom_fields: (src.custom_fields ?? []).map((f) => ({ field: f.field, value: f.value })),
-      };
+      if (!inherit && !(isStack(from) && src.tags?.length)) return { id: res.documentId, unread: res.unread ?? false };
+      const patch: DocumentPatch = inherit
+        ? {
+            correspondent: src.correspondent ?? null,
+            document_type: src.document_type ?? null,
+            storage_path: src.storage_path ?? null,
+            tags: tags ?? src.tags ?? [],
+            custom_fields: (src.custom_fields ?? []).map((f) => ({ field: f.field, value: f.value })),
+          }
+        : { tags: src.tags ?? [] };
       const o = originOf(scope, ref);
       await b.updateDocument(scope, res.documentId, patch, o);
       ctx.events.emit({
@@ -133,8 +149,8 @@ export const pdfEditRoutes =
         schema: {
           hide: true,
           params: z.object({ id: z.coerce.number().int().positive(), page: z.coerce.number().int().min(1).max(5000) }),
-          // The editor's small pages, or the size of a thumbnail for the large tiles (#1128): never more.
-          querystring: z.object({ width: z.coerce.number().int().min(120).max(480).default(240) }),
+          // The editor's small pages, a thumbnail for the large tiles (#1128), or a page to read before splitting.
+          querystring: z.object({ width: z.coerce.number().int().min(120).max(1000).default(240) }),
         },
       },
       async (req, reply) => {
@@ -218,6 +234,88 @@ export const pdfEditRoutes =
       },
     );
 
+    app.get(
+      '/api/documents/stacks',
+      { schema: { tags: ['Documents'], summary: 'Uploaded stacks that wait to be split' } },
+      async (req): Promise<StackInfo[]> => {
+        local();
+        const rows = ctx.db
+          .prepare(
+            `SELECT d.id, d.title, d.page_count, d.added, d.library_id FROM lib_documents d JOIN documents s ON s.id = d.id
+             WHERE s.status = 'skipped' AND s.reason = ? AND d.deleted_at IS NULL ORDER BY d.id DESC`,
+          )
+          .all(STACK_REASON) as { id: number; title: string; page_count: number | null; added: string; library_id: number }[];
+        const pending = engine.pendingDocuments();
+        return rows
+          .filter((r) => canEdit(req.access!, r.library_id))
+          .map((r) => ({ id: r.id, title: r.title, pages: r.page_count ?? 0, added: r.added, reading: pending.has(r.id) }));
+      },
+    );
+
+    app.post(
+      '/api/documents/:id/split/done',
+      {
+        schema: {
+          tags: ['Documents'],
+          summary: 'Take a stack off the list of those to split',
+          description: 'The document stays as it is, without an AI analysis. Changes nothing for a document that is no stack.',
+          params: id,
+        },
+      },
+      async (req) => {
+        const row = local().editableRow(req.access!, req.params.id);
+        if (isStack(row.id)) ctx.repos.documents.markSkipped(row.id, null, ANALYSIS_SKIPPED_REASON, row.modified);
+        return { ok: true };
+      },
+    );
+
+    app.post(
+      '/api/documents/:id/split/suggest',
+      {
+        schema: {
+          tags: ['Documents'],
+          summary: 'Suggest where to split a scanned stack (AI)',
+          description:
+            'Sends the first and last lines of every page to the AI provider of the settings. Pages without text that the OCR has not read yet are read first, which can take minutes; their text is kept for the next time. Changes nothing in the document.',
+          params: id,
+        },
+      },
+      async (req): Promise<SplitSuggestion> => {
+        const b = local();
+        const { row, bytes } = await pdfOf(b, req.access!, req.params.id);
+        const pages = await pdfPageTexts(bytes);
+        if (pages.length < 2) throw badRequest('The PDF has only one page');
+        /** Put texts where a page has none; returns the last page that got one (0 = none). */
+        const fill = (texts: (string | null)[]) => {
+          let last = 0;
+          pages.forEach((page, i) => {
+            if (readableChars(page) || !readableChars(texts[i] ?? '')) return;
+            pages[i] = texts[i]!;
+            last = i + 1;
+          });
+          return last;
+        };
+        const before = ocr.pageTexts(row.id, bytes);
+        fill(before);
+        // What the OCR has read and found nothing on is blank: it is not read again.
+        let unread = pages.flatMap((p, i) => (readableChars(p) || typeof before[i] === 'string' ? [] : [i + 1]));
+        const archived = unread.length ? b.fileRow(row.id, row.current_version, 'archive') : undefined;
+        if (archived) {
+          // Read elsewhere, or before the texts of the pages were kept: the archived PDF has the text, as far as it was read.
+          const last = fill(await pdfPageTexts(new Uint8Array(await b.blobs.read(archived.blob_sha256))));
+          unread = unread.filter((page) => page > last);
+        }
+        if (unread.length) {
+          await ocr.readPages(row.id, bytes, unread);
+          fill(ocr.pageTexts(row.id, bytes));
+        }
+        const suggestion = await suggestSplit(ctx, pages, row.id);
+        // The OCR reads a punch hole as "0": one character is no text. What counts is the look of the page.
+        const candidates = pages.flatMap((p, i) => (readableChars(p) <= 1 ? [i + 1] : []));
+        return { ...suggestion, pages: pages.length, blank: await blankPages(bytes, candidates), ocr: unread.length > 0 };
+      },
+    );
+
     app.post(
       '/api/documents/:id/split',
       {
@@ -225,16 +323,18 @@ export const pdfEditRoutes =
           tags: ['Documents'],
           summary: 'Split a PDF into new documents',
           description:
-            '`parts`: "1-2, 3-5" (each comma starts a document) or [[1,2],[3,4,5]]. The new documents get the metadata of this one; `deleteOriginal` moves it to the trash. `text` in the answer: as for `/pages`.',
+            '`parts`: "1-2, 3-5" (each comma starts a document) or [[1,2],[3,4,5]]. The new documents get the metadata of this one, and `titles` (one per part) if given. `inherit: false` leaves the metadata and the date empty, for a stack of unrelated documents (one uploaded with `stack` passes on its tags). One part alone is allowed when it leaves pages out; `deleteOriginal` moves it to the trash. `text` in the answer: as for `/pages`.',
           params: id,
           body: z.object({
             parts: z.union([
               z.string().max(2000),
               z
                 .array(z.array(z.number().int().min(1)).min(1))
-                .min(2)
+                .min(1)
                 .max(500),
             ]),
+            titles: z.array(z.string().trim().max(512)).max(500).optional(),
+            inherit: z.boolean().default(true),
             deleteOriginal: z.boolean().default(false),
           }),
         },
@@ -248,14 +348,18 @@ export const pdfEditRoutes =
         const total = await pageCount(bytes);
         const parts = typeof req.body.parts === 'string' ? parseParts(req.body.parts, total) : req.body.parts;
         if (typeof req.body.parts !== 'string') parseParts(parts.map((p) => p.join(',')).join(','), total); // the same checks
+        // One part alone takes a document out of the stack; all pages in one part would only be a copy.
+        if (!parts.length || (parts.length === 1 && parts[0].length === total)) throw badRequest('Split into at least two parts');
+        const titles = req.body.titles;
+        if (titles && titles.length !== parts.length) throw badRequest('One title per part');
         const files = await splitPdf(bytes, parts);
         const doc = await b.getDocument(scope, row.id);
         const ref = `split:${row.id}`;
         const ids: number[] = [];
         const unread: number[] = [];
         for (const [i, data] of files.entries()) {
-          const title = `${doc.title} (${i + 1}/${files.length})`;
-          const part = await addLike(b, scope, row.id, data, filename.replace(/\.pdf$/, ` (${i + 1}).pdf`), title, null, ref, {
+          const title = titles?.[i] || `${doc.title} (${i + 1}/${files.length})`;
+          const part = await addLike(b, scope, row.id, data, filename.replace(/\.pdf$/, ` (${i + 1}).pdf`), title, null, ref, req.body.inherit, {
             expectedChars: expectedChars(row.id, row.current_version, parts[i].length, total),
           });
           ids.push(part.id);
@@ -324,6 +428,7 @@ export const pdfEditRoutes =
           req.body.title || first.title,
           [...tags],
           ref,
+          true,
           { known },
         );
         if (req.body.deleteOriginals) await trash(b, scope, ids, ref);

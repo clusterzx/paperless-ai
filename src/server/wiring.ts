@@ -5,7 +5,7 @@
 import type { AppContext } from './context.js';
 import type { RagService } from './rag/service.js';
 import type { OcrService } from './ocr/service.js';
-import type { ProcessingEngine } from './processing/engine.js';
+import { STACK_REASON, type ProcessingEngine } from './processing/engine.js';
 import { rulePrompt } from './processing/promptRules.js';
 
 /** Text of a library prompt given by id or name (intake hint). */
@@ -47,6 +47,8 @@ export function wireDocumentEvents(ctx: AppContext, { rag, ocr, engine }: WiredS
         if (e.type === 'document.deleted' && ctx.archiveMode() !== 'builtin') ctx.repos.documents.reset([e.id]);
         break;
       case 'document.added':
+        // Marked before its OCR: after a restart meanwhile, the scan must not analyse the whole stack.
+        if (e.stack) ctx.repos.documents.markSkipped(e.id, null, STACK_REASON, null);
         // New documents of the built-in archive go straight into the processing queue (OCR when
         // needed, then the AI analysis) – no waiting for the next scan.
         if (engine && e.source !== 'scan' && e.source !== 'webhook' && ctx.archiveMode() === 'builtin') {
@@ -54,7 +56,7 @@ export function wireDocumentEvents(ctx: AppContext, { rag, ocr, engine }: WiredS
           const c = e.context ?? {};
           engine.enqueue(e.id, {
             source: 'ingest',
-            analyze: !e.skipAnalysis,
+            analyze: !e.skipAnalysis && !e.stack,
             unread: e.unread,
             prompt,
             intake: { channel: e.source, mailFrom: c.mail_from, mailSubject: c.mail_subject, folder: c.folder, filename: c.filename },

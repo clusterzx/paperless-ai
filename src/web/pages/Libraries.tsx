@@ -553,13 +553,14 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
     after: 'delete' as WatchFolder['after'],
     tags: [] as string[],
     skipAnalysis: false,
+    stack: false,
   });
   const [busy, setBusy] = useState(false);
 
   const add = async () => {
     setBusy(true);
     try {
-      await post(`/api/libraries/${library.id}/intake/folders`, form);
+      await post(`/api/libraries/${library.id}/intake/folders`, { ...form, skipAnalysis: form.skipAnalysis && !form.stack });
       toast.success(t('Watch folder added'));
       setForm({ ...form, path: '', tags: [] });
       await folders.reload();
@@ -606,6 +607,7 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
                           : t('ignored'),
                   })}
                   {f.tags.length ? ` · ${t('tags {tags}', { tags: f.tags.join(', ') })}` : ''}
+                  {f.stack ? ` · ${t('stacks without separator sheets')}` : ''}
                   {f.skipAnalysis ? ` · ${t('no AI analysis')}` : ''}
                   {!f.enabled ? ` · ${t('paused')}` : ''}
                 </div>
@@ -642,6 +644,15 @@ function FoldersTab({ library, admin }: { library: LibraryInfo; admin: boolean }
             </Field>
           </div>
           <Switch
+            checked={form.stack}
+            onChange={(v) => setForm({ ...form, stack: v })}
+            label={t('Stack without separator sheets')}
+            description={t(
+              'Files with several pages are read, not analysed, and wait in the inbox to be split. A single page is analysed as usual.',
+            )}
+          />
+          <Switch
+            disabled={form.stack}
             checked={form.skipAnalysis}
             onChange={(v) => setForm({ ...form, skipAnalysis: v })}
             label={t('Store only')}
@@ -915,7 +926,9 @@ function MailTab({ library, admin }: { library: LibraryInfo; admin: boolean }) {
                   <Field
                     label={t('Password')}
                     hint={
-                      editing.id && editing.savedAuth === 'password' ? t('Empty: keep the stored one (for the same server only).') : t('Stored encrypted.')
+                      editing.id && editing.savedAuth === 'password'
+                        ? t('Empty: keep the stored one (for the same server only).')
+                        : t('Stored encrypted.')
                     }
                   >
                     <Input

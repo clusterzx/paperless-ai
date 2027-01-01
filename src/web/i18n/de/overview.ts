@@ -363,6 +363,12 @@ const de: Record<string, string> = {
   'In addition to what the AI suggests.': 'Zusätzlich zu den Vorschlägen der KI.',
   'Do not analyse with the AI': 'Nicht mit der KI analysieren',
   'Store and read only (OCR and search).': 'Nur speichern und lesen (OCR und Suche).',
+  'Stack without separator sheets': 'Stapel ohne Trennblätter',
+  'Each file holds several documents: it is read, not analysed, and waits here to be split.': 'Jede Datei enthält mehrere Dokumente: Sie wird gelesen, aber nicht analysiert, und wartet hier auf das Aufteilen.',
+  'Stacks to split': 'Stapel zum Aufteilen',
+  'Several documents in one file. Splitting asks the AI where each one starts; you check it before anything is stored.': 'Mehrere Dokumente in einer Datei. Beim Aufteilen schlägt die KI vor, wo jedes beginnt; du prüfst das, bevor etwas gespeichert wird.',
+  'It is one document': 'Ist nur ein Dokument',
+  'Being read': 'Wird gelesen',
   'Automatic processing is off: new documents are stored and read, but not analysed until someone asks for it.':
     'Die automatische Verarbeitung ist aus: Neue Dokumente werden gespeichert und gelesen, aber erst analysiert, wenn es jemand anstößt.',
   'Recent intake': 'Zuletzt eingegangen',

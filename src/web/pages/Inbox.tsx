@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { Link } from 'wouter';
-import { CheckCircle2, CircleAlert, FileUp, Loader2, RotateCcw, UploadCloud } from 'lucide-react';
-import type { AccountInfo } from '@shared/api';
+import { Link, useLocation } from 'wouter';
+import { CheckCircle2, CircleAlert, FileUp, Loader2, RotateCcw, Scissors, UploadCloud } from 'lucide-react';
+import type { AccountInfo, StackInfo } from '@shared/api';
 import { ACCEPT_ALWAYS, ACCEPT_OFFICE } from '@shared/fileTypes';
 import { Page } from '../components/Layout';
 import { Alert, Badge, Button, Card, EmptyState, Field, PageHeader, Select, Switch, TagInput, useToast } from '../components/ui';
@@ -64,6 +64,7 @@ const STATUS_TONE: Record<string, 'success' | 'warn' | 'danger' | 'info' | 'neut
 
 export default function InboxPage() {
   const toast = useToast();
+  const [, navigate] = useLocation();
   const meta = useMetadata();
   const archive = useArchive();
   const native = archive?.capabilities.upload === 'native';
@@ -72,6 +73,7 @@ export default function InboxPage() {
   const items = useUploads();
   const [tags, setTags] = useState<string[]>([]);
   const [skipAnalysis, setSkipAnalysis] = useState(false);
+  const [stack, setStack] = useState(false);
   const [library, setLibrary] = useState('');
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -92,6 +94,19 @@ export default function InboxPage() {
     (signal) => (native ? get<IntakeRow[]>('/api/intake?limit=50', signal) : Promise.resolve([] as IntakeRow[])),
     [native],
   );
+  const stacks = useAsync(
+    (signal) => (native ? get<StackInfo[]>('/api/documents/stacks', signal) : Promise.resolve([] as StackInfo[])),
+    [native],
+  );
+  // The end of the reading is no event of its own: look again while a stack is being read.
+  const reading = stacks.data?.some((s) => s.reading) ?? false;
+  const reloadStacks = useRef(stacks.reload);
+  reloadStacks.current = stacks.reload;
+  useEffect(() => {
+    if (!reading) return;
+    const timer = setInterval(() => void reloadStacks.current(), 3000);
+    return () => clearInterval(timer);
+  }, [reading]);
   // At most one reload a second (hundreds of uploads send two events each).
   const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (reloadTimer.current && clearTimeout(reloadTimer.current)), []);
@@ -100,6 +115,7 @@ export default function InboxPage() {
     reloadTimer.current = setTimeout(() => {
       reloadTimer.current = null;
       void intake.reload();
+      void stacks.reload();
     }, 1000);
   }, native);
 
@@ -115,24 +131,37 @@ export default function InboxPage() {
   const start = (files: File[]) => {
     const fields: Record<string, string> = {};
     if (tags.length) fields.tags = tags.join(',');
-    if (skipAnalysis) fields.skipAnalysis = 'true';
+    if (stack && native) fields.stack = 'true';
+    else if (skipAnalysis) fields.skipAnalysis = 'true';
     if (library) fields.libraryId = library;
     enqueueUploads(files, fields);
   };
   // New tags and the intake list once uploads have finished.
   const finished = items.filter((i) => i.state === 'done' || i.state === 'error').length;
-  const reloads = useRef({ meta: meta.reload, intake: intake.reload });
-  reloads.current = { meta: meta.reload, intake: intake.reload };
+  const reloads = useRef({ meta: meta.reload, intake: intake.reload, stacks: stacks.reload });
+  reloads.current = { meta: meta.reload, intake: intake.reload, stacks: stacks.reload };
   useEffect(() => {
     if (!finished) return;
     reloads.current.meta();
     void reloads.current.intake();
+    void reloads.current.stacks();
   }, [finished]);
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDrag(false);
     const files = [...e.dataTransfer.files];
     if (files.length) start(files);
+  };
+  /** No stack after all: one document, analysed like any other. */
+  const analyseWhole = async (id: number) => {
+    try {
+      await post(`/api/documents/${id}/split/done`);
+      await post('/api/processing/documents', { ids: [id] });
+      toast.success(t('Queued for analysis'));
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+    void stacks.reload();
   };
   const retry = async (row: IntakeRow) => {
     try {
@@ -159,6 +188,40 @@ export default function InboxPage() {
       />
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <div className="space-y-6">
+          {Boolean(stacks.data?.length) && (
+            <Card
+              title={t('Stacks to split')}
+              description={t(
+                'Several documents in one file. Splitting asks the AI where each one starts; you check it before anything is stored.',
+              )}
+              bodyClassName="p-0"
+            >
+              <ul className="divide-y divide-border text-sm">
+                {stacks.data!.map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-center gap-2 px-5 py-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">{s.title}</div>
+                      <div className="text-xs text-muted">
+                        {t('{n} page(s)', { n: s.pages })} · {formatDate(s.added, true)}
+                      </div>
+                    </div>
+                    <Button size="sm" variant="ghost" onClick={() => void analyseWhole(s.id)}>
+                      {t('It is one document')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={s.reading}
+                      icon={<Scissors className="size-3.5" />}
+                      onClick={() => navigate(`/documents/${s.id}?split=1`)}
+                    >
+                      {s.reading ? t('Being read') : t('Split')}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -288,7 +351,16 @@ export default function InboxPage() {
               <Field label={t('Tags for the uploads')} hint={t('In addition to what the AI suggests.')}>
                 <TagInput value={tags} onChange={setTags} suggestions={meta.tags.map((tag) => tag.name)} />
               </Field>
+              {native && (
+                <Switch
+                  checked={stack}
+                  onChange={setStack}
+                  label={t('Stack without separator sheets')}
+                  description={t('Each file holds several documents: it is read, not analysed, and waits here to be split.')}
+                />
+              )}
               <Switch
+                disabled={stack && native}
                 checked={skipAnalysis}
                 onChange={setSkipAnalysis}
                 label={t('Do not analyse with the AI')}

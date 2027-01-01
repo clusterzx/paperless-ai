@@ -28,6 +28,7 @@ import type { Principal } from '../auth.js';
 import type { Services } from '../http/app.js';
 import { sendEventStream } from '../http/helpers.js';
 import { analyzeContent } from '../processing/analyzer.js';
+import { STACK_REASON } from '../processing/engine.js';
 import { describePlan, planAnalysis } from '../workflows/analysis.js';
 import { configSchema, type AppConfig, type DeepPartial } from '../config/schema.js';
 import { deepMerge } from '../config/store.js';
@@ -73,6 +74,7 @@ export const documentRoutes =
       url: ctx.documentLink(d.id),
       current_version: d.current_version,
       has_archive: Boolean(d.archived_file_name),
+      stack: ctx.repos.documents.get(d.id)?.reason === STACK_REASON,
       ...(d.library_id != null ? { note_count: Array.isArray(d.notes) ? d.notes.length : 0 } : {}),
       role: scope.libraries && d.library_id != null ? roleIn(scope, d.library_id) : null,
     });
@@ -392,7 +394,7 @@ export const documentRoutes =
       {
         schema: {
           description:
-            'Upload one or more files (multipart/form-data, field `file`). Other fields: libraryId or library (name), title, created, tags (comma-separated), correspondent, documentType, skipAnalysis, prompt (for the analysis; whether a new document gets one is decided by the settings of the automatic processing). Header Idempotency-Key (per user). Without a library: the default library of the user. ' +
+            'Upload one or more files (multipart/form-data, field `file`). Other fields: libraryId or library (name), title, created, tags (comma-separated), correspondent, documentType, skipAnalysis, stack (several documents in one PDF: not analysed, it waits to be split), prompt (for the analysis; whether a new document gets one is decided by the settings of the automatic processing). Header Idempotency-Key (per user). Without a library: the default library of the user. ' +
             '`background=true` (built-in archive): answer `queued` as soon as the files are kept and store them in the background – for many files at once; the outcome follows as intake events (/api/events) and in /api/intake.',
           consumes: ['multipart/form-data'],
           querystring: z.object({ background: z.stringbool().default(false) }),

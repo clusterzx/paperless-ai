@@ -215,7 +215,7 @@ engine job ─▶ needs OCR? (mode: always / missing / poor = text-quality score
   analysis request for a document that waits or is being prepared changes that job (the "analyse"
   action of a workflow is not lost); one that comes during the analysis is dropped.
 * `ocr_documents` holds the text-quality score of every document (refreshed incrementally on the OCR
-  page and after each analysis), `ocr_results` the OCR text, the previous Paperless text (undo) and
+  page and after each analysis), `ocr_page_texts` the OCR text of each page (built-in archive, to split stacks), `ocr_results` the OCR text, the previous Paperless text (undo) and
   the document version it belongs to. Text that is not written back replaces the Paperless text for
   the analysis and the RAG index.
 

@@ -142,6 +142,8 @@ export interface DocumentDetail extends DocumentSummary {
   mime_type?: string | null;
   /** There is an archived PDF of the file (shown instead of it: Office documents, e-mails; Paperless-ngx: its archive version). */
   has_archive?: boolean;
+  /** Uploaded as a stack of documents and not split yet. */
+  stack?: boolean;
   page_count?: number | null;
   archive_serial_number?: number | null;
   storage_path?: number | null;
@@ -934,6 +936,8 @@ export interface WatchFolder {
   after: 'delete' | 'move';
   tags: string[];
   skipAnalysis: boolean;
+  /** Files with several pages are stacks that wait to be split. */
+  stack: boolean;
   enabled: boolean;
   /** What keeps the folder from working (missing, not mounted, files not readable …), from the last poll. */
   problem: string | null;
@@ -1187,4 +1191,26 @@ export interface AppSignInInfo {
   displayName: string | null;
   /** Where the browser goes back to (the app's address, without its query). */
   target: string;
+}
+
+/** A stack that waits to be split (inbox). */
+export interface StackInfo {
+  id: number;
+  title: string;
+  pages: number;
+  added: string;
+  /** Its text is still being read. */
+  reading: boolean;
+}
+
+/** Where the AI would split a scanned stack (POST /api/documents/:id/split/suggest). */
+export interface SplitSuggestion {
+  /** The documents in scan order; together they cover every page once. */
+  documents: { from: number; to: number; title: string; confidence: number | null }[];
+  pages: number;
+  /** Pages that show nothing, usually back sides. */
+  blank: number[];
+  /** The pages had no text and were read with the OCR first. */
+  ocr: boolean;
+  model: string;
 }

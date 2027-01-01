@@ -40,6 +40,8 @@ Most channels authenticate with a personal API key: *Settings → API keys → N
 
 *Inbox*: drag files into the drop zone or choose them; on phones the camera is offered. Choose the library, tags for the uploads, or *Do not analyse with the AI*.
 
+*Stack without separator sheets*: the file holds several documents. It is stored and read, but not analysed as a whole, and waits in the inbox under *Stacks to split*. *Split* opens the dialog with a suggestion of the AI where each document starts (it gets the first and last lines of each page; a scan the OCR has read is not read again for it); check it, move a wrong boundary with *Join with the one before* or the scissors below a page, split, and the new documents are analysed one by one. Tags chosen for the upload go to all of them. A file with one page is analysed as usual. Separator sheets and ASN labels still split first when [barcodes](#barcodes) are on; each part with more than one page is then a stack of its own.
+
 Hundreds of files at once are fine: they are sent three at a time, the server keeps each file as soon as it has arrived and stores them in the background, in order – the analysis of the first ones starts while the others are still being sent, and a slow file (an Office document being converted) holds up none of the others. The upload goes on when you open another page (the sidebar shows it); only closing or reloading the tab before all files are sent would lose the rest, and the browser asks first. A file that was kept but not stored yet when Paperless-AI restarted shows as *failed* with **Retry**.
 
 ## REST
@@ -49,7 +51,7 @@ curl -H "x-api-key: $KEY" -F file=@scan.pdf -F library=Family -F tags=Taxes,2024
   https://paperless-ai.example.com/api/documents/upload
 ```
 
-Fields: `file` (several allowed), `libraryId` or `library`, `title`, `created` (YYYY-MM-DD), `tags` (comma-separated), `correspondent`, `documentType`, `skipAnalysis=true`, `prompt` (for the analysis, if the document gets one: see [What the AI gets](#what-the-ai-gets)). The answer lists each file with its status and document id. An `Idempotency-Key` header stores a request once (per user).
+Fields: `file` (several allowed), `libraryId` or `library`, `title`, `created` (YYYY-MM-DD), `tags` (comma-separated), `correspondent`, `documentType`, `skipAnalysis=true`, `stack=true`, `prompt` (for the analysis, if the document gets one: see [What the AI gets](#what-the-ai-gets)). The answer lists each file with its status and document id. An `Idempotency-Key` header stores a request once (per user).
 
 For many files add `?background=true`: the answer comes as soon as the files are kept (`queued` with an `intakeId`), they are stored in the background; `GET /api/intake?ids=<id>,<id>` gives the outcome (`stored` with `documentId`, `duplicate`, `rejected` or `failed` with the reason).
 
@@ -80,6 +82,7 @@ Files put into a watch folder (by a scanner, an SMB/FTP share or by hand) are st
 
 - **Main folder:** *Settings → Archive & connection → Watch folder* (or `PAPERLESS_AI_CONSUME_DIR`), with its *Library* and what *Subfolders* mean: tags (`Taxes/scan.pdf` → tag “Taxes”), the library (`Family/Taxes/scan.pdf` → library “Family”, tag “Taxes”) or nothing.
 - **Folders of a library:** *Libraries → library → Watch folders* (administrators add them – they are paths on the server). They store into their library only; a folder inside another watch folder belongs to the inner one.
+- **Stacks:** *Stack without separator sheets* (main folder and folders of a library) treats every file with several pages as a stack that waits in the inbox to be split, see [Web upload](#web-upload). Letters of several pages scanned one by one wait there too, so give stacks a folder of their own.
 - **Guard:** the data directory, the file storage, the program and system directories – and folders containing them – are refused: a watch folder imports and removes every file in it.
 - **Problems** (folder missing, files that cannot be read, a folder that is not writable) are shown in red with the folder.
 

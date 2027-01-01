@@ -1562,3 +1562,85 @@ test('draws the pages of a PDF on a phone, whose browser shows none inside of a 
   await expect(page.getByText('The PDF could not be displayed')).toBeVisible();
   await context.close();
 });
+
+test('uploads a stack, which waits in the inbox and is split with a suggestion', async ({ page }) => {
+  await login(page);
+  // Where the fake AI would split; the third page is blank.
+  let asked = 0;
+  let answer = () => {};
+  const wait = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/split/suggest', async (route) => {
+    asked++;
+    await wait;
+    return route.fulfill({
+      json: {
+        documents: [
+          { from: 1, to: 1, title: 'Reifenrechnung', confidence: 0.9 },
+          { from: 2, to: 3, title: 'Kontoauszug', confidence: 0.9 },
+        ],
+        pages: 3,
+        blank: [3],
+        ocr: false,
+        model: 'mock-gpt',
+      },
+    });
+  });
+  await page.goto('/inbox');
+  await page.getByRole('switch', { name: 'Stack without separator sheets' }).click();
+  await expect(page.getByRole('switch', { name: 'Do not analyse with the AI' })).toBeDisabled();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'stapel.pdf',
+    mimeType: 'application/pdf',
+    buffer: makePdf([['Reifenhandel Rechnung 17'], ['Kontoauszug Musterbank 12'], ['']]),
+  });
+  await expect(page.getByText('Stacks to split')).toBeVisible();
+  await page.getByRole('button', { name: 'Split', exact: true }).click();
+
+  // Nothing is divided before the AI has answered.
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: 'The AI is looking for the documents…' })).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: 'Parts' })).toHaveValue('1-3');
+  await expect(dialog.getByRole('textbox', { name: 'Parts' })).toBeDisabled();
+  await expect(dialog.getByRole('region')).toHaveCount(1);
+  await expect(dialog.getByRole('button', { name: 'Split', exact: true })).toBeDisabled();
+  answer();
+  await expect(dialog.getByRole('heading', { name: 'Kontoauszug' })).toBeVisible();
+  await expect(dialog.getByText('1 blank page(s) are marked as removed.')).toBeVisible();
+
+  // Back from the large page, the list is where it was.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: size.width, height: 420 });
+  await dialog.getByRole('button', { name: 'Enlarge page 3' }).click();
+  await expect(dialog.getByRole('img', { name: 'Page 3' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Back to the parts' }).click();
+  await expect(dialog.getByRole('button', { name: 'Enlarge page 3' })).toBeInViewport({ ratio: 0.5 });
+  await page.setViewportSize(size);
+
+  // Two parts become one document, which keeps the title of the first.
+  await expect(dialog.getByRole('button', { name: 'Join with the one before' })).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Join with the one before' }).click();
+  await expect(dialog.getByRole('textbox', { name: 'Parts' })).toHaveValue('1-3');
+  await expect(dialog.getByRole('heading', { name: 'Reifenrechnung' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Kontoauszug' })).toBeHidden();
+
+  // A document is cut in two, in the list and from the large page; the rest gets no title.
+  const parts = dialog.getByRole('textbox', { name: 'Parts' });
+  await dialog.getByRole('button', { name: 'Split here: page 3 starts a new document' }).click();
+  await expect(parts).toHaveValue('1-2, 3');
+  await expect(dialog.getByRole('heading', { name: 'Document 2' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Enlarge page 2' }).click();
+  await dialog.getByRole('button', { name: 'Split here', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Split here', exact: true })).toBeHidden();
+  await dialog.getByRole('button', { name: 'Back to the parts' }).click();
+  await expect(parts).toHaveValue('1, 2, 3');
+  await dialog.getByRole('button', { name: 'Suggest with AI' }).click();
+  await expect(parts).toHaveValue('1, 2-3');
+
+  await dialog.getByRole('button', { name: 'Split all 2' }).click();
+  await expect(dialog.getByRole('checkbox', { name: 'Analyse the new documents with AI' })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Finish', exact: true }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page.getByText('Drop documents here')).toBeVisible();
+  await expect(page.getByText('Stacks to split')).toBeHidden();
+  expect(asked).toBe(2);
+});
