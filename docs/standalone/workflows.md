@@ -106,14 +106,14 @@ templates: `{{nodes.<id>…}}`. A workflow of the list kind numbers its actions 
 | `set_title` | template, e.g. `{correspondent} – {document_type} {created_year}` | both |
 | `add_tags` / `remove_tags` | create when missing (editor rights of the workflow scope) | both |
 | `set_correspondent`, `set_document_type`, `set_storage_path` | | both |
-| `set_custom_field` | value or template | both |
+| `set_custom_field` | value or template; a value that does not fit the type of the field fails the step and changes nothing | both |
 | `assign_asn` | next free archive serial number in the library | both |
 | `set_owner` | | both |
 | `move_to_library` | target must be in the workflow's allowed list | built-in |
 | `analyze` | with a library prompt, overrides (functions, restrictions, allowed lists) and model – the prompt rule action | both |
 | `skip_analysis` | OCR and indexing only | both |
 | `run_ocr` | force OCR | both |
-| `ai_extract` | question → value into a custom field (typed, normalised like suggestions today) | both |
+| `ai_extract` | question → value into a custom field (typed, normalised like suggestions today); an answer that does not fit the type leaves the field as it is, the step is shown as skipped and the run goes on | both |
 | `add_calendar_event` | from a date field + offset, with title template | both |
 | `notify_email` | SMTP settings (new section `notifications.smtp`), template, recipients (users, groups, addresses) | both |
 | `notify_webhook` | POST JSON (document summary, link, changes) with an HMAC signature header; presets for ntfy / Gotify | both |

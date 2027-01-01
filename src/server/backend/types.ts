@@ -275,6 +275,11 @@ export interface IngestHints {
   context?: Record<string, string>;
   /** Do not read barcodes (the parts of a file split at separator pages, edited PDFs). */
   noBarcodes?: boolean;
+  /**
+   * A PDF made of pages of a document whose text is not (only) in its PDF: about how many characters
+   * these pages have. With far less in the new PDF it is read with OCR, also when that is off (#1216).
+   */
+  expectedChars?: number;
 }
 
 export interface IngestResult {
@@ -287,6 +292,8 @@ export interface IngestResult {
   /** Paperless-ngx consumption task (forwarded uploads). */
   taskId?: string;
   reason?: string;
+  /** The text of the pages is not in the file (see `expectedChars`). */
+  unread?: boolean;
   /** failed: not because of the file (a full disk, a stop of the server) - it works once that is over. */
   temporary?: boolean;
 }

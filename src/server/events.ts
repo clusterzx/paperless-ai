@@ -20,9 +20,11 @@ export type DocumentEvent =
       skipAnalysis?: boolean;
       prompt?: number | string;
       context?: Record<string, string>;
+      /** Made of a document with text that is not in this file (pages removed, split): read it with OCR. */
+      unread?: boolean;
     }
   | { type: 'document.updated'; id: number; fields: string[]; origin: ChangeOrigin; libraryId?: number | null }
-  | { type: 'document.version_added'; id: number; version: number; libraryId?: number | null }
+  | { type: 'document.version_added'; id: number; version: number; libraryId?: number | null; unread?: boolean }
   | { type: 'document.deleted'; id: number; origin: ChangeOrigin; libraryId?: number | null }
   | { type: 'document.restored'; id: number; libraryId?: number | null }
   | { type: 'document.purged'; id: number; libraryId?: number | null }

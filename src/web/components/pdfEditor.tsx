@@ -20,6 +20,19 @@ interface PageItem {
   removed: boolean;
 }
 
+/** The text of the pages after an edit (#1216). */
+type TextState = 'kept' | 'reading' | 'missing';
+
+function tellText(toast: ReturnType<typeof useToast>, text: TextState) {
+  if (text === 'reading') toast.info(t('The text is not in the PDF and is being read again with OCR.'));
+  if (text === 'missing')
+    toast.error(
+      t(
+        'The result has no text: it is not in the PDF, and OCR cannot read it now. The original or the version before still has it.',
+      ),
+    );
+}
+
 export function PageEditorModal({ doc, onClose, onSaved }: { doc: DocumentDetail; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const total = doc.page_count ?? 1;
@@ -41,10 +54,11 @@ export function PageEditorModal({ doc, onClose, onSaved }: { doc: DocumentDetail
   const save = async () => {
     setBusy(true);
     try {
-      const res = await post<{ comment: string }>(`/api/documents/${doc.id}/pages`, {
+      const res = await post<{ comment: string; text: TextState }>(`/api/documents/${doc.id}/pages`, {
         pages: kept.map((p) => ({ page: p.page, rotate: p.rotate })),
       });
       toast.success(t('Saved as a new version: {comment}', { comment: res.comment }));
+      tellText(toast, res.text);
       onSaved();
       onClose();
     } catch (err) {
@@ -153,8 +167,12 @@ export function SplitModal({
   const split = async () => {
     setBusy(true);
     try {
-      const res = await post<{ documents: number[] }>(`/api/documents/${doc.id}/split`, { parts, deleteOriginal });
+      const res = await post<{ documents: number[]; text: TextState }>(`/api/documents/${doc.id}/split`, {
+        parts,
+        deleteOriginal,
+      });
       toast.success(t('{n} new document(s)', { n: res.documents.length }));
+      tellText(toast, res.text);
       onDone(res.documents);
     } catch (err) {
       toast.error(errorMessage(err));

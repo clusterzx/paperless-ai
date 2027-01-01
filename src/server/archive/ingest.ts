@@ -516,6 +516,7 @@ export class IngestService {
     // Text, pages, and for Office documents a PDF of the file (HTML and e-mails: after storing).
     const info = await prepareFile(bytes, mime, this.backend.office);
     const quality = info.text ? assessText(info.text, info.pages ?? undefined, this.ctx.cfg.ocr.poorBelow).score : 0;
+    const unread = info.text.replace(/\s+/g, '').length < (hints.expectedChars ?? 0) * 0.5;
     const archive = info.archive ? await this.backend.blobs.putBytes(info.archive) : null;
     const archiveName = `${path.basename(file.filename).replace(/\.[^.]+$/, '') || 'document'}.pdf`;
 
@@ -668,7 +669,13 @@ export class IngestService {
       `Stored "${file.filename}" as document ${id} (${mime}${archive ? ', with a PDF' : ''}, ${info.pages ?? '?'} page(s), ${info.text ? `${info.text.length} characters of text` : 'no text layer'})`,
     );
     if (replaces)
-      this.ctx.events.emit({ type: 'document.version_added', id, version: this.backend.row(id)!.current_version, libraryId });
+      this.ctx.events.emit({
+        type: 'document.version_added',
+        id,
+        version: this.backend.row(id)!.current_version,
+        libraryId,
+        unread,
+      });
     else
       this.ctx.events.emit({
         type: 'document.added',
@@ -678,6 +685,7 @@ export class IngestService {
         skipAnalysis: hints.skipAnalysis,
         prompt: hints.prompt,
         context: { ...hints.context, filename: file.filename },
+        unread,
       });
     // The thumbnail is made right away (the list shows it), but never delays or fails the intake.
     const version = this.backend.row(id, true)?.current_version ?? 1;
@@ -689,7 +697,7 @@ export class IngestService {
       .catch(() => undefined);
     // Then the PDF of an e-mail or HTML page (#1161), whose thumbnail replaces this one.
     if (info.pdfLater) this.backend.pagePdfs.start(id, version, info.pdfLater, thumbnail);
-    return { status: 'stored', documentId: id, intakeId };
+    return { status: 'stored', documentId: id, intakeId, ...(unread && { unread }) };
   }
 
   /**
