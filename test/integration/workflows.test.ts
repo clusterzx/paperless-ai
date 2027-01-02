@@ -6,13 +6,14 @@
 import http from 'node:http';
 import { createHmac } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { analysisJson, createHarness, waitFor, type Harness } from '../helpers/appHarness.js';
 import { makePdf } from '../helpers/pdf.js';
 import type { LocalBackend } from '../../src/server/archive/backend.js';
 import { SYSTEM_SCOPE } from '../../src/server/access/scope.js';
 import { hashPassword, issueSession, SESSION_COOKIE } from '../../src/server/auth.js';
 import { retryDelays } from '../../src/server/workflows/notify.js';
+import { OpenAiCompatibleClient } from '../../src/server/ai/openai.js';
 import type { DryRunResult, Workflow, WorkflowDefinition, WorkflowRun } from '../../src/shared/workflows.js';
 import { emptyOverrides } from '../../src/shared/promptRules.js';
 import type { DocumentDetail } from '../../src/shared/api.js';
@@ -155,6 +156,37 @@ describe('workflows in the built-in archive', () => {
     expect(await value()).toBe('INV-2024-0815');
     await run();
     expect(limits()).toEqual([300]);
+  });
+
+  it('lets the configured AI timeout apply to workflow requests (#1225)', async () => {
+    h = await createHarness({ archive: 'builtin' });
+    const cookie = await h.login();
+    await h.ctx.metadata(local().ensureDefaultLibrary()).resolveCustomField('Nummer', true, 'string');
+    const id = await ingest(['Rechnung INV-2024-0815']);
+    const wf = await create(cookie, def({ trigger: { type: 'manual' }, actions: [{ type: 'ai_extract', question: 'The invoice number', field: 'Nummer' }] }));
+    // The timeout configured on the provider client (Settings → AI provider) is 1s here.
+    const client = new OpenAiCompatibleClient({
+      provider: 'custom',
+      baseUrl: h.llm.openaiUrl,
+      apiKey: 'sk-test',
+      model: 'test-model',
+      contextWindow: 128_000,
+      timeoutMs: 1_000,
+    });
+    const llm = vi.spyOn(h.ctx, 'llm').mockReturnValue(client);
+    h.llm.reply(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      return '{"value": "INV-2024-0815", "reason": "Printed at the top."}';
+    });
+    try {
+      const res = await h.inject({ method: 'POST', url: `/api/workflows/${wf.id}/run`, headers: { cookie }, payload: { documentIds: [id] } });
+      expect(res.statusCode, res.body).toBe(200);
+      await settle();
+      const [run] = h.ctx.repos.workflows.runs({ workflowId: wf.id, limit: 1 });
+      expect(run).toMatchObject({ status: 'failed', error: expect.stringContaining('timed out after 1s') });
+    } finally {
+      llm.mockRestore();
+    }
   });
 
   it.each([

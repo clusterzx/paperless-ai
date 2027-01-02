@@ -336,11 +336,8 @@ function documentBlock(env: EvalEnv): string {
   return `${head.join('\n')}\n\nText:\n"""\n${text}\n"""`;
 }
 
-/** Room for an answer in tokens, and once more when it was cut off: a value may have up to 1,000 characters. */
-const ANSWER_TOKENS = [
-  { maxTokens: 300, timeoutMs: 60_000 },
-  { maxTokens: 1500, timeoutMs: 180_000 },
-];
+/** Room for an answer in tokens, and once more when it was cut off: a value may have up to 1,000 characters. The client's configured timeout applies. */
+const ANSWER_TOKENS = [{ maxTokens: 300 }, { maxTokens: 1500 }];
 
 async function aiCall<T extends { reason?: unknown }>(env: EvalEnv, system: string, task: string, cacheKey: string): Promise<T & { cached: boolean }> {
   const { doc } = env.subject;
