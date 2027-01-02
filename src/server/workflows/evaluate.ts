@@ -337,10 +337,7 @@ function documentBlock(env: EvalEnv): string {
 }
 
 /** Room for an answer in tokens, and once more when it was cut off: a value may have up to 1,000 characters. */
-const ANSWER_TOKENS = [
-  { maxTokens: 300, timeoutMs: 60_000 },
-  { maxTokens: 1500, timeoutMs: 180_000 },
-];
+const ANSWER_TOKENS = [300, 1500]; // no timeout: the configured provider timeout applies (#1225)
 
 async function aiCall<T extends { reason?: unknown }>(env: EvalEnv, system: string, task: string, cacheKey: string): Promise<T & { cached: boolean }> {
   const { doc } = env.subject;
@@ -348,13 +345,13 @@ async function aiCall<T extends { reason?: unknown }>(env: EvalEnv, system: stri
   const cached = env.ctx.repos.workflows.cachedAnswer<T>(doc.id, modified, cacheKey);
   // Without a reason (it comes last) the answer was cut off: 4.13.1 and before stored such values.
   if (cached && 'reason' in cached) return { ...cached, cached: true };
-  for (const limits of ANSWER_TOKENS) {
+  for (const maxTokens of ANSWER_TOKENS) {
     const res = await env.ctx.llm().complete(
       [
         { role: 'system', content: system },
         { role: 'user', content: `${task}\n\n${documentBlock(env)}` },
       ],
-      { json: true, temperature: 0, signal: env.signal, ...limits },
+      { json: true, temperature: 0, signal: env.signal, maxTokens },
     );
     env.ctx.recordUsage('workflow', res, doc.id);
     env.tokens.used += res.usage.totalTokens;
@@ -364,7 +361,7 @@ async function aiCall<T extends { reason?: unknown }>(env: EvalEnv, system: stri
     env.ctx.repos.workflows.cacheAnswer(doc.id, modified, cacheKey, parsed);
     return { ...parsed, cached: false };
   }
-  throw new UserError(`The answer of the AI was cut off, also with room for ${ANSWER_TOKENS.at(-1)!.maxTokens} tokens. Ask for a shorter value.`);
+  throw new UserError(`The answer of the AI was cut off, also with room for ${ANSWER_TOKENS.at(-1)!} tokens. Ask for a shorter value.`);
 }
 
 export async function askAi(env: EvalEnv, question: string): Promise<{ answer: boolean; reason: string; cached: boolean }> {
